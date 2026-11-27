@@ -137,6 +137,26 @@ export function createGitglassStub(overrides = {}) {
       conflicted: false,
       conflictedPaths: [],
     })),
+    // 合并与冲突（v0.6.11 PR 2）：默认「没有冲突、什么都没配」，用例只覆盖自己关心的那一支。
+    // repo:conflicts 只读，未合并索引与 MERGE_HEAD 是两个独立事实。
+    getConflicts: vi.fn(async () => ({
+      ok: true,
+      files: [],
+      unmergedCount: 0,
+      mergeInProgress: false,
+      mergeHead: '',
+      operation: null,
+      truncated: false,
+      availability: { continue: false, abort: false, mergetool: false },
+      reason: '',
+    })),
+    prepareMerge: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置合并计划。', plan: null, preview: null })),
+    executeMerge: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置合并执行。', outcome: 'failed', execution: null, state: null, conflicts: null })),
+    continueMerge: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置继续合并。', execution: null, state: null, conflicts: null })),
+    prepareMergeAbort: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置中止计划。', plan: null, preview: null })),
+    executeMergeAbort: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置中止执行。', execution: null, state: null, conflicts: null })),
+    prepareMergetool: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置合并工具计划。', plan: null, path: '' })),
+    executeMergetool: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置合并工具执行。', execution: null, path: '', stillConflicted: false, state: null, conflicts: null })),
   }
   return Object.assign(stub, overrides)
 }

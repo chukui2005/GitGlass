@@ -11,6 +11,7 @@ import {
   FolderOpen,
   GitBranch,
   GitCommit,
+  GitMerge,
   MagnifyingGlass,
   Trash,
   WarningCircle,
@@ -45,10 +46,12 @@ import { useHistoryReview } from "./use-history-review.js";
 import { branchName, useSafetyPlans } from "./use-safety-plans.js";
 import { useRemoteOverview } from "./use-remote-overview.js";
 import { useCloneRepository } from "./use-clone-repository.js";
+import { useMerge } from "./use-merge.js";
 import { usePanelResize } from "./use-panel-resize.js";
 import { useStash } from "./use-stash.js";
 import { StashApplyContext, StashSaveContext, StashSection } from "./stash-panel.jsx";
 import { CloneRepositoryDialog } from "./clone-repository-dialog.jsx";
+import { ConflictPanel, MergeAbortContext, MergeTaskContext, MergetoolContext } from "./merge-panel.jsx";
 import { HistoryGraphNotice, HistoryRefs } from "./history-graph.jsx";
 import {
   BatchStageToolbar,
@@ -112,6 +115,9 @@ function buildPaletteCommands({
     { id: "ledger", label: ledgerOpen ? "收起命令账本" : "展开命令账本", shortcut: ledgerShortcut, keywords: "账本 命令", ...availability.ledger, run: () => actions.setLedgerOpen((value) => !value) },
     { id: "history-search", label: "聚焦历史搜索", shortcut: historySearchShortcut, keywords: "历史 搜索", ...availability.historySearch, run: actions.focusHistorySearch },
     { id: "stage-selected", label: "暂存当前选中文件", keywords: "暂存 文件", ...availability.stageSelected, run: () => selected?.area === "unstaged" && actions.operate("stage", { path: selected.path }) },
+    // 合并与冲突：入口与顶栏一致，可用性由 App 用真实事实（仓库 / 加载中 / 未合并索引）给出。
+    { id: "merge-branch", label: "合并分支…", keywords: "合并 分支 标签 merge", ...availability.mergeBranch, run: actions.startMerge },
+    { id: "conflicts", label: "处理冲突文件", keywords: "冲突 解决 未合并", ...availability.conflicts, run: actions.openConflicts },
   ];
 }
 
@@ -348,6 +354,21 @@ export function App() {
     presetLedger,
     setFocusedOperationId,
   });
+  // 合并与冲突：发起合并的计划、未合并索引里的冲突文件、继续 / 中止与合并工具。
+  // 冲突视图只认真实索引，是否正在合并只认 MERGE_HEAD（见 src/use-merge.js）。
+  const merge = useMerge({
+    gitglass: window.gitglass,
+    repo,
+    branch: state.branch,
+    loading,
+    setLoading,
+    refreshLedger,
+    refreshAll,
+    setNotice,
+    presetLedger,
+    setFocusedOperationId,
+    onSelectFile: loadDiff,
+  });
   const staged = useMemo(
     () => state.files.filter((file) => file.area === "staged"),
     [state.files],
@@ -575,6 +596,8 @@ export function App() {
     setStagedOverview({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
     setStagedOverviewOpen(false);
     setStageSelection(new Set());
+    // 合并计划与冲突视图属于上一个仓库：切库/失效时一起作废。
+    merge.resetMerge();
     setBranches([]);
     resetHistoryState();
     applyOverview(null);
@@ -607,6 +630,8 @@ export function App() {
       window.gitglass.getRemoteOverview(),
       // 远程跟踪分支与 overview 一起读：侧栏的检出入口永远来自 Git 的实际引用。
       window.gitglass.getRemoteBranches ? window.gitglass.getRemoteBranches() : Promise.resolve({ branches: [] }),
+      // 冲突视图与整体刷新同源：外部 Git 变化、操作成功、切库都会重读真实索引。
+      merge.refreshConflicts({ repoPath: next.path || repo }),
     ]);
     setBranches(branchResult.branches || []);
     applyQueryResultIfCurrent(queryToken, commitResult);
@@ -765,6 +790,8 @@ export function App() {
     resetHistoryReview();
     // 切换仓库后清空批量暂存选择，避免旧仓库的勾选混入新仓库。
     setStageSelection(new Set());
+    // 旧仓库的合并计划与冲突视图同样作废。
+    merge.resetMerge();
     // 新仓库从收起态开始：总览按需读取，不会带着旧仓库的数据自动展开。
     setStagedOverviewOpen(false);
     setStagedOverview({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
@@ -838,6 +865,8 @@ export function App() {
   const commandShortcut = shortcutLabel("K", shortcutPlatform);
   const historySearchShortcut = shortcutLabel("F", shortcutPlatform);
   const ledgerShortcut = shortcutLabel("J", shortcutPlatform);
+  // 合并的三份确认面（计划 / 中止 / 合并工具）与会话级弹窗同类：打开时阻断页面快捷键。
+  const mergeContextOpen = Boolean(merge.mergeTask || merge.abortTask || merge.mergetoolTask);
   const modalOpen = isBlockingContextOpen({
     paletteOpen,
     safetyPlan,
@@ -847,7 +876,7 @@ export function App() {
     remoteTask,
     recoveryOpen,
     cloneOpen: clone.open,
-  }) || Boolean(stash.task);
+  }) || Boolean(stash.task) || mergeContextOpen;
   const blockingContextOpen = modalOpen || updates.open;
   // A merge/rebase in progress is state, not a transient message: keep it
   // visible until the user resolves it, even if a notice is dismissed.
@@ -896,12 +925,19 @@ export function App() {
     setPaletteOpen(false);
     requestAnimationFrame(() => paletteReturnFocusRef.current?.focus?.());
   }
+  // 「处理冲突文件」：切回工作区并把焦点交给第一个冲突文件，键盘用户一步到位。
+  function openConflicts() {
+    setHistoryMode(false);
+    requestAnimationFrame(() => document.querySelector(".conflict-panel .conflict-select")?.focus());
+  }
   function escapeCurrentContext() {
     if (stash.task) { stash.cancel(); return; }
     if (safetyPlan) { setSafetyPlan(null); return; }
     if (branchPlan) { setBranchPlan(null); return; }
     if (remotePlan) { setRemotePlan(null); return; }
     if (remoteTask) { setRemoteTask(null); return; }
+    // 合并计划 / 中止确认 / 合并工具确认：Esc 只关闭确认面，绝不发起 Git 命令。
+    if (merge.cancelMergeContexts()) return;
     if (recoveryOpen) { setRecoveryOpen(false); return; }
     // 历史模式自己决定 Esc 的三段语义（关 Diff → 丢草稿 → 还原筛选 → 退出模式）。
     handleEscape();
@@ -936,12 +972,25 @@ export function App() {
   // 命令面板的条目由纯函数生成：`run` 闭包住 App 里最新的动作，
   // 所以不放进 useMemo（放进去了依赖也每帧都变，白算一次）。
   const paletteCommands = buildPaletteCommands({
-    availability: commandAvailability({
-      hasRepository: Boolean(repo),
-      loading,
-      historyMode,
-      selectedArea: selected?.area,
-    }),
+    availability: {
+      ...commandAvailability({
+        hasRepository: Boolean(repo),
+        loading,
+        historyMode,
+        selectedArea: selected?.area,
+      }),
+      // 合并只依赖「有没有仓库」；冲突条目只在索引确实有未合并项时可用。
+      mergeBranch: !repo
+        ? { available: false, reason: "请先打开仓库。" }
+        : loading
+          ? { available: false, reason: "正在执行其他操作。" }
+          : { available: true, reason: "" },
+      conflicts: loading
+        ? { available: false, reason: "正在执行其他操作。" }
+        : merge.conflicts.unmergedCount > 0
+          ? { available: true, reason: "" }
+          : { available: false, reason: "当前没有冲突文件。" },
+    },
     hasRepository: Boolean(repo),
     loading,
     ledgerOpen,
@@ -958,6 +1007,8 @@ export function App() {
       setHistoryMode,
       setLedgerOpen,
       operate,
+      startMerge: merge.startMerge,
+      openConflicts,
       focusHistorySearch: () => {
         historySearchRef.current?.focus();
         historySearchRef.current?.select();
@@ -1013,6 +1064,30 @@ export function App() {
       onPrepare={reprepareRemoteTask}
       onConfirm={remoteTask.kind === "config" ? confirmRemoteConfig : confirmRemoteTask}
       onCancel={() => setRemoteTask(null)}
+    />
+  ) : merge.mergeTask ? (
+    <MergeTaskContext
+      task={merge.mergeTask}
+      branch={state.branch}
+      loading={loading}
+      onRef={merge.selectMergeRef}
+      onPrepare={merge.prepareMerge}
+      onConfirm={merge.confirmMerge}
+      onCancel={() => merge.setMergeTask(null)}
+    />
+  ) : merge.abortTask ? (
+    <MergeAbortContext
+      task={merge.abortTask}
+      loading={loading}
+      onConfirm={merge.confirmAbort}
+      onCancel={() => merge.setAbortTask(null)}
+    />
+  ) : merge.mergetoolTask ? (
+    <MergetoolContext
+      task={merge.mergetoolTask}
+      loading={loading}
+      onConfirm={merge.confirmMergetool}
+      onCancel={() => merge.setMergetoolTask(null)}
     />
   ) : recoveryOpen ? (
     <RecoveryContext
@@ -1183,6 +1258,20 @@ export function App() {
             <ArrowCounterClockwise size={15} />
             <span className="top-action-label">恢复</span>
           </button>
+          {/* 索引里有未合并项时才出现：切回工作区并聚焦第一个冲突文件。 */}
+          {merge.conflicts.unmergedCount > 0 && (
+            <button
+              type="button"
+              className="toolbar-button conflict-entry"
+              aria-label="处理冲突文件"
+              title="查看并解决冲突文件"
+              disabled={loading}
+              onClick={openConflicts}
+            >
+              <WarningCircle size={15} />
+              <span className="top-action-label">冲突</span>
+            </button>
+          )}
           <span className="topbar-divider" aria-hidden="true" />
           <div className="open-repository">
             <button type="button" className="secondary-button" onClick={chooseRepo} aria-label="打开仓库" title="打开仓库" disabled={loading}>
@@ -1580,6 +1669,18 @@ export function App() {
           </div>
           {repo ? (
             <>
+              {/* 索引里有未合并项时它排在最前：冲突要先处理，其余列表照旧。 */}
+              <ConflictPanel
+                conflicts={merge.conflicts}
+                message={merge.conflictMessage}
+                selectedPath={selected?.path || ""}
+                loading={loading}
+                onSelect={merge.selectConflict}
+                onResolve={merge.resolveConflict}
+                onMergetool={merge.requestMergetool}
+                onContinue={merge.continueMerge}
+                onAbort={merge.requestAbort}
+              />
               <FileSection
                 title="未暂存改动"
                 files={unstaged}
@@ -1690,6 +1791,23 @@ export function App() {
                 onSave={stash.openSave}
                 onRefresh={stash.refresh}
               />
+              {/* 合并是仓库级动作，与「创建分支」同处左栏：省略号表示只生成计划。 */}
+              <section className="merge-entry" aria-label="合并">
+                <div className="section-label">
+                  <span>合并</span>
+                </div>
+                <button
+                  type="button"
+                  className="secondary-action merge-action"
+                  aria-label="合并分支"
+                  title="合并分支（先查看计划，不会立即执行）"
+                  disabled={loading}
+                  onClick={merge.startMerge}
+                >
+                  <GitMerge size={15} aria-hidden="true" />
+                  合并…
+                </button>
+              </section>
               <SidebarRemote
                 remote={remote}
                 branches={remoteBranches}

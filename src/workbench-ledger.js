@@ -60,11 +60,23 @@ const intentText = {
   'Verify rescue commit': '验证救援提交',
   'Check rescue branch does not exist': '检查救援分支是否已存在',
   'Create reflog rescue branch': '创建救援分支',
+  // v0.6.11 PR 1：Stash
   'List stashes': '读取 Stash 列表',
   'Save stash': '保存 Stash',
   'Apply stash': '应用 Stash',
   'Read unmerged paths': '读取未合并项',
   'Check HEAD for stash': '检查是否有提交',
+  // v0.6.11 PR 2：合并与冲突
+  'Read unmerged index': '读取未合并索引',
+  'Read merge target ref': '读取待合并引用',
+  'Validate merge target ref': '校验待合并引用',
+  'Read HEAD for merge': '读取合并起点',
+  'Read HEAD after merge': '读取合并后提交',
+  'Read merge commit parents': '读取合并提交父提交',
+  'Merge branch': '合并分支',
+  'Continue merge': '继续合并',
+  'Abort merge': '中止合并',
+  'Run merge tool': '运行合并工具',
 }
 
 export function intentLabel(record) {

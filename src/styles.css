@@ -458,3 +458,28 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .stash-conflict-files code{overflow-wrap:anywhere;color:var(--red-ink);font:11px var(--mono)}
 .stash-conflict span{color:var(--red-ink);font-size:11px}
 @media(max-width:1240px){.stash-panel .stash-actions .text-action{font-size:11px}}
+
+/* V0.6.11 PR2: merge plans + conflict view. 冲突视图排在左栏最前，只在索引里有未合并项
+   或合并正在进行时出现；「继续 / 中止」是否可点由主进程给的真实状态决定。 */
+.merge-note{margin:0;color:var(--muted);font-size:var(--font-aux);line-height:var(--line-aux);overflow-wrap:anywhere}
+.merge-note.danger{color:var(--red)}
+.merge-empty{margin:0;color:var(--muted);font-size:var(--font-secondary);line-height:var(--line-secondary)}
+.merge-entry{display:grid;gap:2px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);min-width:0}
+.merge-action{width:100%}
+.conflict-panel{display:grid;gap:2px;margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line);min-width:0}
+.conflict-row{display:grid;grid-template-columns:minmax(0,1fr) 26px 26px;align-items:center;gap:2px;min-width:0;margin:1px -4px;border-radius:var(--radius-sm)}
+.conflict-row:hover{background:var(--active)}
+.conflict-row.selected{background:var(--blue-soft);box-shadow:inset 2px 0 var(--blue)}
+.conflict-select{display:flex;align-items:center;gap:6px;min-width:0;height:28px;padding:0 5px;border-radius:var(--radius-sm);background:transparent;color:var(--text);font-size:var(--font-secondary);text-align:left}
+.conflict-select .file-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conflict-code{flex:none;padding:1px 4px;border-radius:2px;background:var(--orange-soft);color:var(--orange-ink);font:600 var(--font-aux) var(--mono)}
+.conflict-note{margin:4px 0;font-size:var(--font-aux);line-height:var(--line-aux);overflow-wrap:anywhere}
+.conflict-note.danger{color:var(--red)}
+.conflict-message{margin:4px 0;padding:4px 6px;border-left:2px solid var(--green);background:var(--green-soft);color:var(--green-ink);font-size:var(--font-aux);line-height:var(--line-aux);overflow-wrap:anywhere}
+.conflict-message.danger{border-color:var(--red);background:var(--red-soft);color:var(--red-ink)}
+.conflict-resolved{display:flex;align-items:center;gap:5px;margin:3px 0;color:var(--green-ink);font-size:var(--font-aux);line-height:var(--line-aux)}
+.conflict-actions{display:flex;align-items:center;gap:3px;margin-top:6px;min-width:0}
+.conflict-actions .secondary-action,.conflict-actions .text-action{height:28px;min-height:0;padding:0 8px;font-size:var(--font-secondary)}
+.conflict-hint{margin:3px 0 0;color:var(--muted);font-size:var(--font-aux);line-height:var(--line-aux)}
+.conflict-entry{color:var(--orange-ink)}
+@media(max-width:1080px){.conflict-actions{flex-wrap:wrap}}
