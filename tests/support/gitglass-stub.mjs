@@ -116,6 +116,27 @@ export function createGitglassStub(overrides = {}) {
     executeDeleteMergedBranch: vi.fn(async () => ({ execution: { ok: true } })),
     prepareRescueBranch: vi.fn(unsupported),
     executeRescueBranch: vi.fn(async () => ({ execution: { ok: true } })),
+
+    // Stash（v0.6.11 PR 1）：默认「没有条目、没有计划」，用例只覆盖自己关心的那一支。
+    listStashes: vi.fn(async () => ({ ok: true, entries: [], truncated: false, reason: '', record: null })),
+    prepareStashSave: vi.fn(async () => ({
+      ok: false,
+      blocked: true,
+      reason: '假桥未配置 Stash 保存计划。',
+      plan: null,
+      changes: { tracked: [], untracked: [], included: [] },
+    })),
+    executeStashSave: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置 Stash 保存执行。', execution: null, entries: [] })),
+    prepareStashApply: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置 Stash 应用计划。', plan: null, entries: [] })),
+    executeStashApply: vi.fn(async () => ({
+      ok: false,
+      blocked: true,
+      reason: '假桥未配置 Stash 应用执行。',
+      execution: null,
+      entries: [],
+      conflicted: false,
+      conflictedPaths: [],
+    })),
   }
   return Object.assign(stub, overrides)
 }
