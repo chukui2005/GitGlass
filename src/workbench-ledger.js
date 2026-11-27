@@ -71,6 +71,7 @@ const intentText = {
   'Read merge target ref': '读取待合并引用',
   'Validate merge target ref': '校验待合并引用',
   'Read HEAD for merge': '读取合并起点',
+  'Read HEAD for abort': '读取中止前提交',
   'Read HEAD after merge': '读取合并后提交',
   'Read merge commit parents': '读取合并提交父提交',
   'Merge branch': '合并分支',

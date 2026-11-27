@@ -1,4 +1,4 @@
-const { MergeService, parseUnmergedIndex, conflictCode, isFullMergeRef, normalizeMergeRequest, normalizeMergetoolRequest, mergeAvailability, describeStaleMerge, classifyOutcome, mergeArgv, mergetoolArgv, CONTINUE_ARGV, ABORT_ARGV, MERGETOOL_TIMEOUT_MS, PREVIEW_EXPIRED } = require('../../electron/merge-service.cjs')
+const { MergeService, parseUnmergedIndex, conflictCode, isFullMergeRef, normalizeMergeRequest, normalizeMergetoolRequest, mergeAvailability, describeStaleMerge, describeStaleAbort, classifyOutcome, mergeArgv, mergetoolArgv, CONTINUE_ARGV, ABORT_ARGV, MERGETOOL_TIMEOUT_MS, PREVIEW_EXPIRED } = require('../../electron/merge-service.cjs')
 const { RepositoryService } = require('../../electron/repository-service.cjs')
 
 // 合并与冲突的纯逻辑：不启动 Git，也不启动 Electron。
@@ -175,10 +175,19 @@ describe('request validation', () => {
 
 describe('fixed argv', () => {
   it('merges a full ref without ever opening an editor or being interactive', () => {
-    expect(mergeArgv('refs/heads/topic')).toEqual(['merge', '--no-edit', '--', 'refs/heads/topic'])
-    expect(mergeArgv('refs/tags/v1')).toEqual(['merge', '--no-edit', '--', 'refs/tags/v1'])
+    expect(mergeArgv('refs/heads/topic')).toEqual(['merge', '--no-edit', '--no-overwrite-ignore', '--', 'refs/heads/topic'])
+    expect(mergeArgv('refs/tags/v1')).toEqual(['merge', '--no-edit', '--no-overwrite-ignore', '--', 'refs/tags/v1'])
     expect(mergeArgv('refs/heads/topic')).not.toContain('-e')
     expect(mergeArgv('refs/heads/topic')).not.toContain('--squash')
+  })
+
+  it('never lets a merge silently overwrite an ignored local file', () => {
+    // Git's default is --overwrite-ignore: a fast-forward merge replaces a file that
+    // is ignored (so `git status` never showed it) without asking. GitGlass always
+    // pins the safe side, and the real-Git regression proves Git honours it.
+    expect(mergeArgv('refs/heads/topic')).toContain('--no-overwrite-ignore')
+    expect(mergeArgv('refs/heads/topic')).not.toContain('--overwrite-ignore')
+    expect(mergeArgv('refs/heads/topic').indexOf('--no-overwrite-ignore')).toBeLessThan(mergeArgv('refs/heads/topic').indexOf('--'))
   })
 
   it('continues through Git\'s own merge message and aborts with the merge command', () => {
@@ -230,6 +239,20 @@ describe('plan expiry', () => {
     expect(describeStaleMerge(null, current)).toBe(PREVIEW_EXPIRED)
     expect(describeStaleMerge(snapshot, null)).toBe(PREVIEW_EXPIRED)
   })
+
+  it('binds an abort preview to the repository, branch, HEAD and MERGE_HEAD', () => {
+    // 四项都要各自成立才允许执行：两个克隆可以停在同一个合并目标上，姓名与哈希都一样，
+    // 只有仓库路径不同 —— 那正是「在 A 里预览、切到 B 再确认」会误中止别人的场景。
+    const abortSnapshot = { repo: 'D:/repo', branch: 'main', head: SHA_A, mergeHead: SHA_B }
+    const abortCurrent = { ...abortSnapshot }
+    expect(describeStaleAbort(abortSnapshot, abortCurrent)).toBe('')
+    expect(describeStaleAbort(abortSnapshot, { ...abortCurrent, repo: 'D:/clone-b' })).toContain('切换了仓库')
+    expect(describeStaleAbort(abortSnapshot, { ...abortCurrent, branch: 'feature' })).toContain('当前分支')
+    expect(describeStaleAbort(abortSnapshot, { ...abortCurrent, head: SHA_C })).toContain('提交在预览后发生了变化')
+    expect(describeStaleAbort(abortSnapshot, { ...abortCurrent, mergeHead: SHA_C })).toContain('合并的状态')
+    expect(describeStaleAbort(null, abortCurrent)).toBe(PREVIEW_EXPIRED)
+    expect(describeStaleAbort(abortSnapshot, null)).toBe(PREVIEW_EXPIRED)
+  })
 })
 
 describe('outcome classification', () => {
@@ -279,7 +302,7 @@ describe('preview lifecycle in the service', () => {
     const { service, repository, records } = fakeRepository()
     const prepared = await service.prepareMerge({ ref: 'refs/heads/topic' })
     expect(prepared.ok).toBe(true)
-    expect(prepared.plan.argv).toEqual(['merge', '--no-edit', '--', 'refs/heads/topic'])
+    expect(prepared.plan.argv).toEqual(['merge', '--no-edit', '--no-overwrite-ignore', '--', 'refs/heads/topic'])
     expect(prepared.preview).toMatchObject({ branch: 'main', head: SHA_A, target: SHA_B })
 
     const executed = await service.executeMerge({ ref: 'refs/heads/topic' }, prepared.plan.operationId)

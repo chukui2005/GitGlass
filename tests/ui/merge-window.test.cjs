@@ -20,7 +20,7 @@ describe('v0.6.11 merge and conflicts (real window)', () => {
     const { scenarioA } = readSummary()
     const fixture = scenarioA.fixture
     // 发起：计划里是固定 argv，预览同时记录双方提交 ID。
-    expect(scenarioA.plannedCommand).toBe('git merge --no-edit -- refs/heads/topic')
+    expect(scenarioA.plannedCommand).toBe('git merge --no-edit --no-overwrite-ignore -- refs/heads/topic')
     expect(scenarioA.previewFacts).toEqual(expect.arrayContaining([shortHash(fixture.main), shortHash(fixture.topic)]))
     expect(scenarioA.headBeforeMerge).toBe(fixture.main)
 
@@ -56,7 +56,7 @@ describe('v0.6.11 merge and conflicts (real window)', () => {
     const { scenarioA } = readSummary()
     // 「重启窗口」换了一个渲染进程，所以重启前的合并记录单独读一次。
     expect(scenarioA.mergeRecords).toEqual([
-      { intent: 'Merge branch', argv: ['git', 'merge', '--no-edit', '--', 'refs/heads/topic'], ok: false, rejected: false },
+      { intent: 'Merge branch', argv: ['git', 'merge', '--no-edit', '--no-overwrite-ignore', '--', 'refs/heads/topic'], ok: false, rejected: false },
     ])
     const byIntent = (intent) => scenarioA.userRecords.filter((record) => record.intent === intent)
     expect(byIntent('Stage file').map((record) => record.argv)).toEqual([['git', 'add', '--', 'shared.txt']])
@@ -70,7 +70,7 @@ describe('v0.6.11 merge and conflicts (real window)', () => {
   it('aborts a conflicted merge back to the real pre-merge state', () => {
     const { scenarioB } = readSummary()
     const fixture = scenarioB.fixture
-    expect(scenarioB.plannedCommand).toBe('git merge --no-edit -- refs/heads/topic')
+    expect(scenarioB.plannedCommand).toBe('git merge --no-edit --no-overwrite-ignore -- refs/heads/topic')
     expect(scenarioB.beforeAbort.head).toBe(fixture.main)
     expect(scenarioB.beforeAbort.mergeHead).toBe(fixture.topic)
     expect(scenarioB.beforeAbort.content).toContain('<<<<<<<')

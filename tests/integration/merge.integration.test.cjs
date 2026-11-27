@@ -94,7 +94,7 @@ describe('v0.6.11 merge plans (real Git)', () => {
     const side = await sideBranch(work)
     const prepared = await merge.prepareMerge({ ref: 'refs/heads/side' })
     expect(prepared.ok).toBe(true)
-    expect(prepared.plan.argv).toEqual(['merge', '--no-edit', '--', 'refs/heads/side'])
+    expect(prepared.plan.argv).toEqual(['merge', '--no-edit', '--no-overwrite-ignore', '--', 'refs/heads/side'])
     expect(prepared.preview).toMatchObject({ branch: 'main', head: main, target: side })
 
     const executed = await merge.executeMerge({ ref: 'refs/heads/side' }, prepared.plan.operationId)
@@ -104,8 +104,58 @@ describe('v0.6.11 merge plans (real Git)', () => {
     expect(executed.execution.ok).toBe(true)
     expect(executed.execution.stderr).not.toContain('editor')
     expect(userMergeRecords(commands)).toHaveLength(1)
-    expect(userMergeRecords(commands)[0].argv).toEqual(['git', 'merge', '--no-edit', '--', 'refs/heads/side'])
+    expect(userMergeRecords(commands)[0].argv).toEqual(['git', 'merge', '--no-edit', '--no-overwrite-ignore', '--', 'refs/heads/side'])
     expect(executed.conflicts).toMatchObject({ unmergedCount: 0, mergeInProgress: false })
+  })
+
+  it('refuses to let a fast-forward merge replace an ignored local file', async () => {
+    // 独立 fixture：.gitignore 就在 base 提交里，topic 只比 main 多一个提交，所以这是一次
+    // 真正的快进合并。main 的工作区里有一个被忽略的同名本地文件：它从未被提交、
+    // `git status` 也看不见它，因此「工作区干净」这一条检查挡不住覆盖 ——
+    // 只有 Git 的 --no-overwrite-ignore 挡得住。
+    tempWorkspace()
+    const work = path.join(workspace, 'work')
+    fs.mkdirSync(work)
+    await git(work, ['init', '-b', 'main'])
+    await git(work, ['config', 'user.name', 'Merge Fixture'])
+    await git(work, ['config', 'user.email', 'merge@test.local'])
+    await git(work, ['config', 'core.autocrlf', 'false'])
+    await git(work, ['config', 'core.editor', 'gitglass-editor-must-not-run'])
+    await git(work, ['config', 'commit.gpgsign', 'false'])
+    write(work, '.gitignore', 'ignored.txt\n')
+    write(work, 'kept.txt', 'base\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const mainHead = trim(await git(work, ['rev-parse', 'HEAD']))
+    await git(work, ['switch', '-q', '-c', 'topic'])
+    write(work, 'ignored.txt', 'tracked on topic\n')
+    await git(work, ['add', '-f', 'ignored.txt'])
+    await git(work, ['commit', '-q', '-m', 'feat: topic tracks the ignored file'])
+    await git(work, ['switch', '-q', 'main'])
+    write(work, 'ignored.txt', 'local scratch\n')
+
+    const merge = new MergeService(new RepositoryService(commandsFor(), () => work))
+    // 被忽略的未跟踪文件不会让工作区变「脏」：合并计划因此是允许的。
+    expect(trim(await git(work, ['status', '--porcelain']))).toBe('')
+    const prepared = await merge.prepareMerge({ ref: 'refs/heads/topic' })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    expect(prepared.plan.argv).toContain('--no-overwrite-ignore')
+
+    const executed = await merge.executeMerge({ ref: 'refs/heads/topic' }, prepared.plan.operationId)
+    expect(executed.outcome).toBe('failed')
+    expect(executed.execution.ok).toBe(false)
+    // HEAD 没有动，本地文件一字未改，Git 的原始说明留在账本里。
+    expect(trim(await git(work, ['rev-parse', 'HEAD']))).toBe(mainHead)
+    expect(fs.readFileSync(path.join(work, 'ignored.txt'), 'utf8')).toBe('local scratch\n')
+    expect(executed.execution.stderr).toContain('ignored.txt')
+
+    // 孪生仓库里用 Git 的默认参数跑同一次快进合并：默认的 --overwrite-ignore 会静默覆盖
+    // 那个文件并推进 HEAD。这条对比证明上面的拒绝来自我们固定的开关，而不是环境巧合。
+    const twin = path.join(workspace, 'twin-ignore')
+    fs.cpSync(work, twin, { recursive: true })
+    await git(twin, ['merge', '--no-edit', '--', 'refs/heads/topic'])
+    expect(fs.readFileSync(path.join(twin, 'ignored.txt'), 'utf8')).toBe('tracked on topic\n')
+    expect(trim(await git(twin, ['rev-parse', 'HEAD']))).not.toBe(mainHead)
   })
 
   it('creates a real merge commit whose message is the one Git writes itself', async () => {
@@ -289,7 +339,7 @@ describe('v0.6.11 merge plans (real Git)', () => {
     const prepared = await merge.prepareMerge({ ref: 'refs/tags/v1' })
     expect(prepared.ok).toBe(true)
     expect(prepared.preview.target).toBe(tagCommit)
-    expect(prepared.plan.argv).toEqual(['merge', '--no-edit', '--', 'refs/tags/v1'])
+    expect(prepared.plan.argv).toEqual(['merge', '--no-edit', '--no-overwrite-ignore', '--', 'refs/tags/v1'])
     const executed = await merge.executeMerge({ ref: 'refs/tags/v1' }, prepared.plan.operationId)
     // main~1 是 main 的祖先：这次合并必须如实报「已是最新」，HEAD 不动。
     expect(executed).toMatchObject({ ok: true, outcome: 'up-to-date' })
@@ -405,6 +455,99 @@ describe('v0.6.11 continue and abort (real Git)', () => {
     const repeated = await merge.executeAbort(abortPreview.plan.operationId)
     expect(repeated.reason).toContain('预览已过期')
     expect(userRecords(commands, 'Abort merge')).toHaveLength(1)
+  })
+
+  it('binds the abort preview to the reviewed repository, even when another clone sits on the same merge', async () => {
+    const { work, merge, current } = await setup({ conflicting: true })
+    const prepared = await merge.prepareMerge({ ref: 'refs/heads/topic' })
+    await merge.executeMerge({ ref: 'refs/heads/topic' }, prepared.plan.operationId)
+    const headBefore = trim(await git(work, ['rev-parse', 'HEAD']))
+    const mergeHead = trim(await git(work, ['rev-parse', 'MERGE_HEAD']))
+
+    // 第二个克隆：同一个提交、同一个分支名、同一个待合并提交 —— 合并目标一模一样，
+    // 与 A 的唯一区别是仓库路径。这正是「在 A 里预览、切到 B 再确认」的场景。
+    const clone = path.join(workspace, 'clone-b')
+    // `-c core.autocrlf=false` 也管住 clone 自己那次检出：换行若被本机默认改写成 CRLF，
+    // 再去设置 autocrlf=false 会让每个文本文件都显示为已修改，克隆就不是干净工作区了。
+    await git(workspace, ['-c', 'core.autocrlf=false', 'clone', '-q', work, clone])
+    await git(clone, ['config', 'user.name', 'Merge Fixture'])
+    await git(clone, ['config', 'user.email', 'merge@test.local'])
+    await git(clone, ['config', 'core.autocrlf', 'false'])
+    await git(clone, ['config', 'core.editor', 'gitglass-editor-must-not-run'])
+    await git(clone, ['branch', 'topic', 'origin/topic'])
+    const cloneMerge = new MergeService(new RepositoryService(commandsFor(), () => clone))
+    const clonePlan = await cloneMerge.prepareMerge({ ref: 'refs/heads/topic' })
+    expect(clonePlan.ok, clonePlan.reason).toBe(true)
+    expect(await cloneMerge.executeMerge({ ref: 'refs/heads/topic' }, clonePlan.plan.operationId)).toMatchObject({ outcome: 'conflict' })
+    // 两个克隆此刻在分支、HEAD 与 MERGE_HEAD 上完全一致。
+    expect(trim(await git(clone, ['rev-parse', 'HEAD']))).toBe(headBefore)
+    expect(trim(await git(clone, ['rev-parse', 'MERGE_HEAD']))).toBe(mergeHead)
+
+    const abortPreview = await merge.prepareAbort()
+    expect(abortPreview.ok).toBe(true)
+    expect(abortPreview.preview).toMatchObject({ branch: 'main', head: headBefore, mergeHead })
+
+    // 切库：同一个 service，仓库路径现在指向 B。
+    current.root = clone
+    const refused = await merge.executeAbort(abortPreview.plan.operationId)
+    expect(refused).toMatchObject({ ok: false, blocked: true, execution: null })
+    expect(refused.reason).toContain('切换了仓库')
+    expect(refused.record).toMatchObject({ rejected: true, displayCommand: '本地校验拒绝，未执行 Git 命令' })
+    // B 的合并没有被中止，A 的也没有。
+    expect(trim(await git(clone, ['rev-parse', 'MERGE_HEAD']))).toBe(mergeHead)
+    expect(trim(await git(clone, ['diff', '--name-only', '--diff-filter=U']))).toBe('shared.txt')
+    expect(trim(await git(work, ['rev-parse', 'MERGE_HEAD']))).toBe(mergeHead)
+    // 被拒绝的确认也用掉了这次预览。
+    expect((await merge.executeAbort(abortPreview.plan.operationId)).reason).toContain('预览已过期')
+  })
+
+  it('expires an abort preview when the branch, HEAD or the merge itself moved', async () => {
+    const { work, merge, commands } = await setup({ conflicting: true })
+    const prepared = await merge.prepareMerge({ ref: 'refs/heads/topic' })
+    await merge.executeMerge({ ref: 'refs/heads/topic' }, prepared.plan.operationId)
+    const headBefore = trim(await git(work, ['rev-parse', 'HEAD']))
+    const topicHead = trim(await git(work, ['rev-parse', 'refs/heads/topic']))
+
+    // 分支名变了（`git switch` 在合并中会被 Git 拒绝，所以直接改 HEAD 的符号引用）：
+    // 合并没有结束，但「在 main 上预览的中止」已经不是同一次操作。
+    const onBranch = await merge.prepareAbort()
+    expect(onBranch.ok).toBe(true)
+    await git(work, ['branch', 'other'])
+    await git(work, ['symbolic-ref', 'HEAD', 'refs/heads/other'])
+    expect(trim(await git(work, ['rev-parse', '--abbrev-ref', 'HEAD']))).toBe('other')
+    const branchDrift = await merge.executeAbort(onBranch.plan.operationId)
+    expect(branchDrift.reason).toContain('当前分支')
+    expect(trim(await git(work, ['rev-parse', 'MERGE_HEAD']))).not.toBe('')
+
+    // HEAD 变了，MERGE_HEAD 仍在：`git merge --abort` 照样会成功，所以这里必须由我们拒绝。
+    // 移动的是 other 分支的引用（HEAD 仍指向 other），这样分支名不变、只有提交变了。
+    const onHead = await merge.prepareAbort()
+    expect(onHead.ok, onHead.reason).toBe(true)
+    expect(onHead.preview.head).toBe(headBefore)
+    await git(work, ['update-ref', 'refs/heads/other', topicHead])
+    expect(trim(await git(work, ['rev-parse', 'HEAD']))).toBe(topicHead)
+    const headDrift = await merge.executeAbort(onHead.plan.operationId)
+    expect(headDrift.reason).toContain('提交在预览后发生了变化')
+    expect(trim(await git(work, ['rev-parse', 'MERGE_HEAD']))).not.toBe('')
+    // 两次拒绝都只是本地校验：账本里没有多出任何一条「已执行」的中止。
+    expect(userRecords(commands, 'Abort merge').filter((record) => record.ok)).toHaveLength(0)
+  })
+
+  it('refuses a previewed abort once the merge has been finished outside the app', async () => {
+    const { work, merge, commands } = await setup({ conflicting: true })
+    const prepared = await merge.prepareMerge({ ref: 'refs/heads/topic' })
+    await merge.executeMerge({ ref: 'refs/heads/topic' }, prepared.plan.operationId)
+    const abortPreview = await merge.prepareAbort()
+    expect(abortPreview.ok).toBe(true)
+
+    // 预览之后，合并在 GitGlass 之外被完成：MERGE_HEAD 消失，HEAD 前进。
+    await git(work, ['merge', '--abort'])
+    const finished = await merge.executeAbort(abortPreview.plan.operationId)
+    expect(finished).toMatchObject({ ok: false, blocked: true, execution: null })
+    expect(finished.reason).toContain('合并已经结束')
+    expect(finished.record).toMatchObject({ rejected: true })
+    expect(userRecords(commands, 'Abort merge').filter((record) => record.ok)).toHaveLength(0)
+    expect(trim(await git(work, ['status', '--porcelain=v1']))).toBe('')
   })
 
   it('refuses continue and abort once the merge is finished', async () => {

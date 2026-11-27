@@ -34,7 +34,20 @@ const MERGETOOL_INTENT = 'Run merge tool'
 const CONTINUE_ARGV = ['commit', '--no-edit', '--cleanup=strip']
 const ABORT_ARGV = ['merge', '--abort']
 
-function mergeArgv(ref) { return ['merge', '--no-edit', '--', ref] }
+/**
+ * 合并的固定 argv。两个参数各有理由：
+ *
+ * - `--no-edit`：合并从不启动编辑器。
+ * - `--no-overwrite-ignore`：Git 默认是 `--overwrite-ignore`，快进合并会**静默覆盖**工作区里
+ *   被忽略的同名文件（`git status` 看不见它，所以「工作区干净」也挡不住）。那是一个用户从未
+ *   提交、GitGlass 也从未展示过的文件，却被一次合并无声替换。加上这个开关后 Git 会拒绝并
+ *   保持 HEAD 与文件不变，真实 Git 回归在 `tests/integration/merge.integration.test.cjs` 里
+ *   用一对相同的仓库对比证明开关确实起作用。
+ *
+ * @param {string} ref 完整引用（`refs/heads/…` / `refs/remotes/…` / `refs/tags/…`）
+ * @returns {string[]}
+ */
+function mergeArgv(ref) { return ['merge', '--no-edit', '--no-overwrite-ignore', '--', ref] }
 function mergetoolArgv(filePath) { return ['mergetool', '--no-prompt', '--', filePath] }
 
 /**
@@ -193,6 +206,26 @@ function describeStaleMerge(snapshot, current) {
   if (snapshot.branch !== current.branch) return '当前分支在预览后发生了变化，请重新预览这次合并。'
   if (snapshot.head !== current.head) return '当前分支的提交在预览后发生了变化，请重新预览这次合并。'
   if (snapshot.target !== current.target) return '待合并的引用在预览后移动了，请重新预览这次合并。'
+  return ''
+}
+
+/**
+ * 中止的预览是否仍然成立：仓库、分支、HEAD 与 MERGE_HEAD 四项都必须与预览时一致。
+ *
+ * 四项缺一不可。只看「现在还在合并」是不够的：两个克隆可以同时停在同一个合并目标上，
+ * 分支名、HEAD 与 MERGE_HEAD 都可能一模一样，而 `git merge --abort` 作用的是**当前打开的
+ * 仓库**。不核对仓库路径，在 A 里预览、切到 B 再确认，就会把 B 的合并中止掉。
+ *
+ * @param {{ repo?: string, branch?: string, head?: string, mergeHead?: string } | null | undefined} snapshot
+ * @param {{ repo?: string, branch?: string, head?: string, mergeHead?: string } | null | undefined} current
+ * @returns {string} 空字符串表示仍然成立，否则是中文原因。
+ */
+function describeStaleAbort(snapshot, current) {
+  if (!snapshot || !current) return PREVIEW_EXPIRED
+  if (snapshot.repo !== current.repo) return '预览后切换了仓库，请重新预览这次中止。'
+  if (snapshot.branch !== current.branch) return '当前分支在预览后发生了变化，请重新预览这次中止。'
+  if (snapshot.head !== current.head) return '当前分支的提交在预览后发生了变化，请重新预览这次中止。'
+  if (snapshot.mergeHead !== current.mergeHead) return '这次合并的状态在预览后发生了变化，请重新预览中止。'
   return ''
 }
 
@@ -433,8 +466,10 @@ class MergeService {
     }
     const head = await this.readHead()
     const plan = this.plan(ABORT_ARGV, ABORT_INTENT, operationId)
-    const snapshot = { repo: this.cwd, branch: state.branch, head: head.commit, ref: '', target: '' }
-    this.repository.rememberPreview(plan.operationId, { family: 'merge-abort', argv: ABORT_ARGV, intent: ABORT_INTENT, snapshot, mergeHead: merge.commit })
+    // 中止的计划绑定四项事实：仓库、分支、HEAD 与 MERGE_HEAD。执行前逐项复核，
+    // 旧计划绝不会落到另一个仓库或另一次合并上。
+    const snapshot = { repo: this.cwd, branch: state.branch, head: head.commit, mergeHead: merge.commit }
+    this.repository.rememberPreview(plan.operationId, { family: 'merge-abort', argv: ABORT_ARGV, intent: ABORT_INTENT, snapshot })
     return {
       ok: true,
       blocked: false,
@@ -452,7 +487,25 @@ class MergeService {
     }
   }
 
-  /** 中止合并：预览过的 argv 只有 `git merge --abort`，执行前复核合并状态。 */
+  /**
+   * 中止前要复核的四项事实：仓库、分支、HEAD 与 MERGE_HEAD。
+   * `failure` 非空表示某一项读不出来（失败或被截断）——此时终止写入并说明原因。
+   */
+  async abortFacts() {
+    const repo = this.cwd
+    const state = await this.repository.state()
+    if (!state.ok) {
+      return { failure: state.error || '无法读取当前工作区状态，请刷新后重试。', repo, branch: '', head: '', mergeHead: '' }
+    }
+    const head = await this.readHead('Read HEAD for abort')
+    if (!head.ok) {
+      const failure = head.truncated ? '当前分支的提交读取被截断，无法确认中止范围。请重试。' : '无法读取当前分支的提交，请刷新后重试。'
+      return { failure, repo, branch: state.branch, head: '', mergeHead: '' }
+    }
+    return { failure: '', repo, branch: state.branch, head: head.commit, mergeHead: this.readMergeHead().commit }
+  }
+
+  /** 中止合并：预览过的 argv 只有 `git merge --abort`，执行前复核仓库、分支、HEAD 与 MERGE_HEAD。 */
   async executeAbort(operationId) {
     const preview = this.repository.takePreview(operationId, 'merge-abort')
     if (!preview) {
@@ -463,9 +516,13 @@ class MergeService {
       const reason = '合并已经结束，无需中止。'
       return { ok: false, blocked: true, reason, execution: null, record: this.rejectMerge(ABORT_ARGV, reason), state: await this.repository.state(), conflicts: await this.conflicts() }
     }
-    if (preview.mergeHead && merge.commit && preview.mergeHead !== merge.commit) {
-      const reason = '这次合并的状态在预览后发生了变化，请重新预览中止。'
-      return { ok: false, blocked: true, reason, execution: null, record: this.rejectMerge(ABORT_ARGV, reason), state: await this.repository.state(), conflicts: await this.conflicts() }
+    const current = await this.abortFacts()
+    if (current.failure) {
+      return { ok: false, blocked: true, reason: current.failure, execution: null, record: this.rejectMerge(ABORT_ARGV, current.failure), state: await this.repository.state(), conflicts: await this.conflicts() }
+    }
+    const stale = describeStaleAbort(preview.snapshot, current)
+    if (stale) {
+      return { ok: false, blocked: true, reason: stale, execution: null, record: this.rejectMerge(ABORT_ARGV, stale), state: await this.repository.state(), conflicts: await this.conflicts() }
     }
     const execution = await this.run(preview.argv, preview.intent, 'user', operationId)
     const state = await this.repository.state()
@@ -623,6 +680,7 @@ module.exports = {
   normalizeMergetoolRequest,
   mergeAvailability,
   describeStaleMerge,
+  describeStaleAbort,
   classifyOutcome,
   mergeArgv,
   mergetoolArgv,

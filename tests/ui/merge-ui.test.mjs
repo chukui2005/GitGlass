@@ -26,7 +26,7 @@ const MERGE_PLAN = {
   ok: true,
   blocked: false,
   reason: '',
-  plan: { operationId: 'op-merge', displayCommand: 'git merge --no-edit -- refs/heads/topic' },
+  plan: { operationId: 'op-merge', displayCommand: 'git merge --no-edit --no-overwrite-ignore -- refs/heads/topic' },
   preview: {
     ref: 'refs/heads/topic',
     branch: 'main',
@@ -129,7 +129,7 @@ describe('merge entry and plan (rendered)', () => {
     expect(stub.executeMerge).not.toHaveBeenCalled()
 
     expect(panel.getByText('计划执行（尚未运行）')).toBeInTheDocument()
-    expect(contextPanel().querySelector('.planned-command')).toHaveTextContent('git merge --no-edit -- refs/heads/topic')
+    expect(contextPanel().querySelector('.planned-command')).toHaveTextContent('git merge --no-edit --no-overwrite-ignore -- refs/heads/topic')
     // 预览同时记录双方提交 ID。
     expect(panel.getByTitle('a'.repeat(40))).toHaveTextContent('aaaaaaa')
     expect(panel.getByTitle('b'.repeat(40))).toHaveTextContent('bbbbbbb')

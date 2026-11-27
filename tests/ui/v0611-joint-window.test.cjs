@@ -21,7 +21,7 @@ describe('v0.6.11 joint acceptance (real Electron)', () => {
     const data = readSummary()
 
     // ---- A. 合并：计划是完整引用，执行后产生真实冲突，MERGE_HEAD 与未合并索引同时存在。
-    expect(data.merge.plannedCommand).toBe('git merge --no-edit -- refs/heads/topic')
+    expect(data.merge.plannedCommand).toBe('git merge --no-edit --no-overwrite-ignore -- refs/heads/topic')
     expect(data.merge.previewNamesCommitIds).toBe(true)
     expect(data.merge.afterConflict.codes).toEqual(['UU'])
     expect(data.merge.afterConflict.names).toEqual(['选择冲突文件 shared.txt'])
@@ -42,7 +42,7 @@ describe('v0.6.11 joint acceptance (real Electron)', () => {
     expect(data.merge.afterContinue.panelGone).toBe(true)
 
     // ---- B. 中止：真实 HEAD、文件与索引回到合并前。
-    expect(data.abort.plannedCommand).toBe('git merge --no-edit -- refs/heads/topic2')
+    expect(data.abort.plannedCommand).toBe('git merge --no-edit --no-overwrite-ignore -- refs/heads/topic2')
     expect(data.abort.beforeAbortUnmerged).toEqual(['shared.txt'])
     expect(data.abort.afterAbort.head).toBe(data.abort.afterAbort.expectedHead)
     expect(data.abort.afterAbort.mergeHead).toBe('')
@@ -72,7 +72,7 @@ describe('v0.6.11 joint acceptance (real Electron)', () => {
     // 记录——生产环境账本在主进程，不受窗口重载影响。
     const recordsOf = (intent) => data.ledger.filter((record) => record.intent === intent)
     expect(recordsOf('Merge branch').map((record) => record.argv)).toEqual([
-      ['git', 'merge', '--no-edit', '--', 'refs/heads/topic2'],
+      ['git', 'merge', '--no-edit', '--no-overwrite-ignore', '--', 'refs/heads/topic2'],
     ])
     expect(recordsOf('Continue merge')[0].argv).toEqual(['git', 'commit', '--no-edit', '--cleanup=strip'])
     expect(recordsOf('Continue merge')[0].ok).toBe(true)
