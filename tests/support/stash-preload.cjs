@@ -9,6 +9,7 @@ const { contextBridge } = require('electron')
 const { GitCommandService } = require('../../electron/git-command-service.cjs')
 const { RepositoryService } = require('../../electron/repository-service.cjs')
 const { StashService } = require('../../electron/stash-service.cjs')
+const { MergeService } = require('../../electron/merge-service.cjs')
 
 const repository = process.env.GITGLASS_STASH_ROOT || ''
 const commands = new GitCommandService({
@@ -19,6 +20,7 @@ const commands = new GitCommandService({
 })
 const service = new RepositoryService(commands, () => repository)
 const stash = new StashService(service, commands)
+const merge = new MergeService(service)
 const changedListeners = new Set()
 
 function stateOrEmpty() {
@@ -122,6 +124,18 @@ contextBridge.exposeInMainWorld('gitglass', {
   executeStashSave: async (request, operationId) => stash.executeSave(request, operationId),
   prepareStashApply: async (request) => stash.prepareApply(request),
   executeStashApply: async (request, operationId) => stash.executeApply(request, operationId),
+
+  // 合并与冲突（0.6.11 PR 2）：这个探针只驱动 Stash 那条线，但工作台里已经同时存在
+  // 合并入口与冲突视图。假桥必须与生产 preload 同形，否则冲突视图会渲染成
+  // 「无法读取未合并项」这种看似产品缺陷的测试自造现象。
+  getConflicts: async () => merge.conflicts(),
+  prepareMerge: async (request) => merge.prepareMerge(request),
+  executeMerge: async (request, operationId) => merge.executeMerge(request, operationId),
+  continueMerge: async () => merge.continueMerge(),
+  prepareMergeAbort: async () => merge.prepareAbort(),
+  executeMergeAbort: async (operationId) => merge.executeAbort(operationId),
+  prepareMergetool: async (request) => merge.prepareMergetool(request),
+  executeMergetool: async (request, operationId) => merge.executeMergetool(request, operationId),
 
   chooseRepository: async () => ({ canceled: true }),
   openRepository: async () => ({ ok: false, message: '联调探针固定在临时仓库上。' }),

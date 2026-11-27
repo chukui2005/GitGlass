@@ -9,6 +9,7 @@ const { contextBridge } = require('electron')
 const { GitCommandService } = require('../../electron/git-command-service.cjs')
 const { RepositoryService } = require('../../electron/repository-service.cjs')
 const { MergeService } = require('../../electron/merge-service.cjs')
+const { StashService } = require('../../electron/stash-service.cjs')
 
 const repository = process.env.GITGLASS_MERGE_REPOSITORY || ''
 const commands = new GitCommandService({
@@ -19,6 +20,7 @@ const commands = new GitCommandService({
 })
 const service = new RepositoryService(commands, () => repository)
 const mergeService = new MergeService(service)
+const stashService = new StashService(service, commands)
 const changedListeners = new Set()
 
 function stateOrEmpty() {
@@ -124,6 +126,15 @@ contextBridge.exposeInMainWorld('gitglass', {
   executeMergeAbort: async (operationId) => mergeService.executeAbort(operationId),
   prepareMergetool: async (request) => mergeService.prepareMergetool(request),
   executeMergetool: async (request, operationId) => mergeService.executeMergetool(request, operationId),
+
+  // Stash（0.6.11 PR 1）：这个探针只驱动合并那条线，但工作台里已经同时存在 Stash 区块。
+  // 假桥必须与生产 preload 同形，否则区块会渲染成「无法读取 Stash 列表」这种
+  // 看似产品缺陷的测试自造现象。这里如实转给同一条读取/预览/执行路径。
+  listStashes: async () => stashService.list(),
+  prepareStashSave: async (request) => stashService.prepareSave(request),
+  executeStashSave: async (request, operationId) => stashService.executeSave(request, operationId),
+  prepareStashApply: async (request) => stashService.prepareApply(request),
+  executeStashApply: async (request, operationId) => stashService.executeApply(request, operationId),
 
   chooseRepository: async () => ({ canceled: true }),
   openRepository: async () => ({ ok: false, message: '探针固定在合并验收仓库上。' }),
