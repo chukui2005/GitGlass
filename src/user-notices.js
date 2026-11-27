@@ -60,6 +60,11 @@ const OPERATION_LABELS = {
 
 export function operationInProgressNotice(kind) {
   if (!kind) return null;
+  // 合并可以在 GitGlass 里完成或中止（冲突面板），所以这里不再把用户支到终端；
+  // rebase / cherry-pick / revert 仍然只能在终端处理。
+  if (kind === "merge") {
+    return { type: "error", text: "仓库正在进行合并；请在冲突面板解决冲突后继续或中止。" };
+  }
   const label = OPERATION_LABELS[kind] || "Git";
   return {
     type: "error",
@@ -69,4 +74,48 @@ export function operationInProgressNotice(kind) {
 
 export function operationFinishedNotice() {
   return { type: "success", text: "仓库已回到正常状态。" };
+}
+
+const REJECTION_PREFIX = "本地校验拒绝，未执行 Git 命令。";
+
+/** 合并、继续与中止：成功只说结果，冲突指向冲突面板，失败指向命令账本。 */
+export function mergeNotice(result) {
+  if (result?.execution?.rejected) return { type: "error", text: `${REJECTION_PREFIX}${result?.execution?.userMessage || "请重新预览后重试。"}` };
+  const success = {
+    "up-to-date": "已是最新，没有需要合并的内容。",
+    "fast-forward": "已快进合并。",
+    merged: "已创建合并提交。",
+  };
+  const text = success[result?.outcome];
+  if (text) return { type: "success", text };
+  if (result?.outcome === "conflict") {
+    return { type: "error", text: "合并产生了冲突；请在冲突面板解决后继续。" };
+  }
+  return { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE };
+}
+
+export function mergeContinueNotice(result) {
+  if (result?.execution?.rejected) return { type: "error", text: `${REJECTION_PREFIX}${result?.execution?.userMessage || "请先解决全部冲突。"}` };
+  if (result?.ok) return { type: "success", text: "已完成合并提交。" };
+  return { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE };
+}
+
+export function mergeAbortNotice(result) {
+  if (result?.execution?.rejected) return { type: "error", text: `${REJECTION_PREFIX}${result?.execution?.userMessage || "请刷新后重试。"}` };
+  if (result?.ok) return { type: "success", text: "已中止合并，工作区回到合并前。" };
+  return { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE };
+}
+
+export function mergetoolNotice(result) {
+  if (result?.execution?.rejected) return { type: "error", text: `${REJECTION_PREFIX}${result?.execution?.userMessage || "请重新预览后重试。"}` };
+  if (result?.ok) return { type: "success", text: "合并工具已处理这个文件。" };
+  return { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE };
+}
+
+/** 「标记已处理」复用暂存逻辑，所以反馈也按暂存结果说。 */
+export function conflictStageNotice(result) {
+  const execution = result?.execution;
+  if (execution?.ok) return { type: "success", text: "已标记为已处理。" };
+  if (execution?.rejected) return { type: "error", text: `${REJECTION_PREFIX}${execution.userMessage || "请刷新工作区后重试。"}` };
+  return { type: "error", text: "这个文件仍未标记为已处理，请查看命令账本中的诊断信息。" };
 }

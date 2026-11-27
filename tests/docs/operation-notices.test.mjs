@@ -2,15 +2,22 @@ import { describe, expect, it } from 'vitest'
 import { operationFinishedNotice, operationInProgressNotice } from '../../src/user-notices.js'
 
 describe('in-progress operation copy', () => {
-  it('names the operation and tells the user how to finish it outside the app', () => {
+  it('points a merge at the in-app conflict panel instead of the terminal', () => {
+    // v0.6.11：合并可以在 GitGlass 里继续或中止，所以文案不再让用户去终端。
     expect(operationInProgressNotice('merge')).toEqual({
       type: 'error',
-      text: '仓库正在进行合并操作。请在终端完成或中止（git merge --abort）后再继续。',
+      text: '仓库正在进行合并；请在冲突面板解决冲突后继续或中止。',
     })
+    expect(operationInProgressNotice('merge').text).not.toContain('git merge --abort')
+  })
+
+  it('names the operations that still have to be finished in the terminal', () => {
     expect(operationInProgressNotice('rebase').text).toContain('变基')
     expect(operationInProgressNotice('rebase').text).toContain('git rebase --abort')
     expect(operationInProgressNotice('cherry-pick').text).toContain('遴选提交')
+    expect(operationInProgressNotice('cherry-pick').text).toContain('git cherry-pick --abort')
     expect(operationInProgressNotice('revert').text).toContain('回滚提交')
+    expect(operationInProgressNotice('revert').text).toContain('git revert --abort')
   })
 
   it('has no notice when the repository is normal', () => {
