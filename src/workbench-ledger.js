@@ -60,6 +60,11 @@ const intentText = {
   'Verify rescue commit': '验证救援提交',
   'Check rescue branch does not exist': '检查救援分支是否已存在',
   'Create reflog rescue branch': '创建救援分支',
+  'List stashes': '读取 Stash 列表',
+  'Save stash': '保存 Stash',
+  'Apply stash': '应用 Stash',
+  'Read unmerged paths': '读取未合并项',
+  'Check HEAD for stash': '检查是否有提交',
 }
 
 export function intentLabel(record) {

@@ -45,6 +45,16 @@ describe('Workbench ledger presentation', () => {
     expect(glanceSummary(null)).toBe('尚无命令记录')
   })
 
+  it('names the stash intents instead of falling back to the generic label', () => {
+    // 这些意图来自 0.6.11 的 Stash 写入线：任何一个漏登记都会让账本退回
+    // 「用户执行 / 系统读取」，审计行就看不出实际做了什么。
+    expect(intentLabel({ intent: 'List stashes', source: 'background' })).toBe('读取 Stash 列表')
+    expect(intentLabel({ intent: 'Save stash', source: 'user' })).toBe('保存 Stash')
+    expect(intentLabel({ intent: 'Apply stash', source: 'user' })).toBe('应用 Stash')
+    expect(intentLabel({ intent: 'Read unmerged paths', source: 'background' })).toBe('读取未合并项')
+    expect(intentLabel({ intent: 'Check HEAD for stash', source: 'background' })).toBe('检查是否有提交')
+  })
+
   it('puts the newest user action in the collapsed summary regardless of the panel filter', () => {
     // 记录按时间倒序：后台刷新刚写入，用户操作排在后面。
     const latest = { id: 'bg-new', source: 'background', intent: 'Read working tree status' }
