@@ -231,6 +231,16 @@ describe('conflict view (rendered)', () => {
     expect(panel.getByText('这些冲突来自其他操作；解决并暂存后按原有流程提交。')).toBeInTheDocument()
   })
 
+  it('locates the selected conflict file in the diff pane', async () => {
+    const getDiff = vi.fn(async () => ({ ok: true, stdout: '', area: 'unstaged', path: 'shared.txt' }))
+    const { user } = await renderMerge({ getConflicts: async () => mergeConflicts(), getDiff })
+    const panel = within(await waitFor(() => conflictPanel()))
+    await user.click(panel.getByRole('button', { name: '选择冲突文件 shared.txt' }))
+    await waitFor(() => expect(getDiff).toHaveBeenCalledWith({ path: 'shared.txt', area: 'unstaged' }))
+    // 中间栏换成这个冲突文件的 Diff，标题栏显示真实路径。
+    expect(document.querySelector('.main-toolbar')).toHaveTextContent('shared.txt')
+  })
+
   it('marks a conflict handled through the existing staging action', async () => {
     const operate = vi.fn(async () => ({ execution: { ok: true, operationId: 'op-stage' }, state: repositoryState({ files: [] }) }))
     const { user } = await renderMerge({ getConflicts: async () => mergeConflicts(), operate })
