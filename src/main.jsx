@@ -46,6 +46,8 @@ import { branchName, useSafetyPlans } from "./use-safety-plans.js";
 import { useRemoteOverview } from "./use-remote-overview.js";
 import { useCloneRepository } from "./use-clone-repository.js";
 import { usePanelResize } from "./use-panel-resize.js";
+import { useStash } from "./use-stash.js";
+import { StashApplyContext, StashSaveContext, StashSection } from "./stash-panel.jsx";
 import { CloneRepositoryDialog } from "./clone-repository-dialog.jsx";
 import { HistoryGraphNotice, HistoryRefs } from "./history-graph.jsx";
 import {
@@ -80,6 +82,8 @@ import {
 // memo 只会白算一次，还会让 exhaustive-deps 需要一份永远不完整的依赖表。
 function buildPaletteCommands({
   availability,
+  hasRepository = false,
+  loading = false,
   ledgerOpen,
   selected,
   commandShortcut,
@@ -88,9 +92,16 @@ function buildPaletteCommands({
   watcherActive = true,
   actions,
 }) {
+  // Stash 保存是仓库级动作：没有仓库、或正在执行其他操作时都不可用。
+  const stashSave = !hasRepository
+    ? { available: false, reason: "请先打开仓库。" }
+    : loading
+      ? { available: false, reason: "正在执行其他操作。" }
+      : { available: true, reason: "" };
   return [
     { id: "open-repository", label: "打开仓库", shortcut: commandShortcut, keywords: "打开 文件夹 仓库", ...availability.openRepository, run: actions.chooseRepo },
     { id: "clone-repository", label: "克隆仓库", keywords: "克隆 地址 远程 下载 仓库", ...availability.cloneRepository, run: actions.openClone },
+    { id: "stash-save", label: "保存 Stash…", keywords: "stash 暂存 暂存区 保存", ...stashSave, run: actions.openStashSave },
     // ⟳ 常驻按钮已降级（0.6.5 验收反馈 #21）：自动刷新正常时没有手动入口，
     // watcher 不可用时才在面板里提供手动重读；label 写明「不联网」以区别「获取…」。
     ...(watcherActive
@@ -324,6 +335,18 @@ export function App() {
     setLoading,
     setNotice,
     onOpened: applyOpenedRepository,
+  });
+  // Stash：查看、保存与应用。两条写入都是「先预览、再确认」，计划留在主进程。
+  const stash = useStash({
+    gitglass: window.gitglass,
+    repo,
+    loading,
+    setLoading,
+    refreshLedger,
+    refreshAll,
+    setNotice,
+    presetLedger,
+    setFocusedOperationId,
   });
   const staged = useMemo(
     () => state.files.filter((file) => file.area === "staged"),
@@ -589,6 +612,8 @@ export function App() {
     applyQueryResultIfCurrent(queryToken, commitResult);
     applyOverview(remoteResult);
     applyRemoteBranches(remoteBranchResult?.branches || []);
+    // Stash 列表跟随每次刷新：外部保存 / 删除条目后，序号与内容都以 Git 为准。
+    await stash.refresh(next.path || repo);
     // External Git changes refresh the history list through this path; the refs
     // sidebar must follow the same signal. The hook's sequence guard drops a
     // response from a repository switch that happened while this read was live.
@@ -822,7 +847,7 @@ export function App() {
     remoteTask,
     recoveryOpen,
     cloneOpen: clone.open,
-  });
+  }) || Boolean(stash.task);
   const blockingContextOpen = modalOpen || updates.open;
   // A merge/rebase in progress is state, not a transient message: keep it
   // visible until the user resolves it, even if a notice is dismissed.
@@ -872,6 +897,7 @@ export function App() {
     requestAnimationFrame(() => paletteReturnFocusRef.current?.focus?.());
   }
   function escapeCurrentContext() {
+    if (stash.task) { stash.cancel(); return; }
     if (safetyPlan) { setSafetyPlan(null); return; }
     if (branchPlan) { setBranchPlan(null); return; }
     if (remotePlan) { setRemotePlan(null); return; }
@@ -916,6 +942,8 @@ export function App() {
       historyMode,
       selectedArea: selected?.area,
     }),
+    hasRepository: Boolean(repo),
+    loading,
     ledgerOpen,
     selected,
     watcherActive,
@@ -925,6 +953,7 @@ export function App() {
     actions: {
       chooseRepo,
       openClone: clone.start,
+      openStashSave: stash.openSave,
       refreshFromUser,
       setHistoryMode,
       setLedgerOpen,
@@ -993,6 +1022,26 @@ export function App() {
       onRescue={requestRescue}
       onClose={() => setRecoveryOpen(false)}
     />
+  ) : stash.task ? (
+    stash.task.kind === "apply" ? (
+      <StashApplyContext
+        task={stash.task}
+        loading={loading}
+        onRestoreIndex={stash.setRestoreIndex}
+        onPrepare={stash.reprepareApply}
+        onConfirm={stash.confirmApply}
+        onCancel={stash.cancel}
+      />
+    ) : (
+      <StashSaveContext
+        task={stash.task}
+        loading={loading}
+        onField={stash.updateSaveForm}
+        onPrepare={stash.prepareSave}
+        onConfirm={stash.confirmSave}
+        onCancel={stash.cancel}
+      />
+    )
   ) : !repo ? (
     <NoRepositoryGuide loading={loading} onOpen={chooseRepo} onClone={clone.start} />
   ) : (
@@ -1630,6 +1679,17 @@ export function App() {
                   </button>
                 </div>
               </section>
+              <StashSection
+                entries={stash.entries}
+                listReason={stash.listReason}
+                truncated={stash.truncated}
+                selectedId={stash.selectedId}
+                loading={loading}
+                onSelect={stash.select}
+                onApply={stash.openApply}
+                onSave={stash.openSave}
+                onRefresh={stash.refresh}
+              />
               <SidebarRemote
                 remote={remote}
                 branches={remoteBranches}
