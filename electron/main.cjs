@@ -11,6 +11,9 @@ const { createWindowsUpdater } = require('./windows-updater.cjs')
 const { RecentRepositories, describeRecent } = require('./recent-repositories.cjs')
 const { openRepositoryPath, MAX_REPOSITORY_PATH } = require('./repository-opener.cjs')
 const { normalizeCloneRequest, prepareClone, executeClone } = require('./repository-cloner.cjs')
+// v0.6.11：Stash 与「合并 / 冲突」各自一个模块，主进程只做接线。
+const { StashService } = require('./stash-service.cjs')
+const { MergeService } = require('./merge-service.cjs')
 const { WindowStateStore, resolveLaunchBounds, trackWindowBounds } = require('./window-state.cjs')
 // 启动探针（scripts/report-startup.mjs 用）：GITGLASS_STARTUP_PROBE 未设置时是空函数，
 // 下面的 startupProbe() 调用在正常运行与打包产物里都不产生任何副作用。
@@ -41,6 +44,15 @@ const REPOSITORY_WRITE_CHANNELS = new Set([
   // still a user write: silence the watcher so a target inside the open worktree
   // cannot report the clone back as an external change.
   'repo:clone:execute',
+  // Stash：保存会清空工作区与索引，应用会写回文件、索引或产生冲突。
+  'stash:save:execute',
+  'stash:apply:execute',
+  // 合并与冲突（v0.6.11 PR 2）：合并、继续（写合并提交）、中止（回退工作区与索引）与
+  // 合并工具都会写当前仓库。
+  'merge:execute',
+  'merge:continue',
+  'merge:abort:execute',
+  'merge:mergetool:execute',
 ])
 
 let mainWindow
@@ -306,6 +318,29 @@ handleRepository('safety:branch-delete:execute', (_event, branch, operationId) =
 handleRepository('recovery:reflog', () => repository.reflog())
 handleRepository('recovery:rescue:prepare', (_event, hash, branch) => repository.prepareRescueBranch(hash, branch))
 handleRepository('recovery:rescue:execute', (_event, hash, branch, operationId) => repository.executeRescueBranch(hash, branch, operationId))
+// ---------------------------------------------------------------- Stash（v0.6.11 PR 1）
+// 渲染层只说「保存什么」或「应用哪一条」：argv、工作目录和 Git 选项全部由 stash 服务
+// 构造，写入时按 operationId 取回预览时记下的命令并复核仓库、分支与条目，旧计划失效。
+const stash = new StashService(repository, commandService)
+handleRepository('stash:list', () => stash.list())
+handleRepository('stash:save:prepare', (_event, request) => stash.prepareSave(request))
+handleRepository('stash:save:execute', (_event, request, operationId) => stash.executeSave(request, operationId))
+handleRepository('stash:apply:prepare', (_event, request) => stash.prepareApply(request))
+handleRepository('stash:apply:execute', (_event, request, operationId) => stash.executeApply(request, operationId))
+// ------------------------------------------------- 合并与冲突（v0.6.11 PR 2）
+// 渲染层只发「合并哪个完整引用」「哪个冲突文件」以及已预览的 operationId；argv 全部由
+// MergeService 构造。repo:conflicts 是只读入口：它把「真实索引里的未合并文件」和
+// 「MERGE_HEAD 是否让合并正在进行」分成两个事实返回，所以 stash apply 造成的冲突
+// 同样能看、能解决，但不会凭空多出「继续合并 / 中止合并」。
+const merge = new MergeService(repository)
+handleRepository('repo:conflicts', () => merge.conflicts())
+handleRepository('merge:prepare', (_event, request) => merge.prepareMerge(request))
+handleRepository('merge:execute', (_event, request, operationId) => merge.executeMerge(request, operationId))
+handleRepository('merge:continue', () => merge.continueMerge())
+handleRepository('merge:abort:prepare', () => merge.prepareAbort())
+handleRepository('merge:abort:execute', (_event, operationId) => merge.executeAbort(operationId))
+handleRepository('merge:mergetool:prepare', (_event, request) => merge.prepareMergetool(request))
+handleRepository('merge:mergetool:execute', (_event, request, operationId) => merge.executeMergetool(request, operationId))
 // 按块操作只有一个入口：方向 + 界面读取时下发的块标识。渲染层不能提供
 // 命令、补丁或仓库路径；主进程重新读取真实 Diff 后自行构造补丁。
 handleRepository('hunk:apply', (_event, direction, locator) => {

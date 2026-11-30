@@ -117,5 +117,9 @@ describe('real remote sync integration', () => {
     expect(ledger.some((record) => record.operationId === fetchPlan.plan.operationId && record.argv.join(' ') === 'git fetch origin')).toBe(true)
     expect(ledger.some((record) => record.operationId === pushPlan.plan.operationId && record.argv.join(' ') === 'git push origin main:main')).toBe(true)
     expect(ledger.some((record) => record.operationId === pullPlan.plan.operationId && record.argv.join(' ') === 'git pull --ff-only origin main')).toBe(true)
-  }, 20_000)
+    // 这条用例串起两次克隆、四次 fetch/push 与一次 ff-only pull：30 多次真实 Git 调用
+    // 在慢一些的 Windows 机器上要 18-20 秒，20 秒的预算只剩不到 1 秒余量（0.6.11 发版前
+    // 在空闲机器上实测 18.7 秒，且同一份基线代码也会超时）。给足预算，避免把环境抖动
+    // 当成回归。
+  }, 60_000)
 })

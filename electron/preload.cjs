@@ -84,4 +84,21 @@ contextBridge.exposeInMainWorld('gitglass', {
   getReflog: () => ipcRenderer.invoke('recovery:reflog'),
   prepareRescueBranch: (hash, branch) => ipcRenderer.invoke('recovery:rescue:prepare', hash, branch),
   executeRescueBranch: (hash, branch, operationId) => ipcRenderer.invoke('recovery:rescue:execute', hash, branch, operationId),
+  // Stash（v0.6.11 PR 1）：只收发「说明 / 选项 / 条目 ID」与已预览的 operationId，
+  // 命令、工作目录与 Git 选项都由主进程构造。
+  listStashes: () => ipcRenderer.invoke('stash:list'),
+  prepareStashSave: (request) => ipcRenderer.invoke('stash:save:prepare', request),
+  executeStashSave: (request, operationId) => ipcRenderer.invoke('stash:save:execute', request, operationId),
+  prepareStashApply: (request) => ipcRenderer.invoke('stash:apply:prepare', request),
+  executeStashApply: (request, operationId) => ipcRenderer.invoke('stash:apply:execute', request, operationId),
+  // 合并与冲突（v0.6.11 PR 2）：只传完整引用、仓库相对路径与已预览的 operationId。
+  // repo:conflicts 只读：未合并索引与 MERGE_HEAD 是两个独立事实。
+  getConflicts: () => ipcRenderer.invoke('repo:conflicts'),
+  prepareMerge: (request) => ipcRenderer.invoke('merge:prepare', request),
+  executeMerge: (request, operationId) => ipcRenderer.invoke('merge:execute', request, operationId),
+  continueMerge: () => ipcRenderer.invoke('merge:continue'),
+  prepareMergeAbort: () => ipcRenderer.invoke('merge:abort:prepare'),
+  executeMergeAbort: (operationId) => ipcRenderer.invoke('merge:abort:execute', operationId),
+  prepareMergetool: (request) => ipcRenderer.invoke('merge:mergetool:prepare', request),
+  executeMergetool: (request, operationId) => ipcRenderer.invoke('merge:mergetool:execute', request, operationId),
 })
