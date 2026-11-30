@@ -281,11 +281,15 @@ app.whenReady().then(async () => {
     const afterAbort = { head: head(), expectedHead: mergeBase, status: status(), mergeHead: mergeHead(), unmerged: unmerged() }
 
     // ---------------------------------------------------------------- C. stash apply → conflict in the shared view
+    // Git may exit before the renderer finishes processing the abort and refreshing the workbench.
+    await waitUntil(() => js(`!document.querySelector('.conflict-panel') &&
+      Boolean(document.querySelector('button[aria-label="保存 Stash…"]:not(:disabled)'))`), '中止完成后工作台恢复可操作')
     write(CONFLICT_FILE, 'stashed work\n')
-    await js(`window.gitglass.__notifyRepositoryChanged('index')`)
     await waitUntil(async () => {
-      const text = await textOf('.status-panel')
-      return text.includes(CONFLICT_FILE)
+      if ((await textOf('.status-panel')).includes(CONFLICT_FILE)) return true
+      // Index events in the automatic refresh quiet window are intentionally dropped.
+      await js(`window.gitglass.__notifyRepositoryChanged('index')`)
+      return false
     }, '工作区刷新出未暂存改动')
     await waitUntil(async () => {
       if (await js(`Boolean(document.querySelector('#stash-message'))`)) return true
