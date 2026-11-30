@@ -182,22 +182,22 @@ class RepositoryService {
   }
   plan(argv, intent, operationId) { return this.commands.plan({ argv, intent, cwd: this.cwd, operationId }) }
 
-  async state() {
+  async state(cwd = this.cwd) {
     const [branchRecord, statusRecord] = await Promise.all([
-      this.run(['branch', '--show-current'], 'Read current branch'),
+      this.commands.run({ argv: ['branch', '--show-current'], intent: 'Read current branch', source: 'background', cwd }),
       // -uall：未跟踪文件逐个列出，不折叠成目录条目；批量暂存的白名单
       // 依赖“每个未暂存条目都是精确文件路径”。
-      this.run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], 'Read working tree status'),
+      this.commands.run({ argv: ['status', '--porcelain=v1', '-z', '--untracked-files=all'], intent: 'Read working tree status', source: 'background', cwd }),
     ])
-    const operation = this.operationInProgress()
-    if (!statusRecord.ok) return { ok: false, error: '无法读取工作区状态。请确认仓库仍可访问后刷新。', path: this.cwd, branch: '', files: [], operation, records: [branchRecord, statusRecord] }
-    return { ok: true, path: this.cwd, branch: branchRecord.stdout.trim() || 'DETACHED HEAD', files: parseStatus(statusRecord.stdout), operation, records: [branchRecord, statusRecord] }
+    const operation = this.operationInProgress(cwd)
+    if (!statusRecord.ok) return { ok: false, error: '无法读取工作区状态。请确认仓库仍可访问后刷新。', path: cwd, branch: '', files: [], operation, records: [branchRecord, statusRecord] }
+    return { ok: true, path: cwd, branch: branchRecord.stdout.trim() || 'DETACHED HEAD', files: parseStatus(statusRecord.stdout), operation, records: [branchRecord, statusRecord] }
   }
 
   // Reported to the UI so an in-progress merge/rebase is explained instead of
   // being mistaken for ordinary uncommitted changes.
-  operationInProgress() {
-    const gitDirectory = resolveGitDirectory(this.cwd)
+  operationInProgress(cwd = this.cwd) {
+    const gitDirectory = resolveGitDirectory(cwd)
     if (!gitDirectory) return null
     for (const [marker, kind] of IN_PROGRESS_MARKERS) {
       if (fs.existsSync(path.join(gitDirectory, marker))) return kind

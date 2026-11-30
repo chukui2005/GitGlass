@@ -295,7 +295,21 @@ describe('v0.6.11 merge plans (real Git)', () => {
     expect(crossRepo.ok).toBe(false)
     expect(crossRepo.reason).toContain('切换了仓库')
     expect(userMergeRecords(switched.commands)).toHaveLength(0)
-  })
+
+    switched.current.root = switched.work
+    const fresh = await switched.merge.prepareMerge({ ref: 'refs/heads/topic' })
+    expect(fresh.ok, fresh.reason).toBe(true)
+    const readState = switched.repository.state.bind(switched.repository)
+    vi.spyOn(switched.repository, 'state').mockImplementationOnce(async (cwd) => {
+      const state = await readState(cwd)
+      switched.current.root = moved.work
+      return state
+    })
+    const raced = await switched.merge.executeMerge({ ref: 'refs/heads/topic' }, fresh.plan.operationId)
+    expect(raced).toMatchObject({ ok: false, blocked: true, execution: null })
+    expect(raced.reason).toContain('切换了仓库')
+    expect(userMergeRecords(switched.commands)).toHaveLength(0)
+  }, 60_000)
 
   it('never runs a merge on preview alone, and refuses a repeated confirmation', async () => {
     const { work, merge, commands, main } = await setup()
@@ -457,8 +471,8 @@ describe('v0.6.11 continue and abort (real Git)', () => {
     expect(userRecords(commands, 'Abort merge')).toHaveLength(1)
   })
 
-  it('binds the abort preview to the reviewed repository, even when another clone sits on the same merge', async () => {
-    const { work, merge, current } = await setup({ conflicting: true })
+  it('keeps abort, continue and merge tools in the reviewed repository during a switch', async () => {
+    const { work, merge, current, repository, commands } = await setup({ conflicting: true })
     const prepared = await merge.prepareMerge({ ref: 'refs/heads/topic' })
     await merge.executeMerge({ ref: 'refs/heads/topic' }, prepared.plan.operationId)
     const headBefore = trim(await git(work, ['rev-parse', 'HEAD']))
@@ -499,7 +513,66 @@ describe('v0.6.11 continue and abort (real Git)', () => {
     expect(trim(await git(work, ['rev-parse', 'MERGE_HEAD']))).toBe(mergeHead)
     // 被拒绝的确认也用掉了这次预览。
     expect((await merge.executeAbort(abortPreview.plan.operationId)).reason).toContain('预览已过期')
-  })
+
+    current.root = work
+    const fresh = await merge.prepareAbort()
+    expect(fresh.ok, fresh.reason).toBe(true)
+    const workIndex = await git(work, ['ls-files', '-u', '-z'])
+    const cloneIndex = await git(clone, ['ls-files', '-u', '-z'])
+    const readState = repository.state.bind(repository)
+    const stateRead = vi.spyOn(repository, 'state').mockImplementationOnce(async (cwd) => {
+      const state = await readState(cwd)
+      current.root = clone
+      return state
+    })
+    try {
+      const raced = await merge.executeAbort(fresh.plan.operationId)
+      expect(raced).toMatchObject({ ok: false, blocked: true, execution: null })
+      expect(raced.reason).toContain('切换了仓库')
+    } finally {
+      stateRead.mockRestore()
+    }
+    expect(trim(await git(work, ['rev-parse', 'MERGE_HEAD']))).toBe(mergeHead)
+    expect(trim(await git(clone, ['rev-parse', 'MERGE_HEAD']))).toBe(mergeHead)
+    expect(await git(work, ['ls-files', '-u', '-z'])).toBe(workIndex)
+    expect(await git(clone, ['ls-files', '-u', '-z'])).toBe(cloneIndex)
+    expect(userRecords(commands, 'Abort merge').filter((record) => !record.rejected)).toHaveLength(0)
+
+    current.root = work
+    const request = { path: 'shared.txt' }
+    const tool = await merge.prepareMergetool(request)
+    expect(tool.ok, tool.reason).toBe(true)
+    const readIndex = merge.unmergedIndex.bind(merge)
+    const indexRead = vi.spyOn(merge, 'unmergedIndex')
+    const switchAfterIndex = async (cwd) => {
+      const index = await readIndex(cwd)
+      current.root = clone
+      return index
+    }
+    try {
+      indexRead.mockImplementationOnce(switchAfterIndex)
+      expect(await merge.executeMergetool(request, tool.plan.operationId)).toMatchObject({ ok: false, blocked: true, execution: null })
+      expect(userRecords(commands, 'Run merge tool')).toHaveLength(0)
+      expect(await git(work, ['ls-files', '-u', '-z'])).toBe(workIndex)
+      expect(await git(clone, ['ls-files', '-u', '-z'])).toBe(cloneIndex)
+
+      // A 已解决冲突，B 也具备提交条件。切库不能把继续操作变成 B 上的新提交。
+      for (const repo of [work, clone]) {
+        write(repo, 'shared.txt', 'resolved\n')
+        await git(repo, ['add', '--', 'shared.txt'])
+      }
+      current.root = work
+      indexRead.mockImplementationOnce(switchAfterIndex)
+      expect(await merge.continueMerge()).toMatchObject({ ok: false, blocked: true, execution: null })
+      expect(userRecords(commands, 'Continue merge')).toHaveLength(0)
+      for (const repo of [work, clone]) {
+        expect(trim(await git(repo, ['rev-parse', 'HEAD']))).toBe(headBefore)
+        expect(trim(await git(repo, ['rev-parse', 'MERGE_HEAD']))).toBe(mergeHead)
+      }
+    } finally {
+      indexRead.mockRestore()
+    }
+  }, 60_000)
 
   it('expires an abort preview when the branch, HEAD or the merge itself moved', async () => {
     const { work, merge, commands } = await setup({ conflicting: true })

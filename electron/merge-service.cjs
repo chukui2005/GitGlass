@@ -259,14 +259,14 @@ class MergeService {
   get cwd() { return this.repository.cwd }
   get commands() { return this.repository.commands }
 
-  run(argv, intent, source = 'background', operationId, redactOutput, maxOutputBytes, timeoutMs) {
-    return this.repository.run(argv, intent, source, operationId, redactOutput, maxOutputBytes, timeoutMs)
+  run(argv, intent, source = 'background', operationId, cwd = this.cwd) {
+    return this.commands.run({ argv, intent, source, operationId, cwd })
   }
   plan(argv, intent, operationId) { return this.repository.plan(argv, intent, operationId) }
 
   /** MERGE_HEAD 是唯一能证明「合并正在进行」的事实；stash apply 的冲突没有它。 */
-  readMergeHead() {
-    const gitDirectory = resolveGitDirectory(this.cwd)
+  readMergeHead(cwd = this.cwd) {
+    const gitDirectory = resolveGitDirectory(cwd)
     if (!gitDirectory) return { inProgress: false, commit: '' }
     try {
       const raw = fs.readFileSync(path.join(gitDirectory, 'MERGE_HEAD'), 'utf8')
@@ -278,24 +278,24 @@ class MergeService {
   }
 
   /** 真实索引里的未合并文件。截断或失败都如实上报，调用方据此决定能不能写。 */
-  async unmergedIndex() {
-    const record = await this.run(['ls-files', '-u', '-z'], 'Read unmerged index')
+  async unmergedIndex(cwd = this.cwd) {
+    const record = await this.run(['ls-files', '-u', '-z'], 'Read unmerged index', 'background', undefined, cwd)
     const truncated = record.outputTruncated === true
     const parsed = parseUnmergedIndex(record.stdout)
     return { ok: record.ok && !truncated, record, files: parsed.files, count: parsed.count, truncated }
   }
 
   /** 当前分支的提交；合并预览与执行前后都要用同一个读取。 */
-  async readHead(intent = 'Read HEAD for merge') {
-    const record = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD'], intent)
+  async readHead(intent = 'Read HEAD for merge', cwd = this.cwd) {
+    const record = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD'], intent, 'background', undefined, cwd)
     const commit = record.ok ? record.stdout.trim().toLowerCase() : ''
     const truncated = record.outputTruncated === true
     return { ok: record.ok && !truncated && isCommitId(commit), commit: isCommitId(commit) ? commit : '', truncated, record }
   }
 
   /** 完整引用解析到提交（附注标签会被 `^{commit}` 剥到提交）。 */
-  async resolveRef(ref, intent = 'Read merge target ref') {
-    const record = await this.run(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], intent)
+  async resolveRef(ref, intent = 'Read merge target ref', cwd = this.cwd) {
+    const record = await this.run(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], intent, 'background', undefined, cwd)
     const commit = record.ok ? record.stdout.trim().toLowerCase() : ''
     const truncated = record.outputTruncated === true
     return { ok: record.ok && !truncated && isCommitId(commit), commit: isCommitId(commit) ? commit : '', truncated, record }
@@ -305,10 +305,10 @@ class MergeService {
    * 冲突视图的唯一读取：未合并索引 + 合并状态。
    * 与谁制造了冲突无关（合并、stash apply、外部终端都一样）。
    */
-  async conflicts() {
-    const merge = this.readMergeHead()
-    const operation = this.repository.operationInProgress()
-    const index = await this.unmergedIndex()
+  async conflicts(cwd = this.cwd) {
+    const merge = this.readMergeHead(cwd)
+    const operation = this.repository.operationInProgress(cwd)
+    const index = await this.unmergedIndex(cwd)
     const availability = mergeAvailability({ readable: index.ok, mergeInProgress: merge.inProgress, unmergedCount: index.count })
     const reason = index.ok
       ? ''
@@ -333,11 +333,12 @@ class MergeService {
   async prepareMerge(input, operationId) {
     const request = normalizeMergeRequest(input)
     if (!request.ok) return { ok: false, blocked: true, reason: request.reason, plan: null, preview: null }
+    const repo = this.cwd
     const ref = request.ref
-    const validation = await this.run(['check-ref-format', ref], 'Validate merge target ref')
+    const validation = await this.run(['check-ref-format', ref], 'Validate merge target ref', 'background', undefined, repo)
     if (!validation.ok) return { ok: false, blocked: true, reason: '待合并的引用不符合 Git ref 规则。', plan: null, preview: null, validation }
-    const state = await this.repository.state()
-    if (!state.ok) return { ok: false, blocked: true, reason: state.error, plan: null, preview: null, state }
+    const state = await this.repository.state(repo)
+    if (!state.ok || state.records?.some((record) => !record.ok || record.outputTruncated)) return { ok: false, blocked: true, reason: state.error || '无法完整读取当前工作区状态，请刷新后重试。', plan: null, preview: null, state }
     if (state.operation) {
       return { ok: false, blocked: true, reason: operationReason(state.operation), plan: null, preview: null, state }
     }
@@ -350,7 +351,7 @@ class MergeService {
     if (state.branch && ref === `refs/heads/${state.branch}`) {
       return { ok: false, blocked: true, reason: '不能把当前分支合并到它自己。', plan: null, preview: null, state }
     }
-    const head = await this.readHead()
+    const head = await this.readHead(undefined, repo)
     if (!head.ok) {
       return {
         ok: false,
@@ -361,7 +362,7 @@ class MergeService {
         state,
       }
     }
-    const target = await this.resolveRef(ref)
+    const target = await this.resolveRef(ref, undefined, repo)
     if (!target.ok) {
       return {
         ok: false,
@@ -372,9 +373,10 @@ class MergeService {
         state,
       }
     }
+    if (repo !== this.cwd) return { ok: false, blocked: true, reason: PREVIEW_EXPIRED, plan: null, preview: null }
     const argv = mergeArgv(ref)
     const plan = this.plan(argv, MERGE_INTENT, operationId)
-    const snapshot = { repo: this.cwd, branch: state.branch, head: head.commit, ref, target: target.commit }
+    const snapshot = { repo, branch: state.branch, head: head.commit, ref, target: target.commit }
     this.repository.rememberPreview(plan.operationId, { family: 'merge', argv, intent: MERGE_INTENT, snapshot, ref })
     return {
       ok: true,
@@ -409,26 +411,32 @@ class MergeService {
       const reason = '这次合并的目标与预览时不一致，请重新预览。'
       return { ok: false, blocked: true, reason, outcome: 'failed', execution: null, record: this.rejectMerge(mergeArgv(ref), reason), state: null, conflicts: null }
     }
-    const current = await this.currentState(ref)
+    const repo = preview.snapshot.repo
+    if (repo !== this.cwd) {
+      const reason = describeStaleMerge(preview.snapshot, { repo: this.cwd })
+      return { ok: false, blocked: true, reason, outcome: 'failed', execution: null, record: this.rejectMerge(preview.argv, reason), state: null, conflicts: null }
+    }
+    const current = await this.currentState(ref, repo)
     if (current.failure) {
       return { ok: false, blocked: true, reason: current.failure, outcome: 'failed', execution: null, record: this.rejectMerge(preview.argv, current.failure), state: current.state, conflicts: null }
     }
-    const stale = describeStaleMerge(preview.snapshot, current)
+    const stale = describeStaleMerge(preview.snapshot, { ...current, repo: this.cwd })
     if (stale) {
       return { ok: false, blocked: true, reason: stale, outcome: 'failed', execution: null, record: this.rejectMerge(preview.argv, stale), state: current.state || null, conflicts: null }
     }
-    const execution = await this.run(preview.argv, preview.intent, 'user', preview.operationId ?? operationId)
-    return this.finishOutcome({ execution, before: preview.snapshot.head })
+    const execution = await this.run(preview.argv, preview.intent, 'user', preview.operationId ?? operationId, repo)
+    return this.finishOutcome({ execution, before: preview.snapshot.head, repo })
   }
 
   /** 继续合并：只有 MERGE_HEAD 存在且未合并索引为空时才允许。 */
   async continueMerge() {
-    const merge = this.readMergeHead()
+    const repo = this.cwd
+    const merge = this.readMergeHead(repo)
     if (!merge.inProgress) {
       const reason = '当前没有进行中的合并，无法继续。'
       return { ok: false, blocked: true, reason, execution: null, record: this.rejectMerge(CONTINUE_ARGV, reason), state: await this.repository.state(), conflicts: await this.conflicts() }
     }
-    const index = await this.unmergedIndex()
+    const index = await this.unmergedIndex(repo)
     if (!index.ok) {
       const reason = index.truncated
         ? '未合并的文件超出可读取上限（输出被截断），无法确认冲突是否全部解决。请减少冲突文件后重试。'
@@ -439,9 +447,13 @@ class MergeService {
       const reason = '仍有未解决的冲突文件，请全部解决并暂存后再继续合并。'
       return { ok: false, blocked: true, reason, execution: null, record: this.rejectMerge(CONTINUE_ARGV, reason), state: await this.repository.state(), conflicts: await this.conflicts() }
     }
-    const execution = await this.run(CONTINUE_ARGV, CONTINUE_INTENT, 'user')
-    const state = await this.repository.state()
-    const conflicts = await this.conflicts()
+    if (repo !== this.cwd || this.readMergeHead(repo).commit !== merge.commit) {
+      const reason = '仓库或合并状态已改变，请刷新后再继续合并。'
+      return { ok: false, blocked: true, reason, execution: null, record: this.rejectMerge(CONTINUE_ARGV, reason), state: null, conflicts: null }
+    }
+    const execution = await this.run(CONTINUE_ARGV, CONTINUE_INTENT, 'user', undefined, repo)
+    const state = await this.repository.state(repo)
+    const conflicts = await this.conflicts(repo)
     if (!execution.ok) {
       return { ok: false, blocked: false, reason: '继续合并没有完成，请查看命令账本中的诊断信息。', execution, state, conflicts }
     }
@@ -450,10 +462,13 @@ class MergeService {
 
   /** 中止的预览：说清影响范围（会回到合并前的 HEAD 与文件状态）。 */
   async prepareAbort(operationId) {
-    const merge = this.readMergeHead()
+    const repo = this.cwd
+    const merge = this.readMergeHead(repo)
     if (!merge.inProgress) return { ok: false, blocked: true, reason: '当前没有进行中的合并，无需中止。', plan: null, preview: null }
-    const state = await this.repository.state()
-    const index = await this.unmergedIndex()
+    const current = await this.abortFacts(repo)
+    const { state, failure } = current
+    if (failure) return { ok: false, blocked: true, reason: failure, plan: null, preview: null, state }
+    const index = await this.unmergedIndex(repo)
     if (!index.ok) {
       return {
         ok: false,
@@ -464,11 +479,10 @@ class MergeService {
         state,
       }
     }
-    const head = await this.readHead()
+    const snapshot = { repo, branch: current.branch, head: current.head, mergeHead: merge.commit }
+    const reason = describeStaleAbort(snapshot, { ...current, repo: this.cwd })
+    if (reason) return { ok: false, blocked: true, reason, plan: null, preview: null, state }
     const plan = this.plan(ABORT_ARGV, ABORT_INTENT, operationId)
-    // 中止的计划绑定四项事实：仓库、分支、HEAD 与 MERGE_HEAD。执行前逐项复核，
-    // 旧计划绝不会落到另一个仓库或另一次合并上。
-    const snapshot = { repo: this.cwd, branch: state.branch, head: head.commit, mergeHead: merge.commit }
     this.repository.rememberPreview(plan.operationId, { family: 'merge-abort', argv: ABORT_ARGV, intent: ABORT_INTENT, snapshot })
     return {
       ok: true,
@@ -476,9 +490,9 @@ class MergeService {
       reason: '',
       plan,
       preview: {
-        branch: state.branch,
-        head: head.commit,
-        headShort: head.commit.slice(0, 7),
+        branch: snapshot.branch,
+        head: snapshot.head,
+        headShort: snapshot.head.slice(0, 7),
         mergeHead: merge.commit,
         mergeHeadShort: merge.commit.slice(0, 7),
         unmergedCount: index.count,
@@ -491,18 +505,24 @@ class MergeService {
    * 中止前要复核的四项事实：仓库、分支、HEAD 与 MERGE_HEAD。
    * `failure` 非空表示某一项读不出来（失败或被截断）——此时终止写入并说明原因。
    */
-  async abortFacts() {
-    const repo = this.cwd
-    const state = await this.repository.state()
-    if (!state.ok) {
-      return { failure: state.error || '无法读取当前工作区状态，请刷新后重试。', repo, branch: '', head: '', mergeHead: '' }
+  async abortFacts(repo) {
+    const state = await this.repository.state(repo)
+    if (!state.ok || state.records?.some((record) => !record.ok || record.outputTruncated)) {
+      return { failure: state.error || '无法完整读取当前工作区状态，请刷新后重试。', repo, state, branch: '', head: '', mergeHead: '' }
     }
-    const head = await this.readHead('Read HEAD for abort')
+    const head = await this.readHead('Read HEAD for abort', repo)
     if (!head.ok) {
       const failure = head.truncated ? '当前分支的提交读取被截断，无法确认中止范围。请重试。' : '无法读取当前分支的提交，请刷新后重试。'
-      return { failure, repo, branch: state.branch, head: '', mergeHead: '' }
+      return { failure, repo, state, branch: state.branch, head: '', mergeHead: '' }
     }
-    return { failure: '', repo, branch: state.branch, head: head.commit, mergeHead: this.readMergeHead().commit }
+    const mergeHead = this.readMergeHead(repo).commit
+    const failure = mergeHead ? '' : '合并已结束或无法确认合并目标，请刷新后重试。'
+    return { failure, repo, state, branch: state.branch, head: head.commit, mergeHead }
+  }
+
+  async rejectAbort(reason) {
+    const record = this.rejectMerge(ABORT_ARGV, reason)
+    return { ok: false, blocked: true, reason, execution: null, record, state: await this.repository.state(), conflicts: await this.conflicts() }
   }
 
   /** 中止合并：预览过的 argv 只有 `git merge --abort`，执行前复核仓库、分支、HEAD 与 MERGE_HEAD。 */
@@ -511,22 +531,16 @@ class MergeService {
     if (!preview) {
       return { ok: false, blocked: true, reason: PREVIEW_EXPIRED, execution: null, state: null, conflicts: null }
     }
-    const merge = this.readMergeHead()
-    if (!merge.inProgress) {
-      const reason = '合并已经结束，无需中止。'
-      return { ok: false, blocked: true, reason, execution: null, record: this.rejectMerge(ABORT_ARGV, reason), state: await this.repository.state(), conflicts: await this.conflicts() }
-    }
-    const current = await this.abortFacts()
-    if (current.failure) {
-      return { ok: false, blocked: true, reason: current.failure, execution: null, record: this.rejectMerge(ABORT_ARGV, current.failure), state: await this.repository.state(), conflicts: await this.conflicts() }
-    }
-    const stale = describeStaleAbort(preview.snapshot, current)
-    if (stale) {
-      return { ok: false, blocked: true, reason: stale, execution: null, record: this.rejectMerge(ABORT_ARGV, stale), state: await this.repository.state(), conflicts: await this.conflicts() }
-    }
-    const execution = await this.run(preview.argv, preview.intent, 'user', operationId)
-    const state = await this.repository.state()
-    const conflicts = await this.conflicts()
+    const repo = preview.snapshot.repo
+    if (repo !== this.cwd) return this.rejectAbort(describeStaleAbort(preview.snapshot, { repo: this.cwd }))
+    if (!this.readMergeHead(repo).inProgress) return this.rejectAbort('合并已经结束，无需中止。')
+    const current = await this.abortFacts(repo)
+    // 切库可能发生在上面的 Git 读取期间。最后复核当前仓库，执行也固定到预览目录。
+    const stale = describeStaleAbort(preview.snapshot, { ...current, repo: this.cwd })
+    if (current.failure || stale) return this.rejectAbort(current.failure || stale)
+    const execution = await this.run(preview.argv, preview.intent, 'user', operationId, repo)
+    const state = await this.repository.state(repo)
+    const conflicts = await this.conflicts(repo)
     return {
       ok: execution.ok,
       blocked: false,
@@ -541,7 +555,8 @@ class MergeService {
   async prepareMergetool(input, operationId) {
     const request = normalizeMergetoolRequest(input)
     if (!request.ok) return { ok: false, blocked: true, reason: request.reason, plan: null, path: '', file: null }
-    const index = await this.unmergedIndex()
+    const repo = this.cwd
+    const index = await this.unmergedIndex(repo)
     if (!index.ok) {
       return {
         ok: false,
@@ -552,11 +567,12 @@ class MergeService {
         file: null,
       }
     }
+    if (repo !== this.cwd) return { ok: false, blocked: true, reason: PREVIEW_EXPIRED, plan: null, path: request.path, file: null }
     const file = index.files.find((entry) => entry.path === request.path)
     if (!file) return { ok: false, blocked: true, reason: '该文件已不在冲突列表中，请刷新后重试。', plan: null, path: request.path, file: null }
     const argv = mergetoolArgv(request.path)
     const plan = this.plan(argv, MERGETOOL_INTENT, operationId)
-    this.repository.rememberPreview(plan.operationId, { family: 'mergetool', argv, intent: MERGETOOL_INTENT, path: request.path, repo: this.cwd })
+    this.repository.rememberPreview(plan.operationId, { family: 'mergetool', argv, intent: MERGETOOL_INTENT, path: request.path, repo })
     return { ok: true, blocked: false, reason: '', plan, path: request.path, file }
   }
 
@@ -574,7 +590,8 @@ class MergeService {
       const reason = '这个文件与预览时不一致，请重新预览。'
       return { ok: false, blocked: true, reason, execution: null, path: request.path, stillConflicted: false, state: null, conflicts: null }
     }
-    const before = await this.unmergedIndex()
+    const repo = preview.repo
+    const before = await this.unmergedIndex(repo)
     if (!before.ok) {
       const reason = '无法读取未合并的文件，请刷新后重试。'
       return { ok: false, blocked: true, reason, execution: null, record: this.rejectMerge(preview.argv, reason, request.path), path: request.path, stillConflicted: false, state: null, conflicts: null }
@@ -583,14 +600,15 @@ class MergeService {
       const reason = '该文件已不在冲突列表中，请刷新后重试。'
       return { ok: false, blocked: true, reason, execution: null, record: this.rejectMerge(preview.argv, reason, request.path), path: request.path, stillConflicted: false, state: null, conflicts: null }
     }
+    if (repo !== this.cwd) return { ok: false, blocked: true, reason: PREVIEW_EXPIRED, execution: null, path: request.path, stillConflicted: false, state: null, conflicts: null }
     // 人要在工具里操作，给足时间；超时仍由命令服务如实记录（timedOut + 中文说明）。
     // stdin 立即关闭：`git mergetool` 在找不到工具或工具没改文件时会打印
     // 「Hit return to start merge resolution tool」/「Was the merge successful [y/n]?」并
     // 等待输入，主进程不能因此挂到超时。
-    const execution = await this.repository.run(preview.argv, preview.intent, 'user', operationId, null, null, MERGETOOL_TIMEOUT_MS, { input: '' })
-    const conflicts = await this.conflicts()
+    const execution = await this.commands.run({ argv: preview.argv, intent: preview.intent, source: 'user', operationId, timeoutMs: MERGETOOL_TIMEOUT_MS, input: '', cwd: repo })
+    const conflicts = await this.conflicts(repo)
     const stillConflicted = conflicts.files.some((entry) => entry.path === request.path)
-    const state = await this.repository.state()
+    const state = await this.repository.state(repo)
     const reason = !execution.ok
       ? '合并工具没有正常完成；可以手动解决后标记已处理，或确认已配置可用的合并工具。'
       : stillConflicted
@@ -602,23 +620,24 @@ class MergeService {
   /**
    * 执行前的真实状态复核数据。`failure` 非空表示这次复核本身读不到完整事实。
    * @param {string} ref
+   * @param {string} repo
    * @returns {Promise<{ failure: string, state: any, repo: string, branch: string, head: string, ref: string, target: string, clean: boolean, operation: string | null }>}
    */
-  async currentState(ref) {
-    const state = await this.repository.state()
-    if (!state.ok) {
-      return { failure: state.error, state, repo: this.cwd, branch: '', head: '', ref, target: '', clean: false, operation: null }
+  async currentState(ref, repo) {
+    const state = await this.repository.state(repo)
+    if (!state.ok || state.records?.some((record) => !record.ok || record.outputTruncated)) {
+      return { failure: state.error || '无法完整读取当前工作区状态，请刷新后重试。', state, repo, branch: '', head: '', ref, target: '', clean: false, operation: null }
     }
-    const head = await this.readHead()
+    const head = await this.readHead(undefined, repo)
     if (!head.ok) {
       const failure = head.truncated ? '当前分支的提交读取被截断，无法确认合并起点。' : '无法读取当前分支的提交，请刷新后重试。'
-      return { failure, state, repo: this.cwd, branch: state.branch, head: '', ref, target: '', clean: state.files.length === 0, operation: state.operation }
+      return { failure, state, repo, branch: state.branch, head: '', ref, target: '', clean: state.files.length === 0, operation: state.operation }
     }
-    const target = await this.resolveRef(ref)
+    const target = await this.resolveRef(ref, undefined, repo)
     return {
       failure: '',
       state,
-      repo: this.cwd,
+      repo,
       branch: state.branch,
       head: head.commit,
       ref,
@@ -629,13 +648,13 @@ class MergeService {
   }
 
   /** 执行后的统一收尾：重新读取 HEAD、未合并索引与分支状态，并给出真实结局。 */
-  async finishOutcome({ execution, before }) {
-    const state = await this.repository.state()
-    const conflicts = await this.conflicts()
-    const head = await this.readHead('Read HEAD after merge')
+  async finishOutcome({ execution, before, repo }) {
+    const state = await this.repository.state(repo)
+    const conflicts = await this.conflicts(repo)
+    const head = await this.readHead('Read HEAD after merge', repo)
     let parents = []
     if (execution.ok && head.ok && head.commit !== before) {
-      const parentsRecord = await this.run(['rev-list', '--parents', '-n', '1', 'HEAD'], 'Read merge commit parents')
+      const parentsRecord = await this.run(['rev-list', '--parents', '-n', '1', 'HEAD'], 'Read merge commit parents', 'background', undefined, repo)
       const line = parentsRecord.ok ? parentsRecord.stdout.trim() : ''
       parents = line ? line.split(/\s+/).slice(1) : []
     }
