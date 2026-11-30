@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.11](https://github.com/chukui2005/GitGlass/compare/v0.6.10-beta.1...v0.6.11) (2026-11-30)
+
+### Features
+
+* add Stash and merge conflict workflows (#98) ([b4cab27](https://github.com/chukui2005/GitGlass/commit/b4cab2787cdb93bf3794df6693684f90c933db8a))
+
+### Bug Fixes
+
+* simplify review panel copy (#97) ([f245cf6](https://github.com/chukui2005/GitGlass/commit/f245cf6b14186cd2fe6bf86e47f413e082a322e8))
+
 ## [0.6.10-beta.1](https://github.com/chukui2005/GitGlass/compare/v0.6.9-beta.1...v0.6.10-beta.1) (2026-11-26)
 
 ### Features
