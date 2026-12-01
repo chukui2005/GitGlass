@@ -101,4 +101,16 @@ contextBridge.exposeInMainWorld('gitglass', {
   executeMergeAbort: (operationId) => ipcRenderer.invoke('merge:abort:execute', operationId),
   prepareMergetool: (request) => ipcRenderer.invoke('merge:mergetool:prepare', request),
   executeMergetool: (request, operationId) => ipcRenderer.invoke('merge:mergetool:execute', request, operationId),
+  // 外观偏好（v0.6.12）：只收发完整的外观组与安全字符串快照。路径、nativeTheme
+  // 和窗口对象都留在主进程；写入失败由主进程返回 ok:false 及原因。
+  getAppearance: () => ipcRenderer.invoke('appearance:get'),
+  setAppearance: (appearance) => ipcRenderer.invoke('appearance:set', appearance),
+  onAppearanceChanged: (callback) => {
+    const listener = (_event, snapshot) => {
+      if (typeof callback !== 'function' || !snapshot) return
+      callback(snapshot)
+    }
+    ipcRenderer.on('appearance:changed', listener)
+    return () => ipcRenderer.removeListener('appearance:changed', listener)
+  },
 })

@@ -45,6 +45,7 @@ describe('V0.5.5 快捷键策略', () => {
   it('所有确认与恢复上下文都会阻断非 Escape 快捷键', () => {
     const contexts = [
       { paletteOpen: true },
+      { settingsOpen: true },
       { safetyPlan: { kind: 'discard' } },
       { branchPlan: { name: 'feature/next' } },
       { remotePlan: { kind: 'push' } },
@@ -56,6 +57,13 @@ describe('V0.5.5 快捷键策略', () => {
       expect(resolveShortcut(event('k'), { ...context, blockingContextOpen })).toBeNull()
       expect(resolveShortcut(event('j'), { ...context, blockingContextOpen })).toBeNull()
     }
+  })
+
+  it('设置打开时只允许 Escape 走通用关闭路径，其他页面快捷键都不生效', () => {
+    expect(resolveShortcut({ key: 'Escape', target: { tagName: 'DIV' } }, { settingsOpen: true })).toBe('escape')
+    expect(resolveShortcut(event('k'), { settingsOpen: true })).toBeNull()
+    expect(resolveShortcut(event('j'), { settingsOpen: true })).toBeNull()
+    expect(isBlockingContextOpen({ settingsOpen: true })).toBe(true)
   })
 
   it('丢弃确认输入框中的 Escape 会取消计划，但 loading 时不会中断执行', () => {

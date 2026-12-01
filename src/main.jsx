@@ -9,6 +9,7 @@ import {
   Copy,
   File,
   FolderOpen,
+  GearSix,
   GitBranch,
   GitCommit,
   GitMerge,
@@ -51,6 +52,8 @@ import { usePanelResize } from "./use-panel-resize.js";
 import { useStash } from "./use-stash.js";
 import { StashApplyContext, StashSaveContext, StashSection } from "./stash-panel.jsx";
 import { CloneRepositoryDialog } from "./clone-repository-dialog.jsx";
+import { SettingsDialog } from "./settings-dialog.jsx";
+import { useAppearance } from "./use-appearance.js";
 import { ConflictPanel, MergeAbortContext, MergeTaskContext, MergetoolContext } from "./merge-panel.jsx";
 import { HistoryGraphNotice, HistoryRefs } from "./history-graph.jsx";
 import {
@@ -114,6 +117,8 @@ function buildPaletteCommands({
     { id: "history", label: "前往历史审查", keywords: "历史 提交", ...availability.history, run: () => actions.setHistoryMode(true) },
     { id: "ledger", label: ledgerOpen ? "收起命令账本" : "展开命令账本", shortcut: ledgerShortcut, keywords: "账本 命令", ...availability.ledger, run: () => actions.setLedgerOpen((value) => !value) },
     { id: "history-search", label: "聚焦历史搜索", shortcut: historySearchShortcut, keywords: "历史 搜索", ...availability.historySearch, run: actions.focusHistorySearch },
+    // 外观设置不依赖仓库，也不等 Git 操作：打开对话框只是本地偏好读写。
+    { id: "settings", label: "设置", keywords: "设置 外观 主题 强调色 preferences", available: true, reason: "", run: actions.openSettings },
     { id: "stage-selected", label: "暂存当前选中文件", keywords: "暂存 文件", ...availability.stageSelected, run: () => selected?.area === "unstaged" && actions.operate("stage", { path: selected.path }) },
     // 合并与冲突：入口与顶栏一致，可用性由 App 用真实事实（仓库 / 加载中 / 未合并索引）给出。
     { id: "merge-branch", label: "合并分支…", keywords: "合并 分支 标签 merge", ...availability.mergeBranch, run: actions.startMerge },
@@ -126,6 +131,7 @@ function buildPaletteCommands({
 // See tests/support/render-app.mjs.
 export function App() {
   const updates = useAppUpdates();
+  const appearance = useAppearance(window.gitglass);
   // 三栏宽度：持久化、窗口变窄时夹紧、拖拽与键盘调整（纯计算在 panel-resize.js）。
   const {
     panelWidths,
@@ -165,6 +171,7 @@ export function App() {
   const [ledgerFilter, setLedgerFilter] = useState("user");
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [focusedOperationId, setFocusedOperationId] = useState(null);
   const [newBranch, setNewBranch] = useState("");
   // watcher 可用性：fs.watch 在网络盘 / 受限文件系统上会静默失败，主进程把
@@ -204,6 +211,8 @@ export function App() {
   const refreshCycles = useRef(new Map());
   const paletteTriggerRef = useRef(null);
   const paletteReturnFocusRef = useRef(null);
+  const settingsTriggerRef = useRef(null);
+  const settingsReturnFocusRef = useRef(null);
   // 历史审查领域的状态与动作都在 hook 里；这里保留原有变量名，JSX 不用改。
   const {
     historyMode,
@@ -869,6 +878,7 @@ export function App() {
   const mergeContextOpen = Boolean(merge.mergeTask || merge.abortTask || merge.mergetoolTask);
   const modalOpen = isBlockingContextOpen({
     paletteOpen,
+    settingsOpen,
     safetyPlan,
     branchPlan,
     remotePlan,
@@ -917,6 +927,15 @@ export function App() {
       setNotice(operationFinishedNotice());
     }
   }, [state?.operation]);
+  // 关闭提交后，模态已卸载，顶栏按钮也已恢复可用。
+  // 直接恢复焦点，让被遮挡或最小化的窗口也能保留键盘位置。
+  useEffect(() => {
+    const previous = settingsReturnFocusRef.current;
+    if (settingsOpen || !previous) return;
+    settingsReturnFocusRef.current = null;
+    if (previous.isConnected && !previous.matches(":disabled")) previous.focus();
+    if (document.activeElement !== previous) settingsTriggerRef.current?.focus();
+  }, [settingsOpen]);
   function openCommandPalette(trigger = document.activeElement) {
     paletteReturnFocusRef.current = trigger instanceof HTMLElement ? trigger : paletteTriggerRef.current;
     setPaletteOpen(true);
@@ -925,12 +944,22 @@ export function App() {
     setPaletteOpen(false);
     requestAnimationFrame(() => paletteReturnFocusRef.current?.focus?.());
   }
+  // 设置是原生模态：打开时记录来源控件，关闭后回到它；从命令面板进入时来源
+  // 是顶栏命令按钮，因为面板本身会先卸载。
+  function openSettings(trigger = document.activeElement) {
+    settingsReturnFocusRef.current = trigger instanceof HTMLElement ? trigger : settingsTriggerRef.current;
+    setSettingsOpen(true);
+  }
+  function closeSettings() {
+    setSettingsOpen(false);
+  }
   // 「处理冲突文件」：切回工作区并把焦点交给第一个冲突文件，键盘用户一步到位。
   function openConflicts() {
     setHistoryMode(false);
     requestAnimationFrame(() => document.querySelector(".conflict-panel .conflict-select")?.focus());
   }
   function escapeCurrentContext() {
+    if (settingsOpen) { closeSettings(); return; }
     if (stash.task) { stash.cancel(); return; }
     if (safetyPlan) { setSafetyPlan(null); return; }
     if (branchPlan) { setBranchPlan(null); return; }
@@ -949,6 +978,7 @@ export function App() {
     const onKeyDown = (event) => {
       const action = resolveShortcut(event, {
         paletteOpen,
+        settingsOpen,
         blockingContextOpen,
         historyMode,
         loading,
@@ -1009,6 +1039,7 @@ export function App() {
       operate,
       startMerge: merge.startMerge,
       openConflicts,
+      openSettings: () => openSettings(paletteTriggerRef.current),
       focusHistorySearch: () => {
         historySearchRef.current?.focus();
         historySearchRef.current?.select();
@@ -1017,6 +1048,13 @@ export function App() {
   });
   function executePaletteCommand(command) {
     if (!command.available) return;
+    // 从命令面板进入设置时先卸载面板，但不要把焦点抢回顶栏：设置对话框
+    // 自己接管焦点，关闭后再回到命令按钮。
+    if (command.id === "settings") {
+      setPaletteOpen(false);
+      command.run();
+      return;
+    }
     closeCommandPalette();
     command.run();
   }
@@ -1233,6 +1271,18 @@ export function App() {
         </nav>
         <div className="topbar-group top-actions">
           <UpdateButton updates={updates} disabled={modalOpen} />
+          <button
+            type="button"
+            className="icon-button settings-trigger"
+            ref={settingsTriggerRef}
+            aria-label="设置"
+            title="设置"
+            aria-haspopup="dialog"
+            disabled={blockingContextOpen}
+            onClick={(event) => openSettings(event.currentTarget)}
+          >
+            <GearSix size={16} />
+          </button>
           <button
             type="button"
             className="toolbar-button"
@@ -1912,6 +1962,16 @@ export function App() {
           platform={shortcutPlatform}
           onClose={closeCommandPalette}
           onExecute={executePaletteCommand}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsDialog
+          appearance={appearance.appearance}
+          saving={appearance.saving}
+          error={appearance.error}
+          onChange={appearance.update}
+          onReset={appearance.reset}
+          onClose={closeSettings}
         />
       )}
       {clone.open && (

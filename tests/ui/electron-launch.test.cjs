@@ -2,18 +2,23 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const main = fs.readFileSync(path.join(__dirname, '..', '..', 'electron', 'main.cjs'), 'utf8')
+const appearance = fs.readFileSync(path.join(__dirname, '..', '..', 'electron', 'appearance-service.cjs'), 'utf8')
 const opener = fs.readFileSync(path.join(__dirname, '..', '..', 'electron', 'repository-opener.cjs'), 'utf8')
 
 describe('Electron launch configuration', () => {
   it('removes the default application menu on Windows only', () => {
-    expect(main).toContain("const { app, BrowserWindow, dialog, ipcMain, Menu, screen } = require('electron')")
+    expect(main).toContain("const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen } = require('electron')")
     expect(main).toContain("if (process.platform === 'win32') Menu.setApplicationMenu(null)")
   })
 
-  it('uses the Windows Window Controls Overlay with a 48px custom title bar', () => {
-    // The overlay strip matches the white top bar (var(--surface), #FFFFFF) so the
-    // native buttons blend into the title bar instead of showing a gray seam.
-    expect(main).toContain("titleBarStyle: 'hidden', titleBarOverlay: { color: '#FFFFFF', symbolColor: '#344054', height: 48 }")
+  it('uses a theme-aware Windows Window Controls Overlay with a 48px custom title bar', () => {
+    // The overlay strip starts from the saved effective theme and is recolored
+    // by the same appearance service on every system-theme update.
+    expect(main).toContain('titleBarOverlay: titleBarOverlay(launchTheme)')
+    expect(main).toContain('applyWindowAppearance(mainWindow, launchTheme)')
+    expect(appearance).toContain("overlay: '#FFFFFF'")
+    expect(appearance).toContain("overlay: '#1B2129'")
+    expect(appearance).toContain('height: 48')
   })
 
   it('keeps the native traffic lights on macOS and never goes frameless', () => {

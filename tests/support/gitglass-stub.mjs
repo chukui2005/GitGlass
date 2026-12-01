@@ -47,6 +47,21 @@ export function createGitglassStub(overrides = {}) {
     setAutomaticUpdates: vi.fn(idleUpdateState),
     installUpdate: vi.fn(async () => ({ ok: true })),
 
+    // 外观偏好（v0.6.12）：默认浅色/蓝色，写回时按同一份最小 schema 回显。
+    getAppearance: vi.fn(async () => ({
+      ok: true,
+      appearance: { theme: 'light', accent: 'blue' },
+      effectiveTheme: 'light',
+      systemTheme: 'light',
+    })),
+    onAppearanceChanged: vi.fn(unsubscribe),
+    setAppearance: vi.fn(async (appearance) => ({
+      ok: true,
+      appearance: { theme: appearance?.theme === 'dark' ? 'dark' : appearance?.theme === 'system' ? 'system' : 'light', accent: appearance?.accent || 'blue' },
+      effectiveTheme: appearance?.theme === 'dark' ? 'dark' : 'light',
+      systemTheme: 'light',
+    })),
+
     // 仓库状态与账本
     getState: vi.fn(async () => ({ ok: false, path: '', branch: '', files: [] })),
     getLedger: vi.fn(async () => []),

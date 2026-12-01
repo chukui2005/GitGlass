@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, screen } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { GitCommandService } = require('./git-command-service.cjs')
@@ -14,6 +14,9 @@ const { normalizeCloneRequest, prepareClone, executeClone } = require('./reposit
 // v0.6.11：Stash 与「合并 / 冲突」各自一个模块，主进程只做接线。
 const { StashService } = require('./stash-service.cjs')
 const { MergeService } = require('./merge-service.cjs')
+// v0.6.12：应用偏好在独立 store 里，外观服务负责 nativeTheme 与标题栏 overlay。
+const { PreferencesStore } = require('./preferences-store.cjs')
+const { AppearanceService, applyWindowAppearance, titleBarOverlay, windowThemeColors } = require('./appearance-service.cjs')
 const { WindowStateStore, resolveLaunchBounds, trackWindowBounds } = require('./window-state.cjs')
 // 启动探针（scripts/report-startup.mjs 用）：GITGLASS_STARTUP_PROBE 未设置时是空函数，
 // 下面的 startupProbe() 调用在正常运行与打包产物里都不产生任何副作用。
@@ -85,6 +88,8 @@ let updates
 let updatesReady = null
 let quitting = false
 let updateStore
+let preferencesStore
+let appearanceService
 const UPDATES_NOT_STARTED = '更新服务正在准备，请稍候。'
 
 function assertMainFrame(event) {
@@ -159,6 +164,13 @@ function broadcastUpdateState(state) {
   if (!mainWindow || mainWindow.isDestroyed()) return
   const next = state ?? updates?.getState()
   if (next) mainWindow.webContents.send('update:changed', next)
+}
+
+// Appearance changes are pushed as one small safe snapshot. The renderer never
+// receives nativeTheme, paths or BrowserWindow handles.
+function broadcastAppearance(snapshot) {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  mainWindow.webContents.send('appearance:changed', snapshot)
 }
 
 handleUpdate('update:state', () => (updates ? updates.getState() : pendingUpdateState(app.getVersion())))
@@ -374,6 +386,27 @@ if (primaryInstance) app.whenReady().then(async () => {
   if (process.env.GITGLASS_REPOSITORY && fs.existsSync(process.env.GITGLASS_REPOSITORY)) repoPath = path.resolve(process.env.GITGLASS_REPOSITORY)
   recentRepositories = new RecentRepositories(path.join(app.getPath('userData'), 'recent-repos.json'))
   updateStore = new UpdateStore(path.join(app.getPath('userData'), 'updates.json'))
+  preferencesStore = new PreferencesStore(path.join(app.getPath('userData'), 'preferences.json'))
+  appearanceService = new AppearanceService({
+    store: preferencesStore,
+    nativeTheme,
+    onChange: (snapshot) => {
+      applyWindowAppearance(mainWindow, snapshot.effectiveTheme)
+      broadcastAppearance(snapshot)
+    },
+  })
+  appearanceService.start()
+  // Preferences are local-only and not repository work, so they do not take the
+  // operation gate. They still pass the main-frame assertion like every other
+  // renderer request.
+  ipcMain.handle('appearance:get', (event) => {
+    assertMainFrame(event)
+    return appearanceService.read()
+  })
+  ipcMain.handle('appearance:set', (event, input) => {
+    assertMainFrame(event)
+    return appearanceService.update(input)
+  })
   // Window bounds live next to the other userData stores; `screen` is safe
   // here because the whole block runs inside app.whenReady().
   const windowState = new WindowStateStore(path.join(app.getPath('userData'), 'window-state.json'))
@@ -386,9 +419,10 @@ if (primaryInstance) app.whenReady().then(async () => {
   // Windows: the 48px renderer top bar doubles as the title bar while the
   // system keeps drawing native minimize/maximize/close through the Window
   // Controls Overlay (Snap Layouts included). macOS keeps its traffic lights.
+  const launchTheme = appearanceService.effectiveTheme()
   /** @type {import('electron').BrowserWindowConstructorOptions} */
   const titleBarOptions = process.platform === 'win32'
-    ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#FFFFFF', symbolColor: '#344054', height: 48 } }
+    ? { titleBarStyle: 'hidden', titleBarOverlay: titleBarOverlay(launchTheme) }
     : { titleBarStyle: 'hiddenInset' }
   const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon-256.png'
   // Launch bounds come from userData/window-state.json when they still fit a
@@ -401,7 +435,8 @@ if (primaryInstance) app.whenReady().then(async () => {
     minWidth: 1024,
     minHeight: 680,
   })
-  mainWindow = new BrowserWindow({ ...launchBounds, minWidth: 1024, minHeight: 680, backgroundColor: '#f7f8fa', icon: path.join(__dirname, '..', 'public', iconFile), ...titleBarOptions, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } })
+  mainWindow = new BrowserWindow({ ...launchBounds, minWidth: 1024, minHeight: 680, backgroundColor: windowThemeColors(launchTheme).background, icon: path.join(__dirname, '..', 'public', iconFile), ...titleBarOptions, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } })
+  applyWindowAppearance(mainWindow, launchTheme)
   trackWindowBounds(mainWindow, windowState)
   startupProbe('window-created')
   // ready-to-show 是 BrowserWindow 的事件（不是 webContents 的）；did-finish-load 更稳定，
@@ -447,6 +482,6 @@ if (primaryInstance) app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) mainWindow.show() })
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
-app.on('will-quit', () => { quitting = true; updates?.dispose(); stopWatching() })
+app.on('will-quit', () => { quitting = true; updates?.dispose(); appearanceService?.dispose(); stopWatching() })
 
 module.exports = { commandService, repository, isPath }
