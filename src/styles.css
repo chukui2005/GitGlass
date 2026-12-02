@@ -482,4 +482,55 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .conflict-actions .secondary-action,.conflict-actions .text-action{height:28px;min-height:0;padding:0 8px;font-size:var(--font-secondary)}
 .conflict-hint{margin:3px 0 0;color:var(--muted);font-size:var(--font-aux);line-height:var(--line-aux)}
 .conflict-entry{color:var(--orange-ink)}
+.settings-trigger{flex:none;min-width:28px}
+.settings-dialog{width:min(440px,calc(100vw - 40px));max-height:calc(100vh - 64px);padding:0;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface);color:var(--text);box-shadow:var(--shadow-modal);overflow:auto}
+.settings-dialog::backdrop{background:rgba(0,0,0,.18)}
+.settings-heading{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
+.settings-heading h2{font-size:17px;font-weight:650}
+.settings-body{padding:16px 20px 18px}
+.settings-group{min-width:0;margin:0;padding:0;border:0}
+.settings-group legend{padding:0;color:var(--muted);font-size:12px;font-weight:600}
+.settings-row{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:12px;padding:10px 0}
+.settings-row:first-of-type{padding-top:12px}
+.settings-row+.settings-row{border-top:1px solid var(--line)}
+.settings-label{color:var(--text);font-size:12px;font-weight:600}
+.settings-choices{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.settings-choice{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:28px;padding:0 9px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);color:var(--muted);font-size:12px;font-weight:500;line-height:1;cursor:pointer;white-space:nowrap}
+.settings-choice:hover{border-color:var(--line-strong);background:var(--hover);color:var(--text)}
+.settings-choice:has(input:checked){border-color:var(--blue);background:var(--blue-soft);color:var(--blue);font-weight:600}
+.settings-choice:has(input:focus-visible){outline:2px solid var(--ring);outline-offset:2px}
+.settings-choice:has(input:disabled){cursor:default;opacity:.6}
+.settings-choice input{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none}
+.accent-dot{flex:none;width:10px;height:10px;border-radius:50%;background:currentColor}
+.accent-dot.blue{background:#2456b5}
+.accent-dot.teal{background:#0f766e}
+.accent-dot.violet{background:#6d3bbf}
+.settings-error{margin:12px 0 0;color:var(--red-ink);font-size:12px;line-height:1.6}
+.settings-footer{display:flex;align-items:center;justify-content:flex-start;gap:8px;padding:12px 20px 16px;border-top:1px solid var(--line)}
+.settings-footer .secondary-action{height:32px}
+
+:root[data-accent="teal"]{--blue:#0f766e;--blue-soft:#e6f7f4;--ring:#0f766e}
+:root[data-accent="violet"]{--blue:#6d3bbf;--blue-soft:#f2ebff;--ring:#6d3bbf}
+
+:root[data-theme="dark"]{color-scheme:dark;color:#e6edf5;background:#151a21;--app:#151a21;--surface:#1b2129;--sidebar:#171d24;--sunken:#1f2630;--hover:#242c36;--active:#2b3440;--code:#12171d;--text:#e6edf5;--muted:#aab5c3;--faint:#7d8896;--line:#303a46;--line-strong:#46515f;--ring:#8fb6ff;--blue:#8fb6ff;--blue-soft:#1e2d46;--green:#6ee7a0;--green-soft:#163326;--green-wash:#14291e;--green-ink:#8ae9b0;--orange:#f5b55f;--orange-soft:#382a17;--orange-ink:#f7c77c;--red:#ff8f9b;--red-soft:#3b1d22;--red-wash:#351a1f;--red-ink:#ffa1ab;--shadow-modal:0 12px 32px rgba(0,0,0,.5)}
+:root[data-theme="dark"][data-accent="teal"]{--blue:#5eead4;--blue-soft:#123b36;--ring:#5eead4}
+:root[data-theme="dark"][data-accent="violet"]{--blue:#c4b5fd;--blue-soft:#2b2144;--ring:#c4b5fd}
+[data-theme="dark"] :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action){background:#e6edf5;color:#151a21}
+[data-theme="dark"] :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action):hover{background:#fff}
+[data-theme="dark"] :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action):active{background:#cfd8e3}
+:root:is([data-accent="teal"],[data-accent="violet"]) :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action){background:var(--blue);color:#fff}
+:root:is([data-accent="teal"],[data-accent="violet"]) :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action):hover{background:color-mix(in srgb,var(--blue) 88%,#000);color:#fff}
+:root:is([data-accent="teal"],[data-accent="violet"]) :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action):active{background:color-mix(in srgb,var(--blue) 78%,#000);color:#fff}
+:root[data-theme="dark"]:is([data-accent="teal"],[data-accent="violet"]) :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action){background:var(--blue);color:#0b1117}
+:root[data-theme="dark"]:is([data-accent="teal"],[data-accent="violet"]) :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action):hover{background:color-mix(in srgb,var(--blue) 86%,#fff);color:#0b1117}
+:root[data-theme="dark"]:is([data-accent="teal"],[data-accent="violet"]) :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action):active{background:color-mix(in srgb,var(--blue) 86%,#000);color:#0b1117}
+[data-theme="dark"] .compare-pin,[data-theme="dark"] .history-search input{background:var(--surface);color:var(--text)}
+[data-theme="dark"] .skip-link{color:#0b1117}
+[data-theme="dark"] .danger-action{border-color:color-mix(in srgb,var(--red) 55%,var(--surface))}
+[data-theme="dark"] .danger-action:not(:disabled):hover{background:color-mix(in srgb,var(--red) 16%,var(--surface))}
+[data-theme="dark"] .caution-action{border-color:color-mix(in srgb,var(--orange) 55%,var(--surface))}
+[data-theme="dark"] .caution-action:not(:disabled):hover{background:color-mix(in srgb,var(--orange) 20%,var(--surface))}
+[data-theme="dark"] .accent-dot.blue{background:#8fb6ff}
+[data-theme="dark"] .accent-dot.teal{background:#5eead4}
+[data-theme="dark"] .accent-dot.violet{background:#c4b5fd}
 @media(max-width:1080px){.conflict-actions{flex-wrap:wrap}}

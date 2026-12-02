@@ -121,6 +121,46 @@ describe('workbench style contracts', () => {
     expect(selected.background).toBe('var(--blue-soft)')
   })
 
+  it('defines the dark/accent token layer and a compact settings dialog', () => {
+    const dark = declarations(styles, ':root[data-theme="dark"]')
+    expect(dark).toMatchObject({
+      'color-scheme': 'dark',
+      '--app': '#151a21',
+      '--surface': '#1b2129',
+      '--text': '#e6edf5',
+      '--line': '#303a46',
+      '--red-soft': '#3b1d22',
+    })
+    expect(declarations(styles, ':root[data-accent="teal"]')).toMatchObject({
+      '--blue': '#0f766e',
+      '--blue-soft': '#e6f7f4',
+      '--ring': '#0f766e',
+    })
+    expect(declarations(styles, ':root[data-accent="violet"]')).toMatchObject({
+      '--blue': '#6d3bbf',
+      '--blue-soft': '#f2ebff',
+    })
+    expect(declarations(styles, ':root[data-theme="dark"][data-accent="teal"]')['--blue']).toBe('#5eead4')
+    expect(declarations(styles, '.settings-dialog')).toMatchObject({
+      width: 'min(440px,calc(100vw - 40px))',
+      background: 'var(--surface)',
+      color: 'var(--text)',
+    })
+    expect(declarations(styles, '.settings-trigger')).toMatchObject({ flex: 'none', 'min-width': '28px' })
+    expect(styles).toContain('.settings-choice:has(input:checked)')
+    expect(styles).toContain('.settings-choice:has(input:focus-visible)')
+
+    // Teal/violet own ordinary primary actions, but danger and caution keep
+    // their semantic red/orange through every generic primary rule.
+    const accentPrimary = ':root:is([data-accent="teal"],[data-accent="violet"]) :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action)'
+    expect(declarations(styles, accentPrimary)).toMatchObject({ background: 'var(--blue)', color: '#fff' })
+    const darkAccentPrimary = ':root[data-theme="dark"]:is([data-accent="teal"],[data-accent="violet"]) :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action)'
+    expect(declarations(styles, darkAccentPrimary)).toMatchObject({ background: 'var(--blue)', color: '#0b1117' })
+    expect(styles).toContain('[data-theme="dark"] :is(.primary-button,.primary-action):not(:disabled):not(.danger-action):not(.caution-action)')
+    expect(declarations(styles, '.danger-action')).toMatchObject({ background: 'var(--red-soft)', color: 'var(--red)' })
+    expect(declarations(styles, '.caution-action')).toMatchObject({ background: 'var(--orange-soft)', color: 'var(--orange-ink)' })
+  })
+
   it('styles the two-row batch toolbar and its checkboxes with the restrained visual language', () => {
     // 提示属于次级正文：字号不低于 11px，颜色走统一的 --muted。
     expect(declarations(styles, '.batch-hint')).toMatchObject({

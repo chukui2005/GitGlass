@@ -1,0 +1,140 @@
+const { parseAppearanceUpdate } = require('./preferences-store.cjs')
+
+/**
+ * @typedef {'light' | 'dark' | 'system'} AppearanceTheme
+ * @typedef {'blue' | 'teal' | 'violet'} AppearanceAccent
+ * @typedef {{ theme: AppearanceTheme, accent: AppearanceAccent }} Appearance
+ * @typedef {'light' | 'dark'} EffectiveTheme
+ * @typedef {{ appearance: Appearance, effectiveTheme: EffectiveTheme, systemTheme: EffectiveTheme }} AppearanceSnapshot
+ * @typedef {object} PreferencesStoreLike
+ * @property {{ appearance: Appearance }} value
+ * @property {(appearance: Appearance) => Appearance} saveAppearance
+ */
+
+// Native theme resolution and the title-bar overlay live in the main process.
+// The renderer only receives safe strings: the saved appearance, the effective
+// theme and the current system theme. No Electron object, path or event crosses IPC.
+const WINDOW_THEME_COLORS = Object.freeze({
+  light: Object.freeze({ background: '#f7f8fa', overlay: '#FFFFFF', symbol: '#344054' }),
+  dark: Object.freeze({ background: '#151a21', overlay: '#1B2129', symbol: '#F1F4F8' }),
+})
+
+/** @param {string} theme */
+function windowThemeColors(theme) {
+  return WINDOW_THEME_COLORS[theme === 'dark' ? 'dark' : 'light']
+}
+
+/** @param {string} theme */
+function titleBarOverlay(theme) {
+  const colors = windowThemeColors(theme)
+  return { color: colors.overlay, symbolColor: colors.symbol, height: 48 }
+}
+
+/**
+ * Keep the native window surface and the Windows Window Controls Overlay in
+ * step with the effective theme. Safe to call before the window exists.
+ *
+ * @param {import('electron').BrowserWindow | null | undefined} window
+ * @param {string} theme
+ * @param {NodeJS.Platform} [platform]
+ */
+function applyWindowAppearance(window, theme, platform = process.platform) {
+  if (!window || (typeof window.isDestroyed === 'function' && window.isDestroyed())) return
+  const colors = windowThemeColors(theme)
+  if (typeof window.setBackgroundColor === 'function') window.setBackgroundColor(colors.background)
+  if (platform === 'win32' && typeof window.setTitleBarOverlay === 'function') {
+    window.setTitleBarOverlay(titleBarOverlay(theme))
+  }
+}
+
+class AppearanceService {
+  /**
+   * @param {object} options
+   * @param {PreferencesStoreLike} options.store
+   * @param {import('electron').NativeTheme} options.nativeTheme
+   * @param {(snapshot: AppearanceSnapshot) => void} [options.onChange]
+   */
+  constructor({ store, nativeTheme, onChange = () => {} }) {
+    this.store = store
+    this.nativeTheme = nativeTheme
+    this.onChange = onChange
+    this.listening = false
+    this.handleNativeThemeUpdated = this.handleNativeThemeUpdated.bind(this)
+  }
+
+  /** @returns {EffectiveTheme} */
+  systemTheme() {
+    return this.nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+  }
+
+  /**
+   * @param {Appearance} [appearance]
+   * @returns {EffectiveTheme}
+   */
+  effectiveTheme(appearance = this.store.value.appearance) {
+    return appearance.theme === 'system' ? this.systemTheme() : appearance.theme
+  }
+
+  /** @returns {AppearanceSnapshot} */
+  snapshot() {
+    const appearance = { ...this.store.value.appearance }
+    return {
+      appearance,
+      effectiveTheme: this.effectiveTheme(appearance),
+      systemTheme: this.systemTheme(),
+    }
+  }
+
+  /** @returns {{ ok: true } & AppearanceSnapshot} */
+  read() {
+    return { ok: true, ...this.snapshot() }
+  }
+
+  start() {
+    if (this.listening) return
+    this.listening = true
+    this.nativeTheme.on('updated', this.handleNativeThemeUpdated)
+  }
+
+  dispose() {
+    if (!this.listening) return
+    this.listening = false
+    this.nativeTheme.removeListener('updated', this.handleNativeThemeUpdated)
+  }
+
+  handleNativeThemeUpdated() {
+    // An explicit theme wins over the system preference: only `system` mode
+    // needs to notify the renderer and repaint the window overlay.
+    if (this.store.value.appearance.theme !== 'system') return
+    this.onChange(this.snapshot())
+  }
+
+  /**
+   * Persist a complete appearance group. Unknown keys and invalid values are
+   * rejected before touching disk; a failed write leaves the previous snapshot
+   * in place and is reported as a failure instead of being published as saved.
+   *
+   * @param {unknown} input
+   * @returns {{ ok: true } & AppearanceSnapshot | { ok: false, reason: string }}
+   */
+  update(input) {
+    const parsed = parseAppearanceUpdate(input)
+    if (parsed.ok === false) return { ok: false, reason: parsed.reason }
+    try {
+      this.store.saveAppearance(parsed.appearance)
+    } catch {
+      return { ok: false, reason: '无法保存外观设置，请检查用户数据目录的写入权限后重试。' }
+    }
+    const snapshot = this.snapshot()
+    this.onChange(snapshot)
+    return { ok: true, ...snapshot }
+  }
+}
+
+module.exports = {
+  WINDOW_THEME_COLORS,
+  AppearanceService,
+  applyWindowAppearance,
+  titleBarOverlay,
+  windowThemeColors,
+}

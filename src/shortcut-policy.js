@@ -19,6 +19,7 @@ export function isCommitMessageTarget(target) {
 /**
  * @typedef {object} BlockingContext
  * @property {boolean} [paletteOpen]
+ * @property {boolean} [settingsOpen]
  * @property {unknown} [safetyPlan]
  * @property {unknown} [branchPlan]
  * @property {unknown} [remotePlan]
@@ -28,8 +29,8 @@ export function isCommitMessageTarget(target) {
  */
 
 /** @param {BlockingContext} [context] */
-export function isBlockingContextOpen({ paletteOpen, safetyPlan, branchPlan, remotePlan, remoteTask, recoveryOpen, cloneOpen } = {}) {
-  return Boolean(paletteOpen || safetyPlan || branchPlan || remotePlan || remoteTask || recoveryOpen || cloneOpen)
+export function isBlockingContextOpen({ paletteOpen, settingsOpen, safetyPlan, branchPlan, remotePlan, remoteTask, recoveryOpen, cloneOpen } = {}) {
+  return Boolean(paletteOpen || settingsOpen || safetyPlan || branchPlan || remotePlan || remoteTask || recoveryOpen || cloneOpen)
 }
 
 export function resolveShortcut(event, context = {}) {
@@ -39,6 +40,9 @@ export function resolveShortcut(event, context = {}) {
   const commandModifier = Boolean(event?.ctrlKey || event?.metaKey)
 
   if (context.paletteOpen) return key === 'escape' ? 'close-palette' : null
+  // Settings is a native modal. Its own handler closes it; a leaked Escape may
+  // still use the generic context path, but no page shortcut may run behind it.
+  if (context.settingsOpen) return key === 'escape' ? 'escape' : null
   if (context.loading) return null
   // A pending confirmation or recovery view owns Escape even when its input has focus.
   if (context.blockingContextOpen) return key === 'escape' ? 'escape' : null

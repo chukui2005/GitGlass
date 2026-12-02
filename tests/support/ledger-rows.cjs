@@ -67,8 +67,9 @@ app.whenReady().then(async () => {
     })()`)
     assert.equal(topbar.toolbar, 2, `顶栏右组应有两个低权重工具条（命令 / 恢复）：${JSON.stringify(topbar.labels)}`)
     assert.equal(topbar.secondary, 3, `顶栏应有「打开仓库」「克隆仓库」「获取…」三个次按钮：${JSON.stringify(topbar.labels)}`)
-    // 没有可用更新时「更新」是 30×30 的纯图标按钮（检查更新），不占文字宽度。
-    assert.equal(topbar.icons, 1, `顶栏应有一颗纯图标按钮（检查更新）：${JSON.stringify(topbar.labels)}`)
+    // 「检查更新」和「设置」在顶栏右组各占一个纯图标按钮。
+    assert.equal(topbar.icons, 2, `顶栏应有检查更新和设置两颗纯图标按钮：${JSON.stringify(topbar.labels)}`)
+    assert.ok(topbar.labels.includes('设置'), '顶栏设置按钮应有可访问名称')
     assert.equal(topbar.primary, 0, '没有可用更新时顶栏不允许出现实心主按钮')
     assert.ok(
       topbar.heights.every((height) => height === 30),
