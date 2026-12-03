@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.12](https://github.com/chukui2005/GitGlass/compare/v0.6.11...v0.6.12) (2026-12-03)
+
+### Features
+
+* open files in external editors ([a081ded](https://github.com/chukui2005/GitGlass/commit/a081dedf680feffd805bdcb495d25a9770c634b1))
+* add interface language preferences ([e8d2b76](https://github.com/chukui2005/GitGlass/commit/e8d2b76161673ee5d219770629146f23e1d5a79e))
+* add appearance preferences (#100) ([8add19e](https://github.com/chukui2005/GitGlass/commit/8add19e51fcd8881b5ccd7c3c941ebc73b61b2fb))
+
 ## [0.6.11](https://github.com/chukui2005/GitGlass/compare/v0.6.10-beta.1...v0.6.11) (2026-11-30)
 
 ### Features
