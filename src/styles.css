@@ -229,6 +229,14 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 /* Diff：行号槽 40px；hunk 头用中性 --code 底、无圆角；
    文件头压成一行面包屑（路径，或重命名时的「旧 → 新」），12px/600，不再占三行。 */
 .diff-content{padding:8px 0}
+/* 键盘打开：整块 Diff 只占一个 Tab 停点，方向键选择行、Enter 打开。
+   不给每个新行渲染按钮，避免大 Diff 出现成百上千个不可见停点。 */
+.diff-content.keyboard-open{outline:none}
+.diff-content.keyboard-open:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
+/* 行号是明确的行打开入口：双击才启动编辑器，单击代码行仍用于选取与阅读。 */
+.diff-line-number.open-target{cursor:pointer}
+.diff-line-number.open-target:hover{color:var(--text);text-decoration:underline}
+.diff-line.active{background:var(--blue-soft);box-shadow:inset 2px 0 var(--blue)}
 .diff-line{grid-template-columns:40px 40px 20px max-content}
 .diff-line>.diff-line-number{padding-right:8px}
 .diff-line.metadata,.diff-line.binary{grid-template-columns:96px max-content;margin-top:0;padding:2px 28px 2px 12px;font-size:var(--font-secondary);line-height:1.5}
@@ -320,12 +328,13 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 /* 中央：一条 56px 标题条——面包屑承载路径，右侧是差异范围与文件状态。
    路径过长时先省略前面的目录片段，文件名始终完整，完整路径在悬停提示里。 */
 .diff-title{min-height:56px;padding:0 20px;gap:16px}
+.diff-open-button{flex:none;height:28px;min-height:0;padding:0 9px;gap:5px;font-size:var(--font-secondary)}
 .diff-title .path-breadcrumb,.diff-title .diff-title-empty{display:flex;align-items:baseline;gap:2px;min-width:0;max-width:none;margin:0;overflow:hidden;color:var(--muted);font:var(--font-body) var(--mono);white-space:nowrap}
 .path-separator{flex:none;padding:0 2px;color:var(--faint)}
 .path-dir{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .path-name{flex:none;color:var(--text);font-weight:600}
 .diff-title-empty{color:var(--muted);font-size:var(--font-body)}
-.diff-title-meta{display:flex;align-items:center;flex:none;gap:12px;color:var(--muted);font-size:var(--font-secondary)}
+.diff-title-meta{display:flex;align-items:center;flex:none;gap:12px;margin-left:auto;color:var(--muted);font-size:var(--font-secondary)}
 .diff-title-meta span{display:inline;max-width:none;margin:0;overflow:visible;font-family:inherit;font-size:var(--font-secondary);text-overflow:clip}
 .diff-title-meta .file-kind{padding:0;background:transparent}
 
@@ -489,6 +498,7 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .settings-heading h2{font-size:17px;font-weight:650}
 .settings-body{padding:16px 20px 18px}
 .settings-group{min-width:0;margin:0;padding:0;border:0}
+.settings-group+.settings-group{margin-top:14px;padding-top:16px;border-top:1px solid var(--line)}
 .settings-group legend{padding:0;color:var(--muted);font-size:12px;font-weight:600}
 .settings-group+.settings-group{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 .settings-row{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:12px;padding:10px 0}
@@ -507,11 +517,15 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .accent-dot.teal{background:#0f766e}
 .accent-dot.violet{background:#6d3bbf}
 .settings-error{margin:12px 0 0;color:var(--red-ink);font-size:12px;line-height:1.6}
-.settings-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:8px;padding:12px 20px 16px;border-top:1px solid var(--line)}
-.settings-footer .secondary-action{height:32px;max-width:100%;white-space:normal}
+.settings-hint{margin:6px 0 0;color:var(--muted);font-size:var(--font-aux);line-height:var(--line-aux)}
+.settings-group-actions{display:flex;justify-content:flex-start;padding-top:8px}
+.settings-group-actions .secondary-action{height:28px;min-height:0;font-size:var(--font-secondary)}
+.settings-program{display:flex;align-items:center;gap:8px;min-width:0}
+.settings-program code{flex:1 1 auto;min-width:0;overflow:hidden;color:var(--muted);font:var(--font-aux) var(--mono);text-overflow:ellipsis;white-space:nowrap}
+.settings-program .secondary-action{flex:none;height:28px;min-height:0;font-size:var(--font-secondary)}
 /* 窄窗（最小产品宽度 1024px，但用户可能缩放或使用更窄的测试视口）：标签与选项改为
-   上下两行，错误与页脚可换行；对话框本身不产生横向滚动。 */
-@media(max-width:620px){.settings-dialog.settings-dialog{width:calc(100vw - 24px);max-height:calc(100vh - 24px)}.settings-heading{padding:14px 14px}.settings-body{padding:12px 14px 14px}.settings-row{grid-template-columns:minmax(0,1fr);align-items:start;gap:7px;padding:9px 0}.settings-choices{width:100%}.settings-choice{flex:1 1 auto;white-space:normal;text-align:center}.settings-footer{padding:11px 14px 14px}.settings-footer .secondary-action{flex:1 1 140px}}
+   上下两行，错误可换行；对话框本身不产生横向滚动。 */
+@media(max-width:620px){.settings-dialog.settings-dialog{width:calc(100vw - 24px);max-height:calc(100vh - 24px)}.settings-heading{padding:14px 14px}.settings-body{padding:12px 14px 14px}.settings-row{grid-template-columns:minmax(0,1fr);align-items:start;gap:7px;padding:9px 0}.settings-choices{width:100%}.settings-choice{flex:1 1 auto;white-space:normal;text-align:center}}
 
 :root[data-accent="teal"]{--blue:#0f766e;--blue-soft:#e6f7f4;--ring:#0f766e}
 :root[data-accent="violet"]{--blue:#6d3bbf;--blue-soft:#f2ebff;--ring:#6d3bbf}

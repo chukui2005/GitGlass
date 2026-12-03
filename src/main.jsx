@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
+  ArrowSquareOut,
   ArrowsLeftRight,
   CheckCircle,
   CloudArrowDown,
@@ -35,7 +36,7 @@ import { basename, fileLabel, stageSelectionKey } from "./file-labels.js";
 import { displayGitCommand } from "./command-display.js";
 import { BrandMark } from "./brand-mark.jsx";
 import { RecentRepositoriesMenu } from "./recent-repositories-menu.jsx";
-import { GENERIC_GIT_FAILURE, hunkOperationNotice, operationFinishedNotice, operationInProgressNotice, operationNotice } from "./user-notices.js";
+import { GENERIC_GIT_FAILURE, editorOpenNotice, hunkOperationNotice, operationFinishedNotice, operationInProgressNotice, operationNotice } from "./user-notices.js";
 import { AUTO_DISMISS_MS, createNoticeTimer, syncNoticeTimer } from "./notice-lifecycle.js";
 import { canStartRepositoryContextOperation, resolveRepositoryRefresh } from "./repository-refresh.js";
 import { shouldRefreshOnChange } from "./auto-refresh.js";
@@ -54,6 +55,7 @@ import { StashApplyContext, StashSaveContext, StashSection } from "./stash-panel
 import { CloneRepositoryDialog } from "./clone-repository-dialog.jsx";
 import { SettingsDialog } from "./settings-dialog.jsx";
 import { useAppearance } from "./use-appearance.js";
+import { useEditor } from "./use-editor.js";
 import { useLanguage } from "./use-language.js";
 import { I18nProvider, t } from "./i18n.js";
 import { ConflictPanel, MergeAbortContext, MergeTaskContext, MergetoolContext } from "./merge-panel.jsx";
@@ -120,7 +122,8 @@ function buildPaletteCommands({
     { id: "ledger", label: t(ledgerOpen ? "收起命令账本" : "展开命令账本"), shortcut: ledgerShortcut, keywords: "账本 命令 ledger command", ...availability.ledger, run: () => actions.setLedgerOpen((value) => !value) },
     { id: "history-search", label: t("聚焦历史搜索"), shortcut: historySearchShortcut, keywords: "历史 搜索 history search", ...availability.historySearch, run: actions.focusHistorySearch },
     // 外观设置不依赖仓库，也不等 Git 操作：打开对话框只是本地偏好读写。
-    { id: "settings", label: t("设置"), keywords: "设置 外观 主题 强调色 语言 preferences language", available: true, reason: "", run: actions.openSettings },
+    { id: "settings", label: t("设置"), keywords: "设置 外观 主题 强调色 语言 preferences language editor", available: true, reason: "", run: actions.openSettings },
+    { id: "open-editor", label: t("在编辑器中打开当前文件"), keywords: "编辑器 打开 VS Code IDEA 文件 editor open", available: Boolean(selected) && !loading, reason: selected ? "" : t("请先选择一个文件。"), run: actions.openEditor },
     { id: "stage-selected", label: t("暂存当前选中文件"), keywords: "暂存 文件 stage file", ...availability.stageSelected, run: () => selected?.area === "unstaged" && actions.operate("stage", { path: selected.path }) },
     // 合并与冲突：入口与顶栏一致，可用性由 App 用真实事实（仓库 / 加载中 / 未合并索引）给出。
     { id: "merge-branch", label: t("合并分支…"), keywords: "合并 分支 标签 merge branch tag", ...availability.mergeBranch, run: actions.startMerge },
@@ -135,6 +138,7 @@ export function App() {
   const updates = useAppUpdates();
   const language = useLanguage(window.gitglass);
   const appearance = useAppearance(window.gitglass);
+  const editor = useEditor(window.gitglass);
   // 三栏宽度：持久化、窗口变窄时夹紧、拖拽与键盘调整（纯计算在 panel-resize.js）。
   const {
     panelWidths,
@@ -175,6 +179,7 @@ export function App() {
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editorOpening, setEditorOpening] = useState(false);
   const [focusedOperationId, setFocusedOperationId] = useState(null);
   const [newBranch, setNewBranch] = useState("");
   // watcher 可用性：fs.watch 在网络盘 / 受限文件系统上会静默失败，主进程把
@@ -719,6 +724,56 @@ export function App() {
     );
     await refreshLedger(cycle);
   }
+  // 在编辑器中打开当前文件。行号只在「这份 Diff 就是当前选中的区域」时随请求发出；
+  // 主进程仍会重新读取 Diff 并校验快照/行范围，不可靠时自动降级为打开文件。
+  async function openSelectedInEditor(line = null) {
+    if (!selected || editorOpening) return;
+    const open = window.gitglass?.openInEditor;
+    if (typeof open !== "function") {
+      setNotice({ type: "error", text: "当前环境不支持在编辑器中打开文件。" });
+      return;
+    }
+    const request = {
+      area: selected.area,
+      path: selected.path,
+      line: Number.isSafeInteger(line) ? line : null,
+    };
+    if (
+      Number.isSafeInteger(line)
+      && diffHunks
+      && diffHunks.path === selected.path
+      && diffHunks.area === selected.area
+    ) {
+      request.snapshot = diffHunks.snapshot;
+    }
+    setEditorOpening(true);
+    try {
+      setNotice(editorOpenNotice(await open(request)));
+    } catch {
+      setNotice({ type: "error", text: "无法在编辑器中打开这个文件。" });
+    } finally {
+      setEditorOpening(false);
+    }
+  }
+  // 历史 Diff 打开的是**当前工作区文件**，不是历史 blob。历史行号不能证明
+  // 仍对应当前磁盘，所以这里故意不带行号（也不伪造当前快照），只打开文件；
+  // 文件已删除/越界时由主进程返回原因。
+  async function openHistoryInEditor() {
+    if (!historyResult?.path || editorOpening) return;
+    const open = window.gitglass?.openInEditor;
+    if (typeof open !== "function") {
+      setNotice({ type: "error", text: "当前环境不支持在编辑器中打开文件。" });
+      return;
+    }
+    setEditorOpening(true);
+    try {
+      setNotice(editorOpenNotice(await open({ area: "unstaged", path: historyResult.path, line: null })));
+    } catch {
+      setNotice({ type: "error", text: "无法在编辑器中打开这个文件。" });
+    } finally {
+      setEditorOpening(false);
+    }
+  }
   // 按块暂存 / 取消暂存：只把下发的标识回传主进程，补丁由主进程重建。
   // 成功后保留当前文件（优先同一区域），并让界面按 Git 的真实结果刷新。
   async function applyHunkSelection(direction, hunk) {
@@ -1043,6 +1098,7 @@ export function App() {
       startMerge: merge.startMerge,
       openConflicts,
       openSettings: () => openSettings(paletteTriggerRef.current),
+      openEditor: () => openSelectedInEditor(),
       focusHistorySearch: () => {
         historySearchRef.current?.focus();
         historySearchRef.current?.select();
@@ -1485,6 +1541,19 @@ export function App() {
               {/* 副标题已由 hook 只翻译模板；路径、提交标题与 SHA 原样显示。 */}
               <span title={historySubtitle}>{historySubtitle}</span>
             </div>
+            {historyResult?.path && (
+              <button
+                type="button"
+                className="secondary-action"
+                aria-label={t("在编辑器中打开当前文件")}
+                title={`在${editor.availability?.[editor.editor.kind]?.label || t("编辑器")}中打开当前文件`}
+                onClick={openHistoryInEditor}
+                disabled={editorOpening}
+              >
+                <ArrowSquareOut size={14} aria-hidden="true" />
+                {t("打开")}
+              </button>
+            )}
             {historyResult?.record && (
               <button
                 type="button"
@@ -1920,6 +1989,17 @@ export function App() {
                     {t(titleFor[selected.status])}
                   </span>
                 </div>
+                <button
+                  type="button"
+                  className="secondary-action diff-open-button"
+                  onClick={() => openSelectedInEditor()}
+                  disabled={editorOpening}
+                  title={`在${editor.availability?.[editor.editor.kind]?.label || t("编辑器")}中打开当前文件`}
+                  aria-label={t("在编辑器中打开当前文件")}
+                >
+                  <ArrowSquareOut size={14} aria-hidden="true" />
+                  {t("打开")}
+                </button>
               </>
             ) : (
               <span className="diff-title-empty">{t("未选择文件")}</span>
@@ -1932,7 +2012,7 @@ export function App() {
                   <p>{t(diffMessage)}</p>
                 </div>
               ) : (
-                <DiffContent diff={diff} titlePath={selected.path} hunkActions={hunkActions} />
+                <DiffContent diff={diff} titlePath={selected.path} hunkActions={hunkActions} onOpenLine={editor.supportsLine ? openSelectedInEditor : null} />
               )}
             </div>
           ) : (
@@ -1981,6 +2061,14 @@ export function App() {
           onChange={appearance.update}
           onLanguageReset={language.reset}
           onReset={appearance.reset}
+          editor={editor.editor}
+          editorAvailability={editor.availability}
+          editorSaving={editor.saving}
+          editorChoosing={editor.choosing}
+          editorError={editor.error}
+          onEditorKind={editor.changeKind}
+          onChooseEditorProgram={editor.chooseProgram}
+          onResetEditor={editor.reset}
           onClose={closeSettings}
         />
       )}

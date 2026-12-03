@@ -1,5 +1,5 @@
-// Compact application settings. The dialog only renders props; persistence and
-// native-theme resolution stay in `use-appearance.js` / the main process.
+// Compact application settings. The dialog only renders props; persistence,
+// editor detection and native-theme resolution stay in the hooks / main process.
 import { useEffect, useRef } from "react";
 import { X } from "@phosphor-icons/react";
 import {
@@ -7,6 +7,11 @@ import {
   THEME_OPTIONS,
   isDefaultAppearance,
 } from "./appearance-model.js";
+import {
+  EDITOR_OPTIONS,
+  editorAvailabilityText,
+  isDefaultEditor,
+} from "./editor-model.js";
 import { LANGUAGE_OPTIONS, isDefaultLanguage } from "./language-model.js";
 import { t } from "./i18n.js";
 
@@ -22,6 +27,14 @@ import { t } from "./i18n.js";
  * @param {(appearance: { theme: string, accent: string }) => void} props.onChange
  * @param {() => void} props.onLanguageReset
  * @param {() => void} props.onReset
+ * @param {{ kind: string, path: string }} props.editor
+ * @param {Record<string, { available: boolean, reason: string }> | null} props.editorAvailability
+ * @param {boolean} props.editorSaving
+ * @param {boolean} props.editorChoosing
+ * @param {string} props.editorError
+ * @param {(kind: string) => void} props.onEditorKind
+ * @param {() => void} props.onChooseEditorProgram
+ * @param {() => void} props.onResetEditor
  * @param {() => void} props.onClose
  */
 export function SettingsDialog({
@@ -35,6 +48,14 @@ export function SettingsDialog({
   onChange,
   onLanguageReset,
   onReset,
+  editor,
+  editorAvailability,
+  editorSaving,
+  editorChoosing,
+  editorError,
+  onEditorKind,
+  onChooseEditorProgram,
+  onResetEditor,
   onClose,
 }) {
   const ref = useRef(null);
@@ -51,6 +72,11 @@ export function SettingsDialog({
   const choose = (field, value) => {
     onChange({ ...appearance, [field]: value });
   };
+  const busy = saving || editorSaving || editorChoosing;
+  const availabilityNote = editorAvailabilityText(editor, editorAvailability);
+  // 三组偏好各自独立保存；同一时刻只显示一条错误，编辑器优先、语言其次，
+  // 与「最后一次操作」一致，也避免多个 role=alert 抢读屏。
+  const activeError = editorError || languageError || error;
 
   return (
     <dialog
@@ -101,6 +127,16 @@ export function SettingsDialog({
               ))}
             </div>
           </div>
+          <div className="settings-group-actions">
+            <button
+              type="button"
+              className="secondary-action"
+              onClick={onLanguageReset}
+              disabled={languageSaving || isDefaultLanguage(language)}
+            >
+              {t("恢复语言默认")}
+            </button>
+          </div>
         </fieldset>
         <fieldset className="settings-group" aria-busy={saving}>
           <legend>{t("外观")}</legend>
@@ -141,28 +177,72 @@ export function SettingsDialog({
               ))}
             </div>
           </div>
+          <div className="settings-group-actions">
+            <button
+              type="button"
+              className="secondary-action"
+              onClick={onReset}
+              disabled={saving || isDefaultAppearance(appearance)}
+            >
+              {t("恢复本组默认")}
+            </button>
+          </div>
         </fieldset>
-        {(languageError || error) && (
-          <p className="settings-error" role="alert">{t(languageError || error)}</p>
+
+        <fieldset className="settings-group" aria-busy={editorSaving || editorChoosing}>
+          <legend>{t("编辑器")}</legend>
+          <div className="settings-row">
+            <span className="settings-label">{t("打开文件")}</span>
+            <div className="settings-choices">
+              {EDITOR_OPTIONS.map((option) => (
+                <label className="settings-choice" key={option.value}>
+                  <input
+                    type="radio"
+                    name="editor-kind"
+                    value={option.value}
+                    checked={editor.kind === option.value}
+                    disabled={busy}
+                    onChange={() => onEditorKind(option.value)}
+                  />
+                  <span>{t(option.label)}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          {editor.kind === "custom" && (
+            <div className="settings-row">
+              <span className="settings-label">{t("程序")}</span>
+              <div className="settings-program">
+                <code title={editor.path}>{editor.path || t("未选择程序")}</code>
+                <button
+                  type="button"
+                  className="secondary-action"
+                  onClick={onChooseEditorProgram}
+                  disabled={busy}
+                >
+                  {editorChoosing ? t("选择中…") : t("选择程序…")}
+                </button>
+              </div>
+            </div>
+          )}
+          {availabilityNote && <p className="settings-hint" role="status">{t(availabilityNote)}</p>}
+          <p className="settings-hint">
+            {t("系统默认与手选程序仅打开文件。")}
+          </p>
+          <div className="settings-group-actions">
+            <button
+              type="button"
+              className="secondary-action"
+              onClick={onResetEditor}
+              disabled={busy || isDefaultEditor(editor)}
+            >
+              {t("恢复编辑器默认")}
+            </button>
+          </div>
+        </fieldset>
+        {activeError && (
+          <p className="settings-error" role="alert">{t(activeError)}</p>
         )}
-      </div>
-      <div className="settings-footer">
-        <button
-          type="button"
-          className="secondary-action"
-          onClick={onLanguageReset}
-          disabled={languageSaving || isDefaultLanguage(language)}
-        >
-          {t("恢复语言默认")}
-        </button>
-        <button
-          type="button"
-          className="secondary-action"
-          onClick={onReset}
-          disabled={saving || isDefaultAppearance(appearance)}
-        >
-          {t("恢复本组默认")}
-        </button>
       </div>
     </dialog>
   );

@@ -7,7 +7,7 @@ const opener = fs.readFileSync(path.join(__dirname, '..', '..', 'electron', 'rep
 
 describe('Electron launch configuration', () => {
   it('removes the default application menu on Windows only', () => {
-    expect(main).toContain("const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen } = require('electron')")
+    expect(main).toContain("const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, shell } = require('electron')")
     expect(main).toContain("if (process.platform === 'win32') Menu.setApplicationMenu(null)")
   })
 
@@ -37,5 +37,9 @@ describe('Electron launch configuration', () => {
     // Moved into its own module so both the folder dialog and the recent-repository
     // switcher validate a path through the same `rev-parse` record.
     expect(opener).toContain("argv: ['rev-parse', '--show-toplevel'], intent: 'Resolve repository root', source: 'background'")
+  })
+
+  it('routes the system editor through Electron shell.openPath, not a spawned opener', () => {
+    expect(main).toContain('openPath: (filePath) => shell.openPath(filePath)')
   })
 })

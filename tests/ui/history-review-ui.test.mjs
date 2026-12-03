@@ -92,6 +92,46 @@ async function pinBothCommits(user) {
 }
 
 describe('history review UI (rendered)', () => {
+  it('opens the current working-tree file from a historical file Diff without reusing historical line numbers', async () => {
+    const openInEditor = vi.fn(async (request) => ({
+      ok: true,
+      reason: '',
+      path: request.path,
+      editor: 'system',
+      editorLabel: '系统默认程序',
+      line: null,
+      lineExact: false,
+      lineReason: '',
+      fallback: false,
+      fallbackReason: '',
+    }))
+    const { user } = await renderHistory({
+      getFileHistoryDiff: vi.fn(async () => ({
+        ok: true,
+        path: 'src/main.jsx',
+        diff: unifiedDiff('src/main.jsx'),
+      })),
+      openInEditor,
+    })
+
+    await user.click(await screen.findByRole('button', { name: `查看提交 ${HEAD_COMMIT.subject}` }))
+    const fileButton = await screen.findByTitle('查看 src/main.jsx 在此提交中的 Diff')
+    await user.click(fileButton)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '在编辑器中打开当前文件' })).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole('button', { name: '在编辑器中打开当前文件' }))
+
+    await waitFor(() => {
+      expect(openInEditor).toHaveBeenCalledWith({
+        area: 'unstaged',
+        path: 'src/main.jsx',
+        line: null,
+      })
+    })
+  })
+
   it('offers a query form with the result count, shortcut hint and an explicit apply step', async () => {
     const { stub, user, container } = await renderHistory()
 

@@ -113,6 +113,13 @@ contextBridge.exposeInMainWorld('gitglass', {
     ipcRenderer.on('appearance:changed', listener)
     return () => ipcRenderer.removeListener('appearance:changed', listener)
   },
+  // 编辑器偏好（v0.6.12）：编辑器组独立于外观组与语言组。打开动作只传区域、
+  // 仓库相对路径、可选的 Diff 行号与 getDiff 下发的快照；程序、argv 和工作目录
+  // 都由主进程决定。
+  getEditor: () => ipcRenderer.invoke('editor:get'),
+  setEditor: (editor) => ipcRenderer.invoke('editor:set', editor),
+  chooseEditorProgram: () => ipcRenderer.invoke('editor:choose'),
+  openInEditor: (request) => ipcRenderer.invoke('editor:open', request),
   // 界面语言（v0.6.12）：独立的读写通道，只传 `{ locale }` 与安全字符串快照。
   getLanguage: () => ipcRenderer.invoke('language:get'),
   setLanguage: (language) => ipcRenderer.invoke('language:set', language),
