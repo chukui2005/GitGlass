@@ -1,3 +1,5 @@
+import { t } from './i18n.js'
+
 // Presentation model for the refs sidebar. Git owns the identifiers; this file
 // only groups them and turns them into labels the UI can show without losing
 // the distinction between a branch and a tag that happen to share a short name.
@@ -18,7 +20,7 @@ const KIND_LABELS = {
 }
 
 export function refKindLabel(ref) {
-  return KIND_LABELS[ref?.kind] || '引用'
+  return t(KIND_LABELS[ref?.kind] || '引用')
 }
 
 export function refCommitShort(ref) {

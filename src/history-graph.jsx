@@ -1,5 +1,6 @@
 import { groupReferences, headReference, refCommitShort, refKindLabel, refTargetDescription } from "./history-refs.js";
 import { summarizeHistoryGraph } from "./history-graph.js";
+import { t } from "./i18n.js";
 
 const GRAPH_WIDTH = 96;
 const GRAPH_HEIGHT = 38;
@@ -89,36 +90,40 @@ export function HistoryGraphNotice({ graph, available = true, fileFiltered = fal
   if (fileFiltered) {
     return (
       <div className="history-graph-notice list-only" role="note">
-        <span>文件筛选仅显示列表</span>
+        <span>{t("文件筛选仅显示列表")}</span>
       </div>
     );
   }
   if (!available || !graph?.rows?.length) {
-    return loading ? <div className="history-graph-notice" role="status">正在读取提交关系…</div> : null;
+    return loading ? <div className="history-graph-notice" role="status">{t("正在读取提交关系…")}</div> : null;
   }
   const { atLimit, truncated, boundaryEdges, omittedEdges, overflow } = summarizeHistoryGraph(graph);
   if (!atLimit && !truncated && !boundaryEdges && !overflow && !omittedEdges) return null;
   return (
-    <div className="history-graph-notice" role="note" aria-label="提交图范围说明">
-      {(truncated || atLimit) && <span>{truncated ? "历史读取已截断" : "仅显示部分提交"}</span>}
-      {boundaryEdges > 0 && <span className="graph-boundary-badge" title="虚线指向列表外的父提交">页外父提交 {boundaryEdges}</span>}
-      {omittedEdges > 0 && <span className="graph-boundary-badge">省略 {omittedEdges} 条连接</span>}
-      {overflow && !omittedEdges && <span>部分连线共用泳道</span>}
+    <div className="history-graph-notice" role="note" aria-label={t("提交图范围说明")}>
+      {(truncated || atLimit) && <span>{truncated ? t("历史读取已截断") : t("仅显示部分提交")}</span>}
+      {boundaryEdges > 0 && <span className="graph-boundary-badge" title={t("虚线指向列表外的父提交")}>{t("页外父提交 {count}", { count: boundaryEdges })}</span>}
+      {omittedEdges > 0 && <span className="graph-boundary-badge">{t("省略 {count} 条连接", { count: omittedEdges })}</span>}
+      {overflow && !omittedEdges && <span>{t("部分连线共用泳道")}</span>}
     </div>
   );
 }
 
 function refButtonLabel(ref) {
-  return `定位${refKindLabel(ref)} ${refTargetDescription(ref)} 到提交 ${refCommitShort(ref) || "（不可用）"}`;
+  return t("定位{kind} {target} 到提交 {commit}", {
+    kind: refKindLabel(ref),
+    target: refTargetDescription(ref),
+    commit: refCommitShort(ref) || t("（不可用）"),
+  });
 }
 
 function RefRow({ ref, activeHash, onSelect }) {
   if (!ref.commit) {
     return (
-      <div className="ref-row unresolved" title={`${ref.fullName || ref.shortName}\n${ref.status || "无法解析到提交"}`}>
+      <div className="ref-row unresolved" title={`${ref.fullName || ref.shortName}\n${ref.status || t("无法解析到提交")}`}>
         <span className="ref-kind">{refKindLabel(ref)}</span>
         <code className="ref-name">{refTargetDescription(ref)}</code>
-        <span className="ref-status">{ref.status || "无法解析到提交"}</span>
+        <span className="ref-status">{ref.status || t("无法解析到提交")}</span>
       </div>
     );
   }
@@ -126,7 +131,7 @@ function RefRow({ ref, activeHash, onSelect }) {
     <button
       type="button"
       className={`ref-row ${activeHash === ref.commit ? "active" : ""}`}
-      title={`${ref.fullName || ref.shortName}\n提交 ${ref.commit}`}
+      title={`${ref.fullName || ref.shortName}\n${t("提交 {hash}", { hash: ref.commit })}`}
       aria-label={refButtonLabel(ref)}
       data-ref-kind={ref.kind}
       data-ref-name={ref.fullName || ref.shortName}
@@ -135,7 +140,7 @@ function RefRow({ ref, activeHash, onSelect }) {
     >
       <span className="ref-kind">
         {refKindLabel(ref)}
-        {ref.annotated && <i>附注</i>}
+        {ref.annotated && <i>{t("附注")}</i>}
       </span>
       <code className="ref-name">{refTargetDescription(ref)}</code>
       <span className="ref-commit" title={ref.commit}>{refCommitShort(ref)}</span>
@@ -151,6 +156,7 @@ function RefRow({ ref, activeHash, onSelect }) {
 export function HistoryRefs({ head, refs = [], reason = "", loading = false, truncated = false, notice = "", activeHash = "", onSelect }) {
   const groups = groupReferences(refs);
   const headRef = headReference(head);
+  const headName = headRef?.detached ? t("HEAD（分离）") : headRef?.shortName;
 
   function moveFocus(event) {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -167,46 +173,46 @@ export function HistoryRefs({ head, refs = [], reason = "", loading = false, tru
   }
 
   return (
-    <section className="reference-panel" aria-label="Git 引用" onKeyDown={moveFocus}>
+    <section className="reference-panel" aria-label={t("Git 引用")} onKeyDown={moveFocus}>
       <div className="section-label">
-        <span>引用</span>
-        {loading && <b role="status">读取中</b>}
+        <span>{t("引用")}</span>
+        {loading && <b role="status">{t("读取中")}</b>}
       </div>
       {headRef && (
         <div className="reference-head">
-          <span className="reference-group-title">当前 HEAD</span>
+          <span className="reference-group-title">{t("当前 HEAD")}</span>
           {headRef.commit ? (
             <button
               type="button"
               className={`ref-row head ${activeHash === headRef.commit ? "active" : ""}`}
-              title={`${headRef.fullName}\n提交 ${headRef.commit}`}
-              aria-label={`定位当前 HEAD ${headRef.shortName} 到提交 ${refCommitShort(headRef)}`}
+              title={`${headRef.fullName}\n${t("提交 {hash}", { hash: headRef.commit })}`}
+              aria-label={t("定位当前 HEAD {name} 到提交 {commit}", { name: headName, commit: refCommitShort(headRef) })}
               data-ref-kind="head"
               data-ref-name={headRef.fullName}
               onClick={() => onSelect?.(headRef)}
             >
               <span className="ref-kind">HEAD</span>
-              <code className="ref-name">{headRef.shortName}</code>
+              <code className="ref-name">{headName}</code>
               <span className="ref-commit">{refCommitShort(headRef)}</span>
             </button>
           ) : (
-            <p className="ref-unborn" role="status">{headRef.shortName} · {headRef.status}</p>
+            <p className="ref-unborn" role="status">{headName} · {t(headRef.status)}</p>
           )}
         </div>
       )}
-      {reason && <p className="reference-error" role="alert">{reason}</p>}
+      {reason && <p className="reference-error" role="alert">{t(reason)}</p>}
       {truncated && (
         <p className="reference-truncated" role="status">
-          仅显示部分引用
+          {t("仅显示部分引用")}
         </p>
       )}
-      {notice && <p className="ref-feedback" role="status" aria-live="polite">{notice}</p>}
+      {notice && <p className="ref-feedback" role="status" aria-live="polite">{t(notice)}</p>}
       {!refs.length && !reason && !loading && (
-        <p className="reference-empty">当前仓库没有可显示的分支或标签。</p>
+        <p className="reference-empty">{t("当前仓库没有可显示的分支或标签。")}</p>
       )}
       {groups.map((group) => (
         <div className="reference-group" key={group.kind}>
-          <div className="reference-group-title">{group.label}</div>
+          <div className="reference-group-title">{t(group.label)}</div>
           {group.refs.map((ref) => (
             <RefRow
               key={ref.fullName}

@@ -1,3 +1,5 @@
+import { getActiveLanguage } from './i18n.js'
+
 // V0.5.2 历史审阅的纯前端辅助函数：本地搜索过滤、比较方向、时间格式与状态映射。
 // 搜索是纯前端过滤，输入不会触发任何额外 Git 命令。
 
@@ -44,39 +46,42 @@ export function relativeTime(value, now = Date.now()) {
   if (!value) return '—'
   const then = Date.parse(value)
   if (Number.isNaN(then)) return '—'
+  const english = getActiveLanguage() === 'en-US'
   const seconds = Math.round((now - then) / 1000)
-  if (seconds < 45) return '刚刚'
-  if (seconds < 90) return '1 分钟前'
+  if (seconds < 45) return english ? 'just now' : '刚刚'
+  if (seconds < 90) return english ? '1 minute ago' : '1 分钟前'
   const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes} 分钟前`
-  if (minutes < 90) return '1 小时前'
+  if (minutes < 60) return english ? `${minutes} minutes ago` : `${minutes} 分钟前`
+  if (minutes < 90) return english ? '1 hour ago' : '1 小时前'
   const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours} 小时前`
-  if (hours < 36) return '1 天前'
+  if (hours < 24) return english ? `${hours} hours ago` : `${hours} 小时前`
+  if (hours < 36) return english ? '1 day ago' : '1 天前'
   const days = Math.round(hours / 24)
-  if (days < 14) return `${days} 天前`
+  if (days < 14) return english ? `${days} days ago` : `${days} 天前`
   const weeks = Math.round(days / 7)
-  if (weeks < 5) return `${weeks} 周前`
+  if (weeks < 5) return english ? `${weeks} weeks ago` : `${weeks} 周前`
   const months = Math.round(days / 30.44)
-  if (months < 12) return `${months} 个月前`
-  return `${Math.max(1, Math.round(days / 365.25))} 年前`
+  if (months < 12) return english ? `${months} months ago` : `${months} 个月前`
+  const years = Math.max(1, Math.round(days / 365.25))
+  return english ? `${years} years ago` : `${years} 年前`
 }
 
-const fullFormatter = new Intl.DateTimeFormat('zh-CN', {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: false,
-})
+const fullFormatters = {
+  'zh-CN': new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }),
+  'en-US': new Intl.DateTimeFormat('en-US', {
+    year: 'numeric', month: 'short', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }),
+}
 
 export function fullLocalTime(value) {
   if (!value) return '—'
   const then = Date.parse(value)
   if (Number.isNaN(then)) return String(value)
-  return fullFormatter.format(then)
+  return fullFormatters[getActiveLanguage()].format(then)
 }
 
 // git show --name-status 的状态码（含 R100 之类的相似度后缀）→ 界面状态。

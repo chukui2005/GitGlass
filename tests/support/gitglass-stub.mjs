@@ -47,6 +47,24 @@ export function createGitglassStub(overrides = {}) {
     setAutomaticUpdates: vi.fn(idleUpdateState),
     installUpdate: vi.fn(async () => ({ ok: true })),
 
+    // 界面语言（v0.6.12）：默认简体中文，写回时按同一份最小 schema 回显。
+    getLanguage: vi.fn(async () => ({
+      ok: true,
+      language: { locale: 'zh-CN' },
+      effectiveLanguage: 'zh-CN',
+      systemLanguage: 'zh-CN',
+    })),
+    onLanguageChanged: vi.fn(unsubscribe),
+    setLanguage: vi.fn(async (language) => {
+      const locale = language?.locale === 'en-US' || language?.locale === 'system' ? language.locale : 'zh-CN'
+      return {
+        ok: true,
+        language: { locale },
+        effectiveLanguage: locale === 'system' ? 'zh-CN' : locale,
+        systemLanguage: 'zh-CN',
+      }
+    }),
+
     // 外观偏好（v0.6.12）：默认浅色/蓝色，写回时按同一份最小 schema 回显。
     getAppearance: vi.fn(async () => ({
       ok: true,

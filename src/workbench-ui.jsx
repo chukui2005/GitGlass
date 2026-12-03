@@ -25,6 +25,7 @@ import { basename, breadcrumbSegments, labelFiles, stageSelectionKey } from "./f
 import { riskLabel } from "./plan-risk.js";
 import { formatLedgerOutput, glanceSummary, intentLabel, recordDurationLabel, recordStatusLabel, recordTypeLabel } from "./workbench-ledger.js";
 import { shortcutLabel } from "./shortcut-policy.js";
+import { getActiveLanguage, t, useI18n } from "./i18n.js";
 
 export const isDarwin = /Macintosh/.test(navigator.userAgent);
 export const iconFor = { added: "+", modified: "M", deleted: "−", renamed: "R" };
@@ -36,7 +37,7 @@ export const titleFor = {
 };
 export const time = (value) =>
   value
-    ? new Intl.DateTimeFormat("zh-CN", {
+    ? new Intl.DateTimeFormat(getActiveLanguage(), {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
@@ -47,7 +48,7 @@ export { basename, stageSelectionKey };
 
 
 export function PanelSplitter({ side, value, limits, onPointerDown, onDoubleClick, onKeyDown }) {
-  const label = side === "left" ? "调整工作区边栏宽度" : "调整文件详情面板宽度";
+  const label = side === "left" ? t("调整工作区边栏宽度") : t("调整文件详情面板宽度");
   return (
     <div
       className={`panel-splitter panel-splitter-${side}`}
@@ -76,8 +77,8 @@ export function DiffLine({ row, action }) {
   }
   return (
     <div className={`diff-line ${row.type}`}>
-      <span className="diff-line-number" aria-label={row.oldLine ? `原文件第 ${row.oldLine} 行` : undefined}>{row.oldLine || ""}</span>
-      <span className="diff-line-number" aria-label={row.newLine ? `新文件第 ${row.newLine} 行` : undefined}>{row.newLine || ""}</span>
+      <span className="diff-line-number" aria-label={row.oldLine ? t("原文件第 {line} 行", { line: row.oldLine }) : undefined}>{row.oldLine || ""}</span>
+      <span className="diff-line-number" aria-label={row.newLine ? t("新文件第 {line} 行", { line: row.newLine }) : undefined}>{row.newLine || ""}</span>
       <span className="diff-marker" aria-hidden="true">{row.marker || ""}</span>
       {action}
       {row.label && <span className="diff-label">{row.label}</span>}
@@ -92,14 +93,14 @@ function hunkActionFor(hunkActions, hunkIndex) {
   if (!hunkActions) return null;
   const locator = hunkActions.hunks[hunkIndex];
   if (!locator) return null;
-  const label = hunkActions.direction === "unstage" ? "取消暂存此块" : "暂存此块";
-  const range = locator.range || `第 ${hunkIndex + 1} 块`;
+  const label = t(hunkActions.direction === "unstage" ? "取消暂存此块" : "暂存此块");
+  const range = locator.range || t("第 {count} 块", { count: hunkIndex + 1 });
   return (
     <button
       type="button"
       className="diff-hunk-action"
-      aria-label={`${label}：${range}`}
-      title={hunkActions.enabled ? `${label}（${range}）` : hunkActions.reason || ""}
+      aria-label={t(hunkActions.direction === "unstage" ? "取消暂存此块：{range}" : "暂存此块：{range}", { range })}
+      title={hunkActions.enabled ? t(hunkActions.direction === "unstage" ? "取消暂存此块（{range}）" : "暂存此块（{range}）", { range }) : t(hunkActions.reason) || ""}
       disabled={!hunkActions.enabled}
       onClick={() => hunkActions.onApply(hunkActions.direction, locator)}
     >
@@ -128,6 +129,7 @@ export function DiffContent({ diff, titlePath, hunkActions = null }) {
 // 输出面板只在展开的记录里出现，但 stdout/stderr 单条最大 64 KiB：格式化结果按 body 记忆，
 // 这样父级重渲染或点「复制」都不会把整段文本重新扫一遍。
 export const Output = memo(function Output({ title, body, danger, warning }) {
+  useI18n();
   const [copied, setCopied] = useState(false);
   // 展示层格式化：控制字符转成可读文本，复制的内容与看到的内容一致。
   const text = useMemo(() => formatLedgerOutput(body), [body]);
@@ -142,8 +144,8 @@ export const Output = memo(function Output({ title, body, danger, warning }) {
         className={`output-heading ${danger ? "danger" : ""} ${warning ? "warning" : ""}`}
       >
         <span>{title}</span>
-        <button type="button" onClick={copy} aria-label={`复制 ${title}`}>
-          {copied ? "已复制" : "复制"}
+        <button type="button" onClick={copy} aria-label={t("复制 {title}", { title })}>
+          {copied ? t("已复制") : t("复制")}
         </button>
       </div>
       <pre>{text}</pre>
@@ -162,7 +164,7 @@ export function FileRow({
   busy,
 }) {
   const stageLabel =
-    file.area === "staged" ? `取消暂存 ${file.path}` : `暂存 ${file.path}`;
+    file.area === "staged" ? t("取消暂存 {path}", { path: file.path }) : t("暂存 {path}", { path: file.path });
   const shown = label || { name: basename(file.path), dir: "", title: file.path };
   return (
     <div className={`file-row ${selected ? "selected" : ""}`}>
@@ -172,15 +174,15 @@ export function FileRow({
           className="stage-check"
           checked={checked}
           onChange={() => onToggleCheck(file)}
-          aria-label={`选择暂存 ${file.path}`}
-          title={`选择暂存 ${file.path}`}
+          aria-label={t("选择暂存 {path}", { path: file.path })}
+          title={t("选择暂存 {path}", { path: file.path })}
           disabled={busy}
         />
       )}
       <button
         type="button"
         className="file-select"
-        aria-label={`选择文件 ${file.path}`}
+        aria-label={t("选择文件 {path}", { path: file.path })}
         title={file.path}
         onClick={() => onSelect(file)}
       >
@@ -244,7 +246,7 @@ export function FileSection({
           onToggleCheck={onToggleCheck}
           busy={busy}
         />
-      )) : <p className="section-empty">{emptyText || "此区域没有文件。"}</p>}
+      )) : <p className="section-empty">{emptyText || t("此区域没有文件。")}</p>}
     </section>
   );
 }
@@ -254,10 +256,10 @@ export function FileSection({
 export function BatchStageToolbar({ total, count, loading, onSelectAll, onClear, onStageSelected }) {
   const selected = count > 0;
   const stageTitle = loading
-    ? "正在执行其他操作…"
+    ? t("正在执行其他操作…")
     : selected
-      ? `将暂存所选 ${count} 个文件`
-      : "先勾选要暂存的文件";
+      ? count === 1 ? t("将暂存所选 1 个文件") : t("将暂存所选 {count} 个文件", { count })
+      : t("先勾选要暂存的文件");
   return (
     <div className="batch-toolbar">
       <div className="batch-tools-row">
@@ -267,7 +269,7 @@ export function BatchStageToolbar({ total, count, loading, onSelectAll, onClear,
           onClick={onSelectAll}
           disabled={!total || loading}
         >
-          全选
+          {t("全选")}
         </button>
         <button
           type="button"
@@ -276,13 +278,13 @@ export function BatchStageToolbar({ total, count, loading, onSelectAll, onClear,
           disabled={!selected || loading}
           title={stageTitle}
         >
-          {selected ? `暂存所选 ${count} 个` : "暂存所选"}
+          {selected ? count === 1 ? t("暂存所选 1 个") : t("暂存所选 {count} 个", { count }) : t("暂存所选")}
         </button>
       </div>
       {selected ? (
         <div className="batch-stage-row">
           <span className="batch-count" aria-live="polite">
-            已选择 {count} 个
+            {t("已选择 {count} 个", { count })}
           </span>
           <button
             type="button"
@@ -290,12 +292,12 @@ export function BatchStageToolbar({ total, count, loading, onSelectAll, onClear,
             onClick={onClear}
             disabled={loading}
           >
-            清除
+            {t("清除")}
           </button>
         </div>
       ) : (
         // 禁用原因用可见文字表达，不依赖 disabled 按钮无法触发的 title。
-        <p className="batch-hint">先勾选要暂存的文件</p>
+        <p className="batch-hint">{t("先勾选要暂存的文件")}</p>
       )}
     </div>
   );
@@ -306,9 +308,10 @@ export function BatchStageToolbar({ total, count, loading, onSelectAll, onClear,
 // 提示条、命令面板等无关状态频繁重渲染；记录对象身份由 reuseUnchangedRecords 保证稳定，
 // 所以没变的那一条不会被重新渲染（展开一条也只影响它自己）。
 export const LedgerEntry = memo(function LedgerEntry({ record }) {
+  useI18n();
   const [expanded, setExpanded] = useState(record.source === "user");
   const [copied, setCopied] = useState(false);
-  const command = record.displayCommand || record.command || "等待执行结果";
+  const command = record.displayCommand || record.command || t("等待执行结果");
   const failure = record.ok === false;
   const warning = !failure && Boolean(record.stderr);
   const duration = recordDurationLabel(record);
@@ -349,13 +352,13 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
             <span className="ledger-sep" aria-hidden="true">
               ·
             </span>
-            <span>退出码 {record.exitCode ?? "—"}</span>
+            <span>{t("退出码 {code}", { code: record.exitCode ?? "—" })}</span>
             {duration && (
               <>
                 <span className="ledger-sep" aria-hidden="true">
                   ·
                 </span>
-                <span>耗时 {duration}</span>
+                <span>{t("耗时 {duration}", { duration })}</span>
               </>
             )}
             <span className="ledger-sep" aria-hidden="true">
@@ -376,13 +379,13 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
         <div className="ledger-details">
           <dl className="ledger-facts">
             <div>
-              <dt>操作</dt>
+              <dt>{t("操作")}</dt>
               <dd>{intentLabel(record)}</dd>
             </div>
             {/* 按块操作的 argv 里没有文件名：目标文件与块范围随记录单独下发，只在这里展示。 */}
             {record.target && (
               <div>
-                <dt>目标文件</dt>
+                <dt>{t("目标文件")}</dt>
                 <dd>
                   <code>{record.target}</code>
                 </dd>
@@ -390,43 +393,43 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
             )}
             {record.hunk && (
               <div>
-                <dt>块范围</dt>
+                <dt>{t("块范围")}</dt>
                 <dd>
                   <code>{record.hunk}</code>
                 </dd>
               </div>
             )}
             <div>
-              <dt>类型</dt>
+              <dt>{t("类型")}</dt>
               <dd>{recordTypeLabel(record.source)}</dd>
             </div>
             <div>
-              <dt>工作目录</dt>
+              <dt>{t("工作目录")}</dt>
               <dd>
                 <code>{record.cwd || "—"}</code>
               </dd>
             </div>
             <div>
-              <dt>状态</dt>
+              <dt>{t("状态")}</dt>
               <dd className={failure ? "bad" : warning ? "warn" : "good"}>
                 {recordStatusLabel(record)}
               </dd>
             </div>
           </dl>
           <div className="command-copy">
-            <span>实际执行命令</span>
+            <span>{t("实际执行命令")}</span>
             <code>{command}</code>
-            <button type="button" onClick={copy} aria-label="复制完整命令">
+            <button type="button" onClick={copy} aria-label={t("复制完整命令")}>
               <Copy size={13} />
-              {copied ? "已复制" : "复制"}
+              {copied ? t("已复制") : t("复制")}
             </button>
           </div>
           {(record.stdout || record.stderr) && (
             <div className="output-grid">
-              {record.stdout && <Output title="命令结果" body={record.stdout} />}
+              {record.stdout && <Output title={t("命令结果")} body={record.stdout} />}
               {record.stderr && (
                 <Output
-                  title="诊断信息"
+                  title={t("诊断信息")}
                   body={record.stderr}
                   danger={failure}
                   warning={warning}
@@ -435,22 +438,21 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
             </div>
           )}
           <details className="tech-details">
-            <summary>技术详情</summary>
+            <summary>{t("技术详情")}</summary>
             <div className="tech-row">
               <span>argv</span>
               <code>{JSON.stringify(record.argv || [])}</code>
             </div>
             <div className="tech-row">
-              <span>退出代码</span>
+              <span>{t("退出代码")}</span>
               <b className={failure ? "bad" : "good"}>
                 {record.exitCode ?? "—"}
               </b>
             </div>
             <div className="tech-row">
-              <span>原始输出</span>
+              <span>{t("原始输出")}</span>
               <code>
-                “命令结果”已把记录分隔符与控制字符转换为可读文本；命令记录中仍保留原始
-                stdout，用于审计和复制真实命令。
+                {t("“命令结果”已把记录分隔符与控制字符转换为可读文本；命令记录中仍保留原始 stdout，用于审计和复制真实命令。")}
               </code>
             </div>
           </details>
@@ -462,6 +464,7 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
 // 刷新分组同样 memo：分组的 `records` 数组由 groupBackgroundRecords 的 useMemo 保持身份，
 // 无关状态重渲染时整组（含组内记录）直接跳过。
 export const RefreshGroup = memo(function RefreshGroup({ group }) {
+  useI18n();
   const [expanded, setExpanded] = useState(false);
   return (
     <section className="ledger-refresh-group">
@@ -472,7 +475,7 @@ export const RefreshGroup = memo(function RefreshGroup({ group }) {
         aria-expanded={expanded}
       >
         <ArrowClockwise size={14} />
-        <span>刷新工作区 · {group.records.length} 条读取</span>
+        <span>{t("刷新工作区 · {count} 条读取", { count: group.records.length })}</span>
         <CaretDown size={14} className={expanded ? "open" : ""} />
       </button>
       {expanded && (
@@ -494,8 +497,8 @@ export function WorkspaceEmptyState({ hasChanges = false }) {
   return (
     <div className="workspace-empty" role="status" aria-live="polite">
       <GitCommit size={28} />
-      <p>{hasChanges ? "未选择要查看的文件" : "工作区没有未提交的改动"}</p>
-      <span>从左侧文件列表选择文件查看差异；查看提交历史请切换到「历史审查」。</span>
+      <p>{hasChanges ? t("未选择要查看的文件") : t("工作区没有未提交的改动")}</p>
+      <span>{t("从左侧文件列表选择文件查看差异；查看提交历史请切换到「历史审查」。")}</span>
     </div>
   );
 }
@@ -512,15 +515,15 @@ export function PlannedContext({
   return (
     <section className="inspector-flow">
       <div className="inspector-heading">
-        <span>计划操作</span>
-        <h2>{plan.blocked ? "操作被阻断" : action}</h2>
+        <span>{t("计划操作")}</span>
+        <h2>{plan.blocked ? t("操作被阻断") : action}</h2>
       </div>
       {plan.blocked ? (
         <div className="inspector-message danger">
           <WarningCircle size={19} />
           <div>
-            <strong>{plan.reason}</strong>
-            <p>GitGlass 不会使用危险选项绕过此限制。</p>
+            <strong>{t(plan.reason)}</strong>
+            <p>{t("GitGlass 不会使用危险选项绕过此限制。")}</p>
           </div>
         </div>
       ) : (
@@ -528,7 +531,7 @@ export function PlannedContext({
           {riskLabel(tone) && <div className={`risk-label ${tone}`}>{riskLabel(tone)}</div>}
           {children}
           <div className="planned-command">
-            <span>计划执行（尚未运行）</span>
+            <span>{t("计划执行（尚未运行）")}</span>
             <code>{plan.displayCommand}</code>
           </div>
           <button
@@ -543,7 +546,7 @@ export function PlannedContext({
         </>
       )}
       <button type="button" className="text-action" onClick={onCancel}>
-        返回
+        {t("返回")}
       </button>
     </section>
   );
@@ -555,31 +558,31 @@ export function BranchContext({ plan, onCancel, onConfirm, loading }) {
       onCancel={onCancel}
       onConfirm={onConfirm}
       loading={loading}
-      action={plan.create ? "确认创建分支" : "确认切换分支"}
+      action={plan.create ? t("确认创建分支") : t("确认切换分支")}
     >
       <p className="inspector-copy">
-        {plan.create ? "将创建并切换到" : "将切换到"} <code>{plan.name}</code>
-        。工作区干净；此操作会更新 HEAD 和当前检出文件。
+        {plan.create ? t("将创建并切换到") : t("将切换到")} <code>{plan.name}</code>
+        {t("。工作区干净；此操作会更新 HEAD 和当前检出文件。")}
       </p>
     </PlannedContext>
   );
 }
 export function RemotePlanContext({ plan, onCancel, onConfirm, loading }) {
-  const labels = { fetch: "确认获取远程更新", push: "确认推送", pull: "确认拉取" };
+  const labels = { fetch: t("确认获取远程更新"), push: t("确认推送"), pull: t("确认拉取") };
   const details =
     plan.kind === "push" ? (
       <>
-        将把 <code>{plan.overview.state.branch}</code> 推送至{" "}
+        {t("将把")} <code>{plan.overview.state.branch}</code> {t("推送至")}{" "}
         <code>
           {plan.remote}/{plan.overview.upstream.branch}
         </code>
-        ；不会使用 <code>--force</code>。
+        {t("；不会使用")} <code>--force</code>。
       </>
     ) : plan.kind === "pull" ? (
-      <>将仅以快进方式同步；不会自动合并、变基、暂存或丢弃文件。</>
+      <>{t("将仅以快进方式同步；不会自动合并、变基、暂存或丢弃文件。")}</>
     ) : (
       <>
-        将读取 <code>{plan.remote}</code> 的远程引用；不会修改工作区文件。
+        {t("将读取")} <code>{plan.remote}</code> {t("的远程引用；不会修改工作区文件。")}
       </>
     );
   return (
@@ -591,8 +594,8 @@ export function RemotePlanContext({ plan, onCancel, onConfirm, loading }) {
       action={labels[plan.kind]}
     >
       <p className="inspector-copy">
-        <strong>这一步不会执行任何命令。</strong>
-        确认后才会运行下方「计划执行」里的 Git 命令。
+        <strong>{t("这一步不会执行任何命令。")}</strong>
+        {t("确认后才会运行下方「计划执行」里的 Git 命令。")}
       </p>
       <p className="inspector-copy">{details}</p>
     </PlannedContext>
@@ -607,15 +610,15 @@ export function RemoteTaskContext({ task, loading, onField, onLocalName, onPrepa
     return (
       <section className="inspector-flow">
         <div className="inspector-heading">
-          <span>远程配置</span>
-          <h2>{adding ? "添加远程仓库" : "编辑远程地址"}</h2>
+          <span>{t("远程配置")}</span>
+          <h2>{adding ? t("添加远程仓库") : t("编辑远程地址")}</h2>
         </div>
         <p className="inspector-copy">
-          <strong>这一步不会执行任何命令。</strong>
-          先预览真实命令，确认后才会写入 Git 配置。
+          <strong>{t("这一步不会执行任何命令。")}</strong>
+          {t("先预览真实命令，确认后才会写入 Git 配置。")}
         </p>
         <div className="field-block">
-          <label htmlFor="remote-name">远程名称</label>
+          <label htmlFor="remote-name">{t("远程名称")}</label>
           <input
             id="remote-name"
             name="remote-name"
@@ -628,7 +631,7 @@ export function RemoteTaskContext({ task, loading, onField, onLocalName, onPrepa
           />
         </div>
         <div className="field-block">
-          <label htmlFor="remote-url">仓库地址</label>
+          <label htmlFor="remote-url">{t("仓库地址")}</label>
           <input
             id="remote-url"
             name="remote-url"
@@ -641,16 +644,16 @@ export function RemoteTaskContext({ task, loading, onField, onLocalName, onPrepa
           />
         </div>
         {preview.previousUrl && (
-          <p className="inspector-copy">当前地址：<code>{preview.previousUrl}</code></p>
+          <p className="inspector-copy">{t("当前地址：")}<code>{preview.previousUrl}</code></p>
         )}
         {task.reason && (
           <p className="inspector-message danger" role="alert">
-            {task.reason}
+            {t(task.reason)}
           </p>
         )}
-        <RemoteTaskPlan task={task} confirmLabel={adding ? "确认添加远程" : "确认更新地址"} loading={loading} onConfirm={onConfirm} onPrepare={onPrepare} />
+        <RemoteTaskPlan task={task} confirmLabel={adding ? t("确认添加远程") : t("确认更新地址")} loading={loading} onConfirm={onConfirm} onPrepare={onPrepare} />
         <button type="button" className="text-action" onClick={onCancel}>
-          返回
+          {t("返回")}
         </button>
       </section>
     );
@@ -659,31 +662,31 @@ export function RemoteTaskContext({ task, loading, onField, onLocalName, onPrepa
   const checkout = task.kind === "checkout";
   const firstPush = task.kind === "first-push";
   const preview = task.preview || {};
-  const title = checkout ? "检出远程跟踪分支" : task.kind === "set-upstream" ? "设置上游分支" : "首次推送并设置上游";
-  const confirmLabel = checkout ? "确认检出并跟踪" : task.kind === "set-upstream" ? "确认设置上游" : "确认首次推送并设置上游";
+  const title = checkout ? t("检出远程跟踪分支") : task.kind === "set-upstream" ? t("设置上游分支") : t("首次推送并设置上游");
+  const confirmLabel = checkout ? t("确认检出并跟踪") : task.kind === "set-upstream" ? t("确认设置上游") : t("确认首次推送并设置上游");
   return (
     <section className="inspector-flow">
       <div className="inspector-heading">
-        <span>{firstPush ? "推送与上游" : "分支与上游"}</span>
+        <span>{firstPush ? t("推送与上游") : t("分支与上游")}</span>
         <h2>{title}</h2>
       </div>
       <p className="inspector-copy">
-        <strong>这一步不会执行任何命令。</strong>
-        确认后才会运行下方「计划执行」里的 Git 命令。
+        <strong>{t("这一步不会执行任何命令。")}</strong>
+        {t("确认后才会运行下方「计划执行」里的 Git 命令。")}
       </p>
       {checkout && (
         <>
           <p className="inspector-copy">
-            远程跟踪分支 <code>{preview.remoteBranchShort || task.remoteBranch}</code>
+            {t("远程跟踪分支")} <code>{preview.remoteBranchShort || task.remoteBranch}</code>
           </p>
           <div className="field-block">
-            <label htmlFor="checkout-local">本地分支名</label>
+            <label htmlFor="checkout-local">{t("本地分支名")}</label>
             <input
               id="checkout-local"
               name="checkout-local"
               value={task.localName}
               onChange={(event) => onLocalName(event.target.value)}
-              placeholder={preview.branch || "本地分支名"}
+              placeholder={preview.branch || t("本地分支名")}
               autoComplete="off"
               spellCheck={false}
               disabled={loading}
@@ -693,26 +696,26 @@ export function RemoteTaskContext({ task, loading, onField, onLocalName, onPrepa
       )}
       {task.kind === "set-upstream" && (
         <p className="inspector-copy">
-          将把当前分支 <code>{preview.branch || "—"}</code> 的上游设为 <code>{preview.remoteBranch || task.remoteBranch}</code>
-          。不会修改工作区文件。
+          {t("将把当前分支")} <code>{preview.branch || "—"}</code> {t("的上游设为")} <code>{preview.remoteBranch || task.remoteBranch}</code>
+          {t("。不会修改工作区文件。")}
         </p>
       )}
       {firstPush && (
         <dl className="file-facts">
           <div>
-            <dt>本地分支</dt>
+            <dt>{t("本地分支")}</dt>
             <dd><code>{preview.branch || "—"}</code></dd>
           </div>
           <div>
-            <dt>推送目标</dt>
+            <dt>{t("推送目标")}</dt>
             <dd><code>{preview.remote || "—"}</code></dd>
           </div>
           <div>
-            <dt>目标引用</dt>
+            <dt>{t("目标引用")}</dt>
             <dd><code>{preview.targetRef || "—"}</code></dd>
           </div>
           <div>
-            <dt>推送地址</dt>
+            <dt>{t("推送地址")}</dt>
             <dd title={(preview.pushUrls || []).join('\n')}>
               {(preview.pushUrls || []).length
                 ? (preview.pushUrls || []).map((url) => <code key={url}>{url}</code>)
@@ -723,12 +726,12 @@ export function RemoteTaskContext({ task, loading, onField, onLocalName, onPrepa
       )}
       {task.reason && (
         <p className="inspector-message danger" role="alert">
-          {task.reason}
+          {t(task.reason)}
         </p>
       )}
       <RemoteTaskPlan task={task} confirmLabel={confirmLabel} loading={loading} onConfirm={onConfirm} onPrepare={onPrepare} />
       <button type="button" className="text-action" onClick={onCancel}>
-        返回
+        {t("返回")}
       </button>
     </section>
   );
@@ -738,21 +741,21 @@ function RemoteTaskPlan({ task, confirmLabel, loading, onConfirm, onPrepare }) {
   if (!task.plan) {
     return (
       <button type="button" className="primary-action" onClick={onPrepare} disabled={loading}>
-        预览命令
+        {t("预览命令")}
       </button>
     );
   }
   return (
     <>
       <div className="planned-command">
-        <span>计划执行（尚未运行）</span>
+        <span>{t("计划执行（尚未运行）")}</span>
         <code>{task.plan.displayCommand}</code>
       </div>
       <button type="button" className="primary-action" onClick={onConfirm} disabled={loading}>
         {confirmLabel}
       </button>
       <button type="button" className="text-action" onClick={onPrepare} disabled={loading}>
-        重新预览
+        {t("重新预览")}
       </button>
     </>
   );
@@ -769,10 +772,10 @@ export function SafetyContext({
   const file = basename(plan.path);
   const discard = plan.kind === "discard";
   const action = discard
-    ? `确认丢弃 ${file} 的改动`
+    ? t("确认丢弃 {file} 的改动", { file })
     : plan.kind === "delete-merged-branch"
-      ? `删除已合并分支 ${plan.branch}`
-      : "创建救援分支";
+      ? t("删除已合并分支 {branch}", { branch: plan.branch })
+      : t("创建救援分支");
   const tone = discard
     ? "high"
     : plan.kind === "delete-merged-branch"
@@ -791,14 +794,14 @@ export function SafetyContext({
       {discard ? (
         <>
           <p className="inspector-copy">
-            受影响文件：<code>{plan.path}</code>
+            {t("受影响文件：")}<code>{plan.path}</code>
           </p>
           <p className="inspector-copy">
-            GitGlass 无法保证恢复未暂存内容；请先确认 Diff。
+            {t("GitGlass 无法保证恢复未暂存内容；请先确认 Diff。")}
           </p>
           <pre className="risk-diff">{plan.diff}</pre>
           <label className="message-label" htmlFor="discard-file-name">
-            输入文件名以继续
+            {t("输入文件名以继续")}
           </label>
           <input
             id="discard-file-name"
@@ -811,23 +814,23 @@ export function SafetyContext({
         </>
       ) : plan.kind === "delete-merged-branch" ? (
         <p className="inspector-copy">
-          将删除已合并的本地分支 <code>{plan.branch}</code>。删除后仍可通过
-          reflog 尝试恢复；建议先创建救援分支。
+          {t("将删除已合并的本地分支")} <code>{plan.branch}</code>{t("。删除后仍可通过")}
+          {t("reflog 尝试恢复；建议先创建救援分支。")}
         </p>
       ) : (
         <>
           <p className="inspector-copy">
-            救援分支只保存一个可回到的提交点，不会移动当前分支或改写历史。
+            {t("救援分支只保存一个可回到的提交点，不会移动当前分支或改写历史。")}
           </p>
           <dl className="file-facts">
             <div>
-              <dt>目标提交</dt>
+              <dt>{t("目标提交")}</dt>
               <dd>
                 <code>{plan.hash}</code>
               </dd>
             </div>
             <div>
-              <dt>救援分支</dt>
+              <dt>{t("救援分支")}</dt>
               <dd>
                 <code>{plan.branch}</code>
               </dd>
@@ -866,13 +869,13 @@ export function PathBreadcrumb({ path, className = "" }) {
 // 主按钮权重由调用方决定：暂存区为空时它才是页面上唯一的实心动作。
 export function FileInspector({ file, label, stagedCount, loading, onStage, onDiscard, preview }) {
   const isStaged = file.area === "staged";
-  const stageLabel = isStaged ? "取消暂存" : "暂存文件";
+  const stageLabel = isStaged ? t("取消暂存") : t("暂存文件");
   const shown = label || { name: basename(file.path), dir: "", title: file.path };
   return (
     <section className="inspector-flow current-file" aria-labelledby="current-file-heading">
       <div className="section-label">
-        <h2 id="current-file-heading">当前文件</h2>
-        <b>{isStaged ? "已暂存" : "未暂存"}</b>
+        <h2 id="current-file-heading">{t("当前文件")}</h2>
+        <b>{isStaged ? t("已暂存") : t("未暂存")}</b>
       </div>
       <h3 className="current-file-name" title={file.path}>
         <span className="current-file-name-text">{shown.name}</span>
@@ -881,9 +884,9 @@ export function FileInspector({ file, label, stagedCount, loading, onStage, onDi
         </span>
       </h3>
       <p className="current-file-path" title={file.path}>
-        {shown.dir || "仓库根目录"}
+        {shown.dir || t("仓库根目录")}
         <span aria-hidden="true"> · </span>
-        {titleFor[file.status]}
+        {t(titleFor[file.status])}
       </p>
       <div className="current-file-actions">
         <button
@@ -903,13 +906,13 @@ export function FileInspector({ file, label, stagedCount, loading, onStage, onDi
             onClick={() => onDiscard(file.path)}
           >
             <Trash size={14} />
-            丢弃改动…
+            {t("丢弃改动…")}
           </button>
         )}
       </div>
       {!isStaged && preview && (
         <div className="command-preview">
-          <span>暂存命令预览</span>
+          <span>{t("暂存命令预览")}</span>
           <code>{preview}</code>
         </div>
       )}
@@ -923,11 +926,11 @@ export function NoRepositoryGuide({ loading, onOpen, onClone }) {
   return (
     <section className="inspector-flow repository-guide">
       <div className="inspector-heading">
-        <span>开始使用</span>
-        <h2>还没有打开仓库</h2>
+        <span>{t("开始使用")}</span>
+        <h2>{t("还没有打开仓库")}</h2>
       </div>
       <p className="inspector-copy">
-        打开一个本地 Git 仓库后，这里会显示当前文件的暂存动作、暂存状态与提交命令预览。
+        {t("打开一个本地 Git 仓库后，这里会显示当前文件的暂存动作、暂存状态与提交命令预览。")}
       </p>
       <div className="repository-guide-actions">
         <button
@@ -937,7 +940,7 @@ export function NoRepositoryGuide({ loading, onOpen, onClone }) {
           disabled={loading}
         >
           <FolderOpen size={15} />
-          打开仓库
+          {t("打开仓库")}
         </button>
         {onClone && (
           <button
@@ -946,7 +949,7 @@ export function NoRepositoryGuide({ loading, onOpen, onClone }) {
             onClick={onClone}
             disabled={loading}
           >
-            克隆仓库
+            {t("克隆仓库")}
           </button>
         )}
       </div>
@@ -972,18 +975,18 @@ export function CommitInspector({
 }) {
   const ready = staged.length > 0 && Boolean(message.trim());
   const commitHint = !staged.length
-    ? "先暂存要提交的文件"
+    ? t("先暂存要提交的文件")
     : !message.trim()
-      ? "填写提交说明后即可提交"
-      : `${shortcutLabel("Enter", platform)} 提交`;
+      ? t("填写提交说明后即可提交")
+      : t("{shortcut} 提交", { shortcut: shortcutLabel("Enter", platform) });
   return (
     <section className="inspector-flow commit-panel">
       <div className="section-label">
-        <h2>创建提交</h2>
-        <b>已暂存 {staged.length} 个文件</b>
+        <h2>{t("创建提交")}</h2>
+        <b>{staged.length === 1 ? t("已暂存 1 个文件") : t("已暂存 {count} 个文件", { count: staged.length })}</b>
       </div>
       <label className="message-label" htmlFor="commit-message">
-        提交说明
+        {t("提交说明")}
       </label>
       <textarea
         id="commit-message"
@@ -991,7 +994,7 @@ export function CommitInspector({
         autoComplete="off"
         value={message}
         onChange={(event) => onMessage(event.target.value)}
-        placeholder="说明此次改动…"
+        placeholder={t("说明此次改动…")}
         maxLength={4096}
       />
       <div className="commit-batch">
@@ -1001,7 +1004,7 @@ export function CommitInspector({
           disabled={!unstaged.length || loading}
           onClick={() => onOperate("stageAll")}
         >
-          暂存全部
+          {t("暂存全部")}
         </button>
         <button
           type="button"
@@ -1009,7 +1012,7 @@ export function CommitInspector({
           disabled={!staged.length || loading}
           onClick={() => onOperate("unstageAll")}
         >
-          取消全部暂存
+          {t("取消全部暂存")}
         </button>
       </div>
       <button
@@ -1017,15 +1020,15 @@ export function CommitInspector({
         className="primary-action commit-submit"
         disabled={!ready || loading}
         onClick={() => onOperate("commit", { message })}
-        title={`${shortcutLabel("Enter", platform)} 提交`}
+        title={t("{shortcut} 提交", { shortcut: shortcutLabel("Enter", platform) })}
         aria-keyshortcuts={isDarwin ? "Meta+Enter" : "Control+Enter"}
       >
-        {staged.length ? `提交 ${staged.length} 个文件` : "提交"}
+        {staged.length === 1 ? t("提交 1 个文件") : staged.length ? t("提交 {count} 个文件", { count: staged.length }) : t("提交")}
       </button>
       <p className="inspector-hint">{commitHint}</p>
       {ready && preview && (
         <div className="command-preview">
-          <span>提交命令预览</span>
+          <span>{t("提交命令预览")}</span>
           <code>{preview}</code>
         </div>
       )}
@@ -1062,23 +1065,23 @@ export function StagedOverview({ overview, currentRepo, stagedCount, loading, op
         disabled={loading}
         onClick={() => onToggle(!open)}
       >
-        {open ? "收起暂存总览" : "查看暂存总览"}
+        {open ? t("收起暂存总览") : t("查看暂存总览")}
       </button>
       {open && (
         <div id="staged-overview-list" className="staged-overview-body">
           {showTotals && (
-            <p className="staged-overview-totals" aria-label="暂存统计">
-              <span className="stat-chip">文件 {totals.files}</span>
-              <span className="stat-chip added">新增 +{totals.insertions}</span>
-              <span className="stat-chip deleted">删除 −{totals.deletions}</span>
-              {totals.binary > 0 && <span className="stat-chip">{totals.binary} 个二进制</span>}
+            <p className="staged-overview-totals" aria-label={t("暂存统计")}>
+              <span className="stat-chip">{totals.files === 1 ? t("文件 1") : t("文件 {count}", { count: totals.files })}</span>
+              <span className="stat-chip added">{t("新增 +{count}", { count: totals.insertions })}</span>
+              <span className="stat-chip deleted">{t("删除 −{count}", { count: totals.deletions })}</span>
+              {totals.binary > 0 && <span className="stat-chip">{t("{count} 个二进制", { count: totals.binary })}</span>}
               {totals.unavailable > 0 && (
-                <span className="stat-chip">{totals.unavailable} 个统计不可用</span>
+                <span className="stat-chip">{t("{count} 个统计不可用", { count: totals.unavailable })}</span>
               )}
             </p>
           )}
           {status === "loading" ? (
-            <p className="inspector-copy">正在读取暂存总览…</p>
+            <p className="inspector-copy">{t("正在读取暂存总览…")}</p>
           ) : files.length ? (
             <ul className="staged-overview-files">
               {files.map((file) => (
@@ -1086,7 +1089,7 @@ export function StagedOverview({ overview, currentRepo, stagedCount, loading, op
                   <button
                     type="button"
                     className="staged-overview-file"
-                    aria-label={`查看已暂存文件 ${file.path} 的差异`}
+                    aria-label={t("查看已暂存文件 {path} 的差异", { path: file.path })}
                     title={file.path}
                     disabled={loading}
                     onClick={() => onOpenFile(file)}
@@ -1097,9 +1100,9 @@ export function StagedOverview({ overview, currentRepo, stagedCount, loading, op
                     <code>{file.path}</code>
                     <span className="staged-overview-stat">
                       {file.binary
-                        ? "二进制"
+                        ? t("二进制")
                         : file.statUnavailable
-                          ? "统计不可用"
+                          ? t("统计不可用")
                           : `+${file.insertions ?? 0} −${file.deletions ?? 0}`}
                     </span>
                   </button>
@@ -1109,10 +1112,10 @@ export function StagedOverview({ overview, currentRepo, stagedCount, loading, op
           ) : (
             <p className="inspector-copy">
               {status === "error"
-                ? overview.reason || "无法读取暂存总览。"
+                ? t(overview.reason || "无法读取暂存总览。")
                 : stagedCount
-                  ? "暂存总览将在展开后按实际暂存区读取。"
-                  : "还没有已暂存的文件。"}
+                  ? t("暂存总览将在展开后按实际暂存区读取。")
+                  : t("还没有已暂存的文件。")}
             </p>
           )}
         </div>
@@ -1124,16 +1127,16 @@ export function RecoveryContext({ entries, reason, loading, onRescue, onClose })
   return (
     <section className="inspector-flow recovery-context">
       <div className="inspector-heading">
-        <span>恢复中心</span>
-        <h2>恢复记录中的救援分支</h2>
+        <span>{t("恢复中心")}</span>
+        <h2>{t("恢复记录中的救援分支")}</h2>
       </div>
       <p className="inspector-copy">
-        救援分支只保存一个可回到的提交点，不会移动当前分支或改写历史。
+        {t("救援分支只保存一个可回到的提交点，不会移动当前分支或改写历史。")}
       </p>
       {reason && (
         <div className="inspector-message danger">
           <WarningCircle size={18} />
-          <span>{reason}</span>
+          <span>{t(reason)}</span>
         </div>
       )}
       <div className="reflog-list">
@@ -1151,11 +1154,11 @@ export function RecoveryContext({ entries, reason, loading, onRescue, onClose })
           </button>
         ))}
         {!entries.length && !reason && (
-          <p className="inspector-copy">没有可用的恢复记录。</p>
+          <p className="inspector-copy">{t("没有可用的恢复记录。")}</p>
         )}
       </div>
       <button type="button" className="text-action" onClick={onClose}>
-        返回
+        {t("返回")}
       </button>
     </section>
   );
@@ -1179,12 +1182,12 @@ export function SidebarRemote({
   return (
     <section className="remote-summary">
       <div className="section-label">
-        <span>远程</span>
+        <span>{t("远程")}</span>
         <span className="remote-label-actions">
           <button
             type="button"
-            aria-label="添加远程仓库"
-            title="添加远程仓库（先预览，不会立即执行）"
+            aria-label={t("添加远程仓库")}
+            title={t("添加远程仓库（先预览，不会立即执行）")}
             onClick={onAddRemote}
             disabled={loading}
           >
@@ -1192,8 +1195,8 @@ export function SidebarRemote({
           </button>
           <button
             type="button"
-            aria-label="获取远程更新（先查看计划）"
-            title="获取远程更新（先查看计划，不会立即执行）"
+            aria-label={t("获取远程更新（先查看计划）")}
+            title={t("获取远程更新（先查看计划，不会立即执行）")}
             onClick={onFetch}
             disabled={loading || !remote.remotes?.length}
           >
@@ -1203,8 +1206,8 @@ export function SidebarRemote({
       </div>
       {!remote.remotes?.length ? (
         <>
-          <p>{remote.reason}</p>
-          <span>{remote.suggestion}</span>
+          <p>{t(remote.reason)}</p>
+          <span>{t(remote.suggestion)}</span>
         </>
       ) : (
         <>
@@ -1216,12 +1219,12 @@ export function SidebarRemote({
                 <button
                   type="button"
                   className="text-action"
-                  aria-label={`编辑远程 ${entry.name} 的地址`}
-                  title="编辑远程地址（先预览）"
+                  aria-label={t("编辑远程 {name} 的地址", { name: entry.name })}
+                  title={t("编辑远程地址（先预览）")}
                   onClick={() => onEditRemote(entry)}
                   disabled={loading}
                 >
-                  编辑地址…
+                  {t("编辑地址…")}
                 </button>
               </li>
             ))}
@@ -1235,25 +1238,25 @@ export function SidebarRemote({
               </div>
               <div className="remote-actions">
                 <button type="button" disabled={loading || remote.ahead <= 0} onClick={onPush}>
-                  推送
+                  {t("推送")}
                 </button>
                 <button type="button" disabled={loading || remote.behind <= 0 || files.length > 0} onClick={onPull}>
-                  拉取
+                  {t("拉取")}
                 </button>
               </div>
             </>
           ) : (
             <>
-              <p>当前分支尚未配置上游分支。</p>
+              <p>{t("当前分支尚未配置上游分支。")}</p>
               <button type="button" className="secondary-action" onClick={onFirstPush} disabled={loading}>
-                首次推送并设置上游…
+                {t("首次推送并设置上游…")}
               </button>
             </>
           )}
           {branches.length > 0 && (
             <div className="remote-branches">
               <div className="section-label">
-                <span>远程跟踪分支</span>
+                <span>{t("远程跟踪分支")}</span>
                 <b>{branches.length}</b>
               </div>
               {branches.map((entry) => (
@@ -1263,22 +1266,22 @@ export function SidebarRemote({
                   <button
                     type="button"
                     className="text-action"
-                    aria-label={`检出远程分支 ${entry.short}`}
-                    title="检出为本地跟踪分支（先预览）"
+                    aria-label={t("检出远程分支 {name}", { name: entry.short })}
+                    title={t("检出为本地跟踪分支（先预览）")}
                     onClick={() => onCheckout(entry)}
                     disabled={loading}
                   >
-                    检出…
+                    {t("检出…")}
                   </button>
                   <button
                     type="button"
                     className="text-action"
-                    aria-label={`把 ${entry.short} 设为当前分支上游`}
-                    title="设置当前分支的上游（先预览）"
+                    aria-label={t("把 {name} 设为当前分支上游", { name: entry.short })}
+                    title={t("设置当前分支的上游（先预览）")}
                     onClick={() => onSetUpstream(entry)}
                     disabled={loading || !remote.state?.branch}
                   >
-                    设为上游…
+                    {t("设为上游…")}
                   </button>
                 </div>
               ))}
@@ -1302,23 +1305,23 @@ export function HistorySearch({ value, onChange, onSubmit, inputRef, total, shor
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); onSubmit(); } }}
-        placeholder={`搜索提交信息、作者名或短 SHA…（${shortcut} 聚焦）`}
-        aria-label="搜索提交历史"
+        placeholder={t("搜索提交信息、作者名或短 SHA…（{shortcut} 聚焦）", { shortcut })}
+        aria-label={t("搜索提交历史")}
         aria-keyshortcuts={isDarwin ? "Meta+F" : "Control+F"}
       />
       {value && (
         <button
           type="button"
           className="icon-button"
-          aria-label="清除搜索"
-          title="清除搜索（Esc）"
+          aria-label={t("清除搜索")}
+          title={t("清除搜索（Esc）")}
           onClick={() => onChange("")}
         >
           <X size={14} />
         </button>
       )}
       <span className="search-count" aria-live="polite">
-        {loading ? "正在查询…" : `共 ${total} 个提交`}
+        {loading ? t("正在查询…") : total === 1 ? t("共 1 个提交") : t("共 {count} 个提交", { count: total })}
       </span>
     </div>
   );
@@ -1326,25 +1329,25 @@ export function HistorySearch({ value, onChange, onSubmit, inputRef, total, shor
 
 export function HistoryFilters({ draft, branches, currentBranch, selectedFile, loading, dirty, onChange, onApply, onReset, onUseSelected }) {
   const canUseSelected = Boolean(selectedFile && selectedFile.status !== "added");
-  return <section className="branch-list history-filters" aria-label="历史筛选条件">
-    <div className="section-label"><span>历史范围与筛选</span></div>
-    <label>本地分支
+  return <section className="branch-list history-filters" aria-label={t("历史筛选条件")}>
+    <div className="section-label"><span>{t("历史范围与筛选")}</span></div>
+    <label>{t("本地分支")}
       <select name="history-branch" value={draft.branch} onChange={(event) => onChange("branch", event.target.value)} disabled={loading}>
-        <option value="">当前分支{currentBranch ? `（${currentBranch}）` : ""}</option>
+        <option value="">{currentBranch ? t("当前分支（{branch}）", { branch: currentBranch }) : t("当前分支")}</option>
         {branches.filter((branch) => !branch.current).map((branch) => <option key={branch.name} value={branch.name}>{branch.name}</option>)}
       </select>
     </label>
-    <label>作者
-      <input name="history-author" autoComplete="off" value={draft.author} onChange={(event) => onChange("author", event.target.value)} placeholder="作者名或邮箱" disabled={loading} />
+    <label>{t("作者")}
+      <input name="history-author" autoComplete="off" value={draft.author} onChange={(event) => onChange("author", event.target.value)} placeholder={t("作者名或邮箱")} disabled={loading} />
     </label>
-    <label>文件路径
-      <input name="history-file-path" autoComplete="off" value={draft.filePath} onChange={(event) => onChange("filePath", event.target.value)} placeholder="当前已跟踪文件" disabled={loading} />
+    <label>{t("文件路径")}
+      <input name="history-file-path" autoComplete="off" value={draft.filePath} onChange={(event) => onChange("filePath", event.target.value)} placeholder={t("当前已跟踪文件")} disabled={loading} />
     </label>
-    <button type="button" className="text-action" disabled={!canUseSelected || loading} onClick={onUseSelected}>使用当前选中文件</button>
-    {dirty && <p className="filter-dirty" role="status">筛选条件已修改，点击应用筛选后查询。</p>}
+    <button type="button" className="text-action" disabled={!canUseSelected || loading} onClick={onUseSelected}>{t("使用当前选中文件")}</button>
+    {dirty && <p className="filter-dirty" role="status">{t("筛选条件已修改，点击应用筛选后查询。")}</p>}
     <div className="filter-actions">
-      <button type="button" className="secondary-button" disabled={loading} onClick={onApply}>应用筛选</button>
-      <button type="button" className="secondary-action" disabled={loading} onClick={onReset}>重置</button>
+      <button type="button" className="secondary-button" disabled={loading} onClick={onApply}>{t("应用筛选")}</button>
+      <button type="button" className="secondary-action" disabled={loading} onClick={onReset}>{t("重置")}</button>
     </div>
   </section>
 }
@@ -1370,7 +1373,7 @@ export function CommitRow({ commit, selected, compareRole, graph = null, onSelec
       <button
         type="button"
         className={`commit-select ${graph ? "has-graph" : ""}`}
-        aria-label={`查看提交 ${commit.subject}`}
+        aria-label={t("查看提交 {subject}", { subject: commit.subject })}
         title={commit.subject}
         onClick={onSelect}
         onKeyDown={moveRowFocus}
@@ -1394,33 +1397,33 @@ export function CommitRow({ commit, selected, compareRole, graph = null, onSelec
             <span aria-hidden="true">·</span>
             <code title={commit.hash}>{commit.shortHash}</code>
             {isHeadCommit(commit) && (
-              <b className="head-badge" title="当前 HEAD 所在提交">
+              <b className="head-badge" title={t("当前 HEAD 所在提交")}>
                 HEAD
               </b>
             )}
             {commit.parents?.length > 1 && (
-              <b className="merge-badge" title={`合并提交，${commit.parents.length} 个父提交`}>
-                合并 {commit.parents.length}
+              <b className="merge-badge" title={t("合并提交，{count} 个父提交", { count: commit.parents.length })}>
+                {t("合并 {count}", { count: commit.parents.length })}
               </b>
             )}
             {graph?.boundaryParents?.length > 0 && (
               <b
                 className="graph-boundary-badge"
-                title={`父提交 ${graph.boundaryParents.join("、")} 不在当前读取范围内`}
+                title={t("父提交 {list} 不在当前读取范围内", { list: graph.boundaryParents.join(", ") })}
               >
-                边界
+                {t("边界")}
               </b>
             )}
             {graph?.omittedEdges?.length > 0 && (
               <b
                 className="graph-boundary-badge omitted"
-                title={`泳道达到上限，以下父连接未绘制：${graph.omittedEdges.join("、")}`}
+                title={t("泳道达到上限，以下父连接未绘制：{list}", { list: graph.omittedEdges.join(", ") })}
               >
-                省略 {graph.omittedEdges.length}
+                {t("省略 {count}", { count: graph.omittedEdges.length })}
               </b>
             )}
-            {compareRole === "base" && <b className="compare-badge base">基准</b>}
-            {compareRole === "target" && <b className="compare-badge target">对比</b>}
+            {compareRole === "base" && <b className="compare-badge base">{t("基准")}</b>}
+            {compareRole === "target" && <b className="compare-badge target">{t("对比")}</b>}
           </span>
         </span>
       </button>
@@ -1428,12 +1431,12 @@ export function CommitRow({ commit, selected, compareRole, graph = null, onSelec
         <button
           type="button"
           className="compare-pin"
-          aria-label={`将提交 ${commit.shortHash} 加入双提交比较`}
-          title="加入双提交比较"
+          aria-label={t("将提交 {hash} 加入双提交比较", { hash: commit.shortHash })}
+          title={t("加入双提交比较")}
           onClick={onCompare}
           disabled={busy}
         >
-          比较
+          {t("比较")}
         </button>
       )}
     </div>
@@ -1444,7 +1447,7 @@ export function HistoryDiff({ diff, emptyText }) {
   if (!diff || !diff.trim())
     return (
       <div className="history-empty">
-        <p>{emptyText || "没有可显示的文本 Diff。"}</p>
+        <p>{emptyText || t("没有可显示的文本 Diff。")}</p>
       </div>
     );
   return (
@@ -1458,24 +1461,24 @@ export function HistoryResult({ result, onBack }) {
       <div className="history-failure" role="alert">
         <WarningCircle size={22} weight="fill" aria-hidden="true" />
         <strong>
-          {result.kind === "compare" ? "无法比较这两个提交" : "无法读取 Diff"}
+          {result.kind === "compare" ? t("无法比较这两个提交") : t("无法读取 Diff")}
         </strong>
-        <p>{result.reason || "Git 命令执行失败。"}</p>
-        {result.suggestion && <p>{result.suggestion}</p>}
-        <p>失败详情已作为系统读取记录在命令账本中。</p>
+        <p>{t(result.reason || "Git 命令执行失败。")}</p>
+        {result.suggestion && <p>{t(result.suggestion)}</p>}
+        <p>{t("失败详情已作为系统读取记录在命令账本中。")}</p>
         {onBack && (
           <button type="button" className="secondary-action" onClick={onBack}>
-            返回提交列表
+            {t("返回提交列表")}
           </button>
         )}
       </div>
     );
   const emptyText =
     result.kind === "compare"
-      ? "这两个提交之间没有可显示的文本差异。"
+      ? t("这两个提交之间没有可显示的文本差异。")
       : result.kind === "file"
-        ? "此文件在该提交中没有可显示的文本 Diff。"
-        : "此提交没有可显示的文本 Diff。";
+        ? t("此文件在该提交中没有可显示的文本 Diff。")
+        : t("此提交没有可显示的文本 Diff。");
   return <HistoryDiff diff={result.diff} emptyText={emptyText} />;
 }
 
@@ -1565,10 +1568,10 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
       >
         <div className="palette-heading">
           <div>
-            <span>快捷操作</span>
-            <h2 id="command-palette-title">命令面板</h2>
+            <span>{t("快捷操作")}</span>
+            <h2 id="command-palette-title">{t("命令面板")}</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭命令面板" title="关闭（Esc）">
+          <button type="button" className="icon-button" onClick={onClose} aria-label={t("关闭命令面板")} title={t("关闭（Esc）")}>
             <X size={16} />
           </button>
         </div>
@@ -1578,14 +1581,14 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
             ref={inputRef}
             value={query}
             onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
-            placeholder="搜索操作…"
-            aria-label="搜索命令"
+            placeholder={t("搜索操作…")}
+            aria-label={t("搜索命令")}
             name="command-search"
             autoComplete="off"
           />
           <kbd>{shortcutLabel("K", platform)}</kbd>
         </div>
-        <div className="palette-list" role="listbox" aria-label="可用命令">
+        <div className="palette-list" role="listbox" aria-label={t("可用命令")}>
           {filtered.length ? filtered.map((command, index) => (
             <button
               type="button"
@@ -1603,10 +1606,10 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
               </span>
               {command.shortcut && <kbd>{command.shortcut}</kbd>}
             </button>
-          )) : <p className="palette-empty">没有匹配的操作。</p>}
+          )) : <p className="palette-empty">{t("没有匹配的操作。")}</p>}
         </div>
         {/* U+3000 keeps the full-width gap between the three shortcuts. */}
-        <p className="palette-hint">↑↓ 选择{"\u3000"}Enter 执行{"\u3000"}Esc 关闭</p>
+        <p className="palette-hint">{t("↑↓ 选择　Enter 执行　Esc 关闭")}</p>
       </section>
     </div>
   );
@@ -1641,8 +1644,9 @@ export const CommandLedger = memo(function CommandLedger({
   groups,
   shortcut,
 }) {
+  useI18n();
   return (
-    <section className="command-ledger" aria-label="命令账本">
+    <section className="command-ledger" aria-label={t("命令账本")}>
       <div className="ledger-bar">
         <button
           type="button"
@@ -1650,10 +1654,10 @@ export const CommandLedger = memo(function CommandLedger({
           onClick={onToggle}
           aria-expanded={open}
           aria-keyshortcuts={isDarwin ? "Meta+J" : "Control+J"}
-          title={`${shortcut} 展开或收起命令账本`}
+          title={t("{shortcut} 展开或收起命令账本", { shortcut })}
         >
           <TerminalWindow size={16} />
-          <span>命令账本</span>
+          <span>{t("命令账本")}</span>
           <CaretDown size={14} className={open ? "open" : ""} />
         </button>
         {!open && (
@@ -1693,7 +1697,7 @@ export const CommandLedger = memo(function CommandLedger({
                 <time>{time(latestRecord.startedAt)}</time>
               </>
             ) : (
-              <span className="ledger-glance-text">尚无命令记录</span>
+              <span className="ledger-glance-text">{t("尚无命令记录")}</span>
             )}
           </button>
         )}
@@ -1704,21 +1708,21 @@ export const CommandLedger = memo(function CommandLedger({
               className={filter === "user" ? "active" : ""}
               onClick={() => onFilter("user")}
             >
-              用户操作 {counts.user}
+              {t("用户操作 {count}", { count: counts.user })}
             </button>
             <button
               type="button"
               className={filter === "background" ? "active" : ""}
               onClick={() => onFilter("background")}
             >
-              系统读取 {counts.background}
+              {t("系统读取 {count}", { count: counts.background })}
             </button>
             <button
               type="button"
               className={filter === "all" ? "active" : ""}
               onClick={() => onFilter("all")}
             >
-              全部 {totalRecords}
+              {t("全部 {count}", { count: totalRecords })}
             </button>
           </div>
         )}
@@ -1727,7 +1731,7 @@ export const CommandLedger = memo(function CommandLedger({
         {open && (
           <>
             <p className="ledger-note">
-              用户操作与系统读取均会记录实际执行的 Git 命令；系统读取仅用于同步界面状态，不修改仓库。
+              {t("用户操作与系统读取均会记录实际执行的 Git 命令；系统读取仅用于同步界面状态，不修改仓库。")}
             </p>
             <div className="ledger-list">
               {groups.length ? (
@@ -1744,7 +1748,7 @@ export const CommandLedger = memo(function CommandLedger({
               ) : (
                 <div className="ledger-empty">
                   <TerminalWindow size={20} />
-                  没有符合筛选条件的命令
+                  {t("没有符合筛选条件的命令")}
                 </div>
               )}
             </div>

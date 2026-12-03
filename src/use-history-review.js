@@ -3,6 +3,7 @@ import { emptyHistoryFilters, resolveHistoryEscape, sameHistoryFilters } from ".
 import { orderComparePair } from "./history-search.js";
 import { layoutHistoryGraph } from "./history-graph.js";
 import { refKindLabel } from "./history-refs.js";
+import { t } from "./i18n.js";
 
 // 历史审查领域：筛选（草稿 / 已应用）、提交查询序号、提交选择与详情缓存、
 // 双提交比较、文件历史与 Diff。`App` 只负责把它接到 JSX 上。
@@ -614,15 +615,18 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
         : result
           ? "提交 Diff"
           : "提交历史";
+  // 副标题里只有「模板」是界面文案：路径、提交标题和 SHA 都是运行时数据，
+  // 必须在 hook 里就地翻译模板，绝不能把拼好的整串再送进通用 t()——否则
+  // 提交标题恰好叫「设置」、路径恰好叫「设置」时会被当成词条改写。
   const subtitle = file
     ? file.path
     : result?.kind === "compare"
-      ? `基准 ${result.baseShort} → 对比 ${result.targetShort}`
+      ? t("基准 {base} → 对比 {target}", { base: result.baseShort, target: result.targetShort })
       : result?.kind === "file"
         ? `${result.path} @ ${result.shortHash}`
         : result
           ? selected?.subject || ""
-          : selected?.subject || "选择提交以查看审阅详情";
+          : selected?.subject || t("选择提交以查看审阅详情");
   // 状态条一次只说一到两件事：读取中 / 截断 / 比较方向 / 二进制提示。
   // 比较方向与二进制提示彼此独立：一个 compare 结果里可能两者都成立。
   const direction =

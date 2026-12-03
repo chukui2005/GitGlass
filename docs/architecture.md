@@ -293,9 +293,9 @@ Merging is the first flow whose *result* is often a state GitGlass must then kee
 - Merge, abort, continue and merge-tool calls capture the repository before asynchronous validation. The reads, write and follow-up checks all use that directory. If the active repository changes before validation completes, the operation is blocked. The integration tests switch repositories during Git reads and verify that neither checkout is modified.
 - The workspace sidebar hosts the entry: 「合并…」 sits under 本地分支 (an ellipsis means it only opens a plan), with a 「合并分支…」 palette command next to it. The top bar keeps a single transient 「冲突」 jump that exists only while the index is unmerged, so the steady-state top bar is unchanged. The conflict view lives at the top of the same sidebar and appears whenever the index is unmerged; a palette command reaches it from the history view as well. Inside a merge the global banner is the permanent `state.operation` notice (its copy now points at the conflict panel instead of the terminal), so conflict feedback is rendered by the panel itself rather than the transient notice. "Mark handled" reuses the existing staging path (`git add -- <path>`); the index — not the UI — decides whether a conflict is resolved.
 
-## Application preferences and appearance boundary (0.6.12 PR 1)
+## Application preferences, appearance and language boundary (0.6.12)
 
-The main process stores visual preferences in `userData/preferences.json`. The `appearance` group has `theme` (`light`, `dark`, `system`) and `accent` (`blue`, `teal`, `violet`). The defaults are light and blue. The store recovers valid fields independently, preserves sibling groups when saving, and falls back to defaults for missing, damaged, or oversized files.
+The main process stores application preferences in `userData/preferences.json`. The `appearance` group has `theme` (`light`, `dark`, `system`) and `accent` (`blue`, `teal`, `violet`); the defaults are light and blue. The independent `language` group has one field, `locale` (`zh-CN`, `en-US`, `system`), and defaults to Simplified Chinese. The store recovers each group independently, falls back to that group's default for a missing, damaged or oversized group, and preserves sibling groups (including groups written by newer builds) whenever either group is saved.
 
 | Channel | Payload | Response |
 | --- | --- | --- |
@@ -303,8 +303,18 @@ The main process stores visual preferences in `userData/preferences.json`. The `
 | `appearance:set` | Complete `{ theme, accent }` | The same snapshot on success or `{ ok: false, reason }` |
 | `appearance:changed` | Main-process broadcast | `{ appearance, effectiveTheme, systemTheme }` |
 
-`PreferencesStore` validates the complete appearance group and commits it by renaming a temporary file. An unsuccessful save retains the previous state. The preload exposes `getAppearance()`, `setAppearance(appearance)` and `onAppearanceChanged(listener)`. Future groups should validate their fields and preserve sibling groups when saving.
+`PreferencesStore` validates the complete group and commits it by renaming a temporary file. An unsuccessful save retains the previous in-memory value and the previous file, and the service reports the failure instead of publishing it. The preload exposes `getAppearance()`, `setAppearance(appearance)` and `onAppearanceChanged(listener)`; language has a separate `language:get` / `language:set` / `language:changed` surface exposed as `getLanguage()`, `setLanguage(language)` and `onLanguageChanged(listener)`.
+
+| Channel | Payload | Response |
+| --- | --- | --- |
+| `language:get` | — | `{ ok: true, language, effectiveLanguage, systemLanguage }` |
+| `language:set` | Complete `{ locale }` | The same snapshot on success or `{ ok: false, reason }` |
+| `language:changed` | Main-process broadcast | `{ language, effectiveLanguage, systemLanguage }` |
+
+`LanguageService` resolves `system` once at startup through Electron's preferred system languages: any Chinese locale becomes `zh-CN`, every other locale becomes `en-US`. `systemLanguage` is reported separately so the renderer can preview a switch before the write settles. An explicit choice always wins over the system locale.
 
 `AppearanceService` resolves system mode through Electron's `nativeTheme`. Changes apply to the renderer and the 48px Windows title bar overlay. Teal and violet also color ordinary primary buttons. The alert and danger colors stay tied to their respective action types.
 
-The settings dialog is available from the top bar and the command palette. Theme and accent choices preview immediately. A save error restores the last saved appearance. Closing returns focus to the trigger after React has updated the DOM. The settings dialog blocks workspace shortcuts while open.
+The settings dialog is available from the top bar and the command palette. Language, theme and accent choices preview immediately; a failed write rolls the preview back to the last saved group and shows one localized error. Closing returns focus to the trigger after React has updated the DOM. The settings dialog blocks workspace shortcuts while open.
+
+The renderer's `src/i18n.js` keeps the Chinese source string as the dictionary key and returns it unchanged for unknown strings, so raw Git output, paths, repository names, commit messages and drafts are never translated. Pure helpers (relative time, ledger labels, diff metadata, ref kinds) read the active language; the settings language switch sets `document.documentElement.lang` and re-renders memoized panes through the i18n context.

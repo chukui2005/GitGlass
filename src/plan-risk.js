@@ -8,6 +8,8 @@
 // 切换分支、获取远程更新这类普通计划不显示标签——它们的说明文字里已经写清楚
 // 会改什么。此前 `PlannedContext` 用三元表达式的兜底分支渲染了
 // 「安全：创建救援分支」，导致 fetch 计划也顶着「创建救援分支」的标签。
+import { t } from "./i18n.js";
+
 const RISK_LABELS = {
   high: "高风险：不可直接撤销",
   caution: "谨慎：删除已合并本地分支",
@@ -16,5 +18,5 @@ const RISK_LABELS = {
 
 export function riskLabel(tone) {
   if (typeof tone !== "string") return null;
-  return RISK_LABELS[tone] ?? null;
+  return RISK_LABELS[tone] ? t(RISK_LABELS[tone]) : null;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CaretDown, Trash } from "@phosphor-icons/react";
+import { t } from "./i18n.js";
 
 const RECENT_LIMIT = 5;
 
@@ -161,8 +162,8 @@ export function RecentRepositoriesMenu({
         type="button"
         className="top-action recent-repositories-trigger"
         ref={triggerRef}
-        aria-label="最近仓库"
-        title="最近打开的仓库"
+        aria-label={t("最近仓库")}
+        title={t("最近打开的仓库")}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
@@ -175,7 +176,7 @@ export function RecentRepositoriesMenu({
         <div
           className="recent-repositories-menu"
           role="menu"
-          aria-label="最近仓库"
+          aria-label={t("最近仓库")}
           onKeyDown={handleMenuKeyDown}
         >
           {items.map((item, index) => (
@@ -197,19 +198,19 @@ export function RecentRepositoriesMenu({
                 <span className="recent-repository-name">
                   {item.name}
                   {item.current && (
-                    <span className="recent-repository-badge">当前</span>
+                    <span className="recent-repository-badge">{t("当前")}</span>
                   )}
                 </span>
                 <span className="recent-repository-path">{item.path}</span>
                 {!item.exists && (
-                  <span className="recent-repository-missing">路径不存在</span>
+                  <span className="recent-repository-missing">{t("路径不存在")}</span>
                 )}
               </span>
               <button
                 type="button"
                 className="recent-repository-remove"
-                aria-label={`从最近仓库移除 ${item.name}`}
-                title="从最近仓库移除"
+                aria-label={t("从最近仓库移除 {name}", { name: item.name })}
+                title={t("从最近仓库移除")}
                 onClick={(event) => {
                   event.stopPropagation();
                   onForget?.(item.path);

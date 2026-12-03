@@ -149,6 +149,15 @@ describe('workbench style contracts', () => {
     expect(declarations(styles, '.settings-trigger')).toMatchObject({ flex: 'none', 'min-width': '28px' })
     expect(styles).toContain('.settings-choice:has(input:checked)')
     expect(styles).toContain('.settings-choice:has(input:focus-visible)')
+    // 语言组与外观组上下排列；窄窗时标签与选项折成两行，页脚可换行，不产生横向滚动。
+    expect(declarations(styles, '.settings-group+.settings-group')).toMatchObject({
+      'margin-top': '14px',
+      'border-top': '1px solid var(--line)',
+    })
+    expect(declarations(styles, '.settings-footer')).toMatchObject({ 'flex-wrap': 'wrap' })
+    expect(styles).toContain('@media(max-width:620px){.settings-dialog.settings-dialog{width:calc(100vw - 24px)')
+    expect(styles).toContain('.settings-row{grid-template-columns:minmax(0,1fr)')
+    expect(styles).toContain('.settings-choice{flex:1 1 auto;white-space:normal')
 
     // Teal/violet own ordinary primary actions, but danger and caution keep
     // their semantic red/orange through every generic primary rule.
