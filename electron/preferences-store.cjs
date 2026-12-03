@@ -5,20 +5,29 @@ const path = require('node:path')
 // The file is deliberately separate from the repository, window bounds and update
 // state: a preference write can fail on its own without affecting the workspace.
 //
-// Schema (0.6.12, first feature):
+// Schema (0.6.12):
 //   { "appearance": { "theme": "light" | "dark" | "system",
-//                     "accent": "blue" | "teal" | "violet" } }
+//                     "accent": "blue" | "teal" | "violet" },
+//     "editor": { "kind": "system" | "vscode" | "idea" | "custom",
+//                 "path": "" }}
 //
-// Loading is fault tolerant per field: a missing or damaged file, an unknown
-// value, or a damaged sibling field falls back to that field's default while
-// keeping every other valid field. Writing is all-or-nothing and atomic.
+// Loading is fault tolerant per group and per field: a missing or damaged file,
+// an unknown value, or a damaged sibling group falls back to that group's default
+// while keeping every other valid group. Writing is all-or-nothing and atomic.
 const MAX_FILE_BYTES = 64 * 1024
+// Windows paths are limited to 32,767 characters by the platform. Keeping the
+// stored value under that limit also keeps the preferences file bounded.
+const MAX_EDITOR_PATH = 32767
+// eslint-disable-next-line no-control-regex -- rejecting control characters is the point
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
 
 /**
  * @typedef {'light' | 'dark' | 'system'} AppearanceTheme
  * @typedef {'blue' | 'teal' | 'violet'} AppearanceAccent
  * @typedef {{ theme: AppearanceTheme, accent: AppearanceAccent }} Appearance
- * @typedef {Record<string, unknown> & { appearance: Appearance }} PreferencesValue
+ * @typedef {'system' | 'vscode' | 'idea' | 'custom'} EditorKind
+ * @typedef {{ kind: EditorKind, path: string }} EditorPreference
+ * @typedef {Record<string, unknown> & { appearance: Appearance, editor: EditorPreference }} PreferencesValue
  */
 
 /** @type {Appearance} */
@@ -27,6 +36,11 @@ const DEFAULT_APPEARANCE = Object.freeze({ theme: 'light', accent: 'blue' })
 const APPEARANCE_THEMES = Object.freeze(['light', 'dark', 'system'])
 /** @type {readonly AppearanceAccent[]} */
 const APPEARANCE_ACCENTS = Object.freeze(['blue', 'teal', 'violet'])
+
+/** @type {EditorPreference} */
+const DEFAULT_EDITOR = Object.freeze({ kind: 'system', path: '' })
+/** @type {readonly EditorKind[]} */
+const EDITOR_KINDS = Object.freeze(['system', 'vscode', 'idea', 'custom'])
 
 /**
  * @param {unknown} value
@@ -53,6 +67,31 @@ function isAccent(value) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {value is EditorKind}
+ */
+function isEditorKind(value) {
+  return typeof value === 'string' && EDITOR_KINDS.some((kind) => kind === value)
+}
+
+/**
+ * An editor path must be absolute and must not contain control characters. The
+ * store deliberately does not require the file to exist yet: a program on a
+ * temporarily disconnected drive should not be erased from the preferences file.
+ *
+ * @param {unknown} value
+ * @returns {value is string}
+ */
+function isAbsoluteEditorPath(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_EDITOR_PATH) return false
+  if (CONTROL_CHARACTER.test(value)) return false
+  if (path.isAbsolute(value)) return true
+  // Accept both Windows absolute forms even when the store runs under a POSIX
+  // test runner: `C:\…` and UNC `\\server\share\…`.
+  return /^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]+\\/.test(value)
+}
+
+/**
  * Read an appearance object from disk, falling back one field at a time.
  * Unknown keys are ignored; only the two fields this version owns are kept.
  *
@@ -65,6 +104,24 @@ function normalizeStoredAppearance(value) {
     theme: isTheme(appearance.theme) ? appearance.theme : DEFAULT_APPEARANCE.theme,
     accent: isAccent(appearance.accent) ? appearance.accent : DEFAULT_APPEARANCE.accent,
   }
+}
+
+/**
+ * Read the editor group from disk. A custom editor without a usable absolute
+ * path falls back to the system default instead of leaving the app pointing at
+ * an executable it cannot ever launch.
+ *
+ * @param {unknown} value
+ * @returns {EditorPreference}
+ */
+function normalizeStoredEditor(value) {
+  if (!isPlainObject(value) || !isEditorKind(value.kind)) return { ...DEFAULT_EDITOR }
+  if (value.kind === 'custom') {
+    return isAbsoluteEditorPath(value.path) ? { kind: 'custom', path: value.path } : { ...DEFAULT_EDITOR }
+  }
+  // A path only belongs to the custom choice. A stale path next to a built-in
+  // choice must not be interpreted as an executable to run.
+  return { kind: value.kind, path: '' }
 }
 
 /**
@@ -98,6 +155,40 @@ function parseAppearanceUpdate(value) {
   return { ok: true, appearance: { theme, accent } }
 }
 
+/**
+ * Validate one complete editor group. Unknown keys, a missing path, a path on a
+ * built-in editor and a relative custom path are rejected rather than coerced.
+ *
+ * @param {unknown} value
+ * @returns {{ ok: true, editor: EditorPreference } | { ok: false, reason: string }}
+ */
+function parseEditorUpdate(value) {
+  if (!isPlainObject(value)) {
+    return { ok: false, reason: '编辑器设置必须是包含类型和程序路径的对象。' }
+  }
+  const keys = Object.keys(value)
+  if (keys.some((key) => key !== 'kind' && key !== 'path')) {
+    return { ok: false, reason: '编辑器设置包含未知字段，未保存。' }
+  }
+  if (!Object.prototype.hasOwnProperty.call(value, 'kind') || !Object.prototype.hasOwnProperty.call(value, 'path')) {
+    return { ok: false, reason: '编辑器设置必须同时包含类型和程序路径。' }
+  }
+  if (!isEditorKind(value.kind)) {
+    return { ok: false, reason: '编辑器类型只能是系统默认、VS Code、IntelliJ IDEA 或手选程序。' }
+  }
+  if (typeof value.path !== 'string' || value.path.length > MAX_EDITOR_PATH || CONTROL_CHARACTER.test(value.path)) {
+    return { ok: false, reason: '编辑器程序路径无效，未保存。' }
+  }
+  if (value.kind !== 'custom') {
+    if (value.path !== '') return { ok: false, reason: '只有手选程序可以保存自定义路径。' }
+    return { ok: true, editor: { kind: value.kind, path: '' } }
+  }
+  if (!isAbsoluteEditorPath(value.path)) {
+    return { ok: false, reason: '手选编辑器必须提供程序的绝对路径。' }
+  }
+  return { ok: true, editor: { kind: 'custom', path: value.path } }
+}
+
 class PreferencesStore {
   /** @param {string} file absolute path under Electron's userData directory */
   constructor(file) {
@@ -107,25 +198,31 @@ class PreferencesStore {
 
   /** @returns {PreferencesValue} */
   load() {
+    const defaults = () => ({ appearance: { ...DEFAULT_APPEARANCE }, editor: { ...DEFAULT_EDITOR } })
     try {
       if (fs.statSync(this.file).size > MAX_FILE_BYTES) {
-        return { appearance: { ...DEFAULT_APPEARANCE } }
+        return defaults()
       }
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'))
       if (!isPlainObject(saved)) {
-        return { appearance: { ...DEFAULT_APPEARANCE } }
+        return defaults()
       }
       // Keep sibling preference groups written by newer builds. This version
-      // does not understand them, but saving appearance must not erase them.
+      // does not understand them, but saving either owned group must not erase
+      // them.
       /** @type {Record<string, unknown>} */
       const siblings = {}
       for (const [key, value] of Object.entries(saved)) {
-        if (key !== 'appearance') siblings[key] = value
+        if (key !== 'appearance' && key !== 'editor') siblings[key] = value
       }
-      return { ...siblings, appearance: normalizeStoredAppearance(saved.appearance) }
+      return {
+        ...siblings,
+        appearance: normalizeStoredAppearance(saved.appearance),
+        editor: normalizeStoredEditor(saved.editor),
+      }
     } catch {
       // A missing, oversized or damaged preferences file must not block launch.
-      return { appearance: { ...DEFAULT_APPEARANCE } }
+      return defaults()
     }
   }
 
@@ -140,10 +237,33 @@ class PreferencesStore {
   saveAppearance(appearance) {
     const parsed = parseAppearanceUpdate(appearance)
     if (parsed.ok === false) throw new Error(parsed.reason)
+    this.commit('appearance', parsed.appearance)
+    return { ...this.value.appearance }
+  }
+
+  /**
+   * Persist a complete editor group. Only `editor` is replaced; appearance and
+   * any sibling groups written by another build survive.
+   *
+   * @param {EditorPreference} editor
+   * @returns {EditorPreference}
+   */
+  saveEditor(editor) {
+    const parsed = parseEditorUpdate(editor)
+    if (parsed.ok === false) throw new Error(parsed.reason)
+    this.commit('editor', parsed.editor)
+    return { ...this.value.editor }
+  }
+
+  /**
+   * @param {'appearance' | 'editor'} group
+   * @param {Appearance | EditorPreference} value
+   */
+  commit(group, value) {
     // Replace only this group; sibling groups (language, editor, …) survive
     // even when written by a newer build this one does not understand.
     /** @type {PreferencesValue} */
-    const next = { ...this.value, appearance: { ...parsed.appearance } }
+    const next = { ...this.value, [group]: { ...value } }
     const temporary = `${this.file}.tmp`
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true })
@@ -154,7 +274,6 @@ class PreferencesStore {
       throw error
     }
     this.value = next
-    return { ...next.appearance }
   }
 }
 
@@ -162,7 +281,12 @@ module.exports = {
   DEFAULT_APPEARANCE,
   APPEARANCE_THEMES,
   APPEARANCE_ACCENTS,
+  DEFAULT_EDITOR,
+  EDITOR_KINDS,
   PreferencesStore,
   normalizeStoredAppearance,
+  normalizeStoredEditor,
   parseAppearanceUpdate,
+  parseEditorUpdate,
+  isAbsoluteEditorPath,
 }

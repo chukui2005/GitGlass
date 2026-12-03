@@ -1,5 +1,5 @@
-// Compact application settings. The dialog only renders props; persistence and
-// native-theme resolution stay in `use-appearance.js` / the main process.
+// Compact application settings. The dialog only renders props; persistence,
+// editor detection and native-theme resolution stay in the hooks / main process.
 import { useEffect, useRef } from "react";
 import { X } from "@phosphor-icons/react";
 import {
@@ -7,6 +7,11 @@ import {
   THEME_OPTIONS,
   isDefaultAppearance,
 } from "./appearance-model.js";
+import {
+  EDITOR_OPTIONS,
+  editorAvailabilityText,
+  isDefaultEditor,
+} from "./editor-model.js";
 
 /**
  * @param {object} props
@@ -15,9 +20,32 @@ import {
  * @param {string} props.error
  * @param {(appearance: { theme: string, accent: string }) => void} props.onChange
  * @param {() => void} props.onReset
+ * @param {{ kind: string, path: string }} props.editor
+ * @param {Record<string, { available: boolean, reason: string }> | null} props.editorAvailability
+ * @param {boolean} props.editorSaving
+ * @param {boolean} props.editorChoosing
+ * @param {string} props.editorError
+ * @param {(kind: string) => void} props.onEditorKind
+ * @param {() => void} props.onChooseEditorProgram
+ * @param {() => void} props.onResetEditor
  * @param {() => void} props.onClose
  */
-export function SettingsDialog({ appearance, saving, error, onChange, onReset, onClose }) {
+export function SettingsDialog({
+  appearance,
+  saving,
+  error,
+  onChange,
+  onReset,
+  editor,
+  editorAvailability,
+  editorSaving,
+  editorChoosing,
+  editorError,
+  onEditorKind,
+  onChooseEditorProgram,
+  onResetEditor,
+  onClose,
+}) {
   const ref = useRef(null);
   const closeRef = useRef(null);
   useEffect(() => {
@@ -32,6 +60,8 @@ export function SettingsDialog({ appearance, saving, error, onChange, onReset, o
   const choose = (field, value) => {
     onChange({ ...appearance, [field]: value });
   };
+  const busy = saving || editorSaving || editorChoosing;
+  const availabilityNote = editorAvailabilityText(editor, editorAvailability);
 
   return (
     <dialog
@@ -101,18 +131,74 @@ export function SettingsDialog({ appearance, saving, error, onChange, onReset, o
               ))}
             </div>
           </div>
+          <div className="settings-group-actions">
+            <button
+              type="button"
+              className="secondary-action"
+              onClick={onReset}
+              disabled={saving || isDefaultAppearance(appearance)}
+            >
+              恢复本组默认
+            </button>
+          </div>
+        </fieldset>
+
+        <fieldset className="settings-group" aria-busy={editorSaving || editorChoosing}>
+          <legend>编辑器</legend>
+          <div className="settings-row">
+            <span className="settings-label">打开文件</span>
+            <div className="settings-choices">
+              {EDITOR_OPTIONS.map((option) => (
+                <label className="settings-choice" key={option.value}>
+                  <input
+                    type="radio"
+                    name="editor-kind"
+                    value={option.value}
+                    checked={editor.kind === option.value}
+                    disabled={busy}
+                    onChange={() => onEditorKind(option.value)}
+                  />
+                  <span>{option.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          {editor.kind === "custom" && (
+            <div className="settings-row">
+              <span className="settings-label">程序</span>
+              <div className="settings-program">
+                <code title={editor.path}>{editor.path || "未选择程序"}</code>
+                <button
+                  type="button"
+                  className="secondary-action"
+                  onClick={onChooseEditorProgram}
+                  disabled={busy}
+                >
+                  {editorChoosing ? "选择中…" : "选择程序…"}
+                </button>
+              </div>
+            </div>
+          )}
+          {availabilityNote && <p className="settings-hint" role="status">{availabilityNote}</p>}
+          <p className="settings-hint">
+            系统默认与手选程序只打开文件；VS Code / IntelliJ IDEA 在 Diff 行仍可靠的映射时才跳转到该行。
+          </p>
+          <div className="settings-group-actions">
+            <button
+              type="button"
+              className="secondary-action"
+              onClick={onResetEditor}
+              disabled={busy || isDefaultEditor(editor)}
+            >
+              恢复编辑器默认
+            </button>
+          </div>
         </fieldset>
         {error && <p className="settings-error" role="alert">{error}</p>}
+        {editorError && <p className="settings-error" role="alert">{editorError}</p>}
       </div>
       <div className="settings-footer">
-        <button
-          type="button"
-          className="secondary-action"
-          onClick={onReset}
-          disabled={saving || isDefaultAppearance(appearance)}
-        >
-          恢复本组默认
-        </button>
+        <span>设置会立即保存。</span>
       </div>
     </dialog>
   );

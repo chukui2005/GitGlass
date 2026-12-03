@@ -119,3 +119,31 @@ export function conflictStageNotice(result) {
   if (execution?.rejected) return { type: "error", text: `${REJECTION_PREFIX}${execution.userMessage || "请刷新工作区后重试。"}` };
   return { type: "error", text: "这个文件仍未标记为已处理，请查看命令账本中的诊断信息。" };
 }
+
+const EDITOR_NAMES = {
+  system: "系统默认程序",
+  vscode: "VS Code",
+  idea: "IntelliJ IDEA",
+  custom: "手选程序",
+};
+
+/**
+ * Editor launches are not Git commands, but their feedback follows the same
+ * rule: say what happened and what to do next. A successful fallback is still a
+ * success, with the reason attached so a missing program is never silent.
+ */
+export function editorOpenNotice(result) {
+  if (!result?.ok) {
+    return {
+      type: "error",
+      text: String(result?.reason || "").trim() || "无法在编辑器中打开这个文件。",
+    };
+  }
+  const name = EDITOR_NAMES[result.editor] || EDITOR_NAMES.system;
+  if (result.lineExact && Number.isSafeInteger(result.line)) {
+    return { type: "success", text: `已在 ${name} 中打开第 ${result.line} 行。` };
+  }
+  const reasons = [result.lineReason, result.fallbackReason].map((reason) => String(reason || "").trim()).filter(Boolean);
+  const suffix = reasons.length ? `（${reasons.join(" ")}）` : "";
+  return { type: "success", text: `已在 ${name} 中打开文件${suffix}。` };
+}

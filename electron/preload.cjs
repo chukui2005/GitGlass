@@ -113,4 +113,10 @@ contextBridge.exposeInMainWorld('gitglass', {
     ipcRenderer.on('appearance:changed', listener)
     return () => ipcRenderer.removeListener('appearance:changed', listener)
   },
+  // 编辑器偏好（v0.6.12）：编辑器组独立于外观组。打开动作只传区域、仓库相对路径、
+  // 可选的 Diff 行号与 getDiff 下发的快照；程序、argv 和工作目录都由主进程决定。
+  getEditor: () => ipcRenderer.invoke('editor:get'),
+  setEditor: (editor) => ipcRenderer.invoke('editor:set', editor),
+  chooseEditorProgram: () => ipcRenderer.invoke('editor:choose'),
+  openInEditor: (request) => ipcRenderer.invoke('editor:open', request),
 })

@@ -62,6 +62,36 @@ export function createGitglassStub(overrides = {}) {
       systemTheme: 'light',
     })),
 
+    // 编辑器偏好（v0.6.12）：默认系统程序，检测结果与真服务同形。
+    getEditor: vi.fn(async () => ({
+      ok: true,
+      editor: { kind: 'system', path: '' },
+      availability: {
+        system: { available: true, path: 'shell.openPath', reason: '', lineJump: false, label: '系统默认程序' },
+        vscode: { available: true, path: 'C:/VSCode/Code.exe', reason: '', lineJump: true, label: 'VS Code' },
+        idea: { available: true, path: 'C:/IDEA/bin/idea64.exe', reason: '', lineJump: true, label: 'IntelliJ IDEA' },
+        custom: { available: false, path: '', reason: '尚未选择程序。', lineJump: false, label: '手选程序' },
+      },
+    })),
+    setEditor: vi.fn(async (editor) => ({
+      ok: true,
+      editor: { kind: editor?.kind || 'system', path: editor?.kind === 'custom' ? editor?.path || '' : '' },
+      availability: null,
+    })),
+    chooseEditorProgram: vi.fn(async () => ({ canceled: true })),
+    openInEditor: vi.fn(async (request) => ({
+      ok: true,
+      reason: '',
+      path: request?.path || '',
+      editor: 'vscode',
+      editorLabel: 'VS Code',
+      line: Number.isSafeInteger(request?.line) ? request.line : null,
+      lineExact: Number.isSafeInteger(request?.line),
+      lineReason: '',
+      fallback: false,
+      fallbackReason: '',
+    })),
+
     // 仓库状态与账本
     getState: vi.fn(async () => ({ ok: false, path: '', branch: '', files: [] })),
     getLedger: vi.fn(async () => []),

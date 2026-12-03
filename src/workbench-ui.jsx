@@ -65,7 +65,7 @@ export function PanelSplitter({ side, value, limits, onPointerDown, onDoubleClic
   );
 }
 
-export function DiffLine({ row, action }) {
+export function DiffLine({ row, action, active = false, rowIndex = null, onOpenLine = null }) {
   // 文件头只有一行面包屑（路径，或重命名时的「旧 → 新」），不再有行号槽与标签列。
   if (row.type === "file") {
     return (
@@ -74,10 +74,25 @@ export function DiffLine({ row, action }) {
       </div>
     );
   }
+  // 新文件行号是唯一可安全映射到磁盘的行号；删除行没有新行号，不提供行跳转。
+  // 鼠标入口是「双击新文件行号」而不是单击代码行：单击要留给选取文本与阅读，
+  // 行本身也不是可聚焦控件，所以大 Diff 不会多出成千上万个 Tab 停点。
+  const openable = Boolean(onOpenLine && row.newLine);
   return (
-    <div className={`diff-line ${row.type}`}>
+    <div
+      className={`diff-line ${row.type}${active ? " active" : ""}${openable ? " openable" : ""}`}
+      data-diff-row={rowIndex === null ? undefined : rowIndex}
+      aria-current={active ? "true" : undefined}
+    >
       <span className="diff-line-number" aria-label={row.oldLine ? `原文件第 ${row.oldLine} 行` : undefined}>{row.oldLine || ""}</span>
-      <span className="diff-line-number" aria-label={row.newLine ? `新文件第 ${row.newLine} 行` : undefined}>{row.newLine || ""}</span>
+      <span
+        className={`diff-line-number${openable ? " open-target" : ""}`}
+        aria-label={row.newLine ? `新文件第 ${row.newLine} 行` : undefined}
+        title={openable ? `双击在编辑器中打开第 ${row.newLine} 行` : undefined}
+        onDoubleClick={openable ? () => onOpenLine(row.newLine) : undefined}
+      >
+        {row.newLine || ""}
+      </span>
       <span className="diff-marker" aria-hidden="true">{row.marker || ""}</span>
       {action}
       {row.label && <span className="diff-label">{row.label}</span>}
@@ -108,20 +123,107 @@ function hunkActionFor(hunkActions, hunkIndex) {
   );
 }
 
-export function DiffContent({ diff, titlePath, hunkActions = null }) {
+export function DiffContent({ diff, titlePath, hunkActions = null, onOpenLine = null }) {
   // 工作区单文件视图：标题里已经有路径，patch 的同一行文件头不再重复（重命名与多文件仍保留）。
   const rows = useMemo(
     () => presentDiff(diff, titlePath ? { dropFileHeaderFor: titlePath } : undefined),
     [diff, titlePath],
   );
+  // 键盘光标：整块 Diff 只有一个 Tab 停点，方向键在「有新文件行号」的行之间移动，
+  // Enter 打开当前行。避免给每一行都放一个不可见的按钮，把大 Diff 变成几千个停点。
+  const [activeRow, setActiveRow] = useState(-1);
+  const contentRef = useRef(null);
+  const openableRows = useMemo(
+    () => rows.reduce((indexes, row, index) => {
+      if (row.newLine) indexes.push(index);
+      return indexes;
+    }, []),
+    [rows],
+  );
+  const keyboard = Boolean(onOpenLine) && openableRows.length > 0;
+  // 切换文件 / Diff 后旧的选中行不再属于当前文档。
+  useEffect(() => {
+    setActiveRow(-1);
+  }, [rows]);
+  useEffect(() => {
+    if (activeRow < 0) return;
+    const node = contentRef.current?.querySelector?.(`[data-diff-row="${activeRow}"]`);
+    node?.scrollIntoView?.({ block: "nearest" });
+  }, [activeRow]);
+  const activeLine = activeRow >= 0 ? rows[activeRow]?.newLine ?? null : null;
+
+  function moveActive(step, { absolute = false } = {}) {
+    if (!openableRows.length) return;
+    const position = openableRows.indexOf(activeRow);
+    let next;
+    if (absolute) {
+      // Home（step < 0）到第一行，End（step > 0）到最后一行。
+      next = step < 0 ? 0 : openableRows.length - 1;
+    } else if (position === -1) {
+      next = step > 0 ? 0 : openableRows.length - 1;
+    } else {
+      next = Math.min(openableRows.length - 1, Math.max(0, position + step));
+    }
+    setActiveRow(openableRows[next]);
+  }
+
+  function handleKeyDown(event) {
+    if (!keyboard) return;
+    // 容器是唯一的导航焦点；子按钮（例如块头「暂存此块」）的 Enter/空格必须由
+    // 按钮自己处理，冒泡到这里时不能抢走，也不能打开编辑器。
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      moveActive(event.key === "ArrowDown" ? 1 : -1);
+    } else if (event.key === "PageDown" || event.key === "PageUp") {
+      event.preventDefault();
+      moveActive(event.key === "PageDown" ? 10 : -10);
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      moveActive(event.key === "Home" ? -1 : 1, { absolute: true });
+    } else if (event.key === "Enter" && activeLine) {
+      event.preventDefault();
+      onOpenLine(activeLine);
+    } else if (event.key === "Escape" && activeRow >= 0) {
+      event.preventDefault();
+      setActiveRow(-1);
+    }
+  }
+
   // 渲染层只按块的顺序编号：脱敏只改文本、不增删行，块位置因此是稳定的。
   let hunkIndex = 0;
   return (
-    <div className="diff-content">
+    <div
+      ref={contentRef}
+      className={`diff-content${keyboard ? " keyboard-open" : ""}`}
+      tabIndex={keyboard ? 0 : undefined}
+      role={keyboard ? "group" : undefined}
+      aria-label={keyboard ? "文件差异；用上下方向键选择行，按 Enter 在编辑器中打开" : undefined}
+      onKeyDown={keyboard ? handleKeyDown : undefined}
+    >
       {rows.map((row, index) => {
         const action = row.type === "hunk" ? hunkActionFor(hunkActions, hunkIndex++) : null;
-        return <DiffLine key={index} row={row} action={action} />;
+        return (
+          <DiffLine
+            key={index}
+            row={row}
+            action={action}
+            active={activeRow === index}
+            rowIndex={index}
+            onOpenLine={onOpenLine ? (line) => {
+              setActiveRow(index);
+              onOpenLine(line);
+            } : null}
+          />
+        );
       })}
+      {keyboard && (
+        <p className="visually-hidden" role="status" aria-live="polite">
+          {activeLine
+            ? `已选择新文件第 ${activeLine} 行，按 Enter 在编辑器中打开。`
+            : "用上下方向键选择行，按 Enter 在编辑器中打开。"}
+        </p>
+      )}
     </div>
   );
 }
