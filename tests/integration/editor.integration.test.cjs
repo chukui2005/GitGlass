@@ -205,14 +205,27 @@ async function readControlledCapture(program) {
 }
 
 /**
- * Windows may report the long form of a path that was passed in its 8.3 form,
- * so compare the resolved directories rather than the raw strings.
+ * Windows may report the same directory in several textual forms — an 8.3 short
+ * name (`C:\Users\RUNNER~1\…`) versus the long name (`C:\Users\runneradmin\…`),
+ * mixed case, or a trailing separator — so compare OS-resolved paths instead of
+ * raw strings (CI #102). Both sides go through the same normalization, so they
+ * agree whichever form the OS returns; Windows paths are case-insensitive,
+ * hence the lower-cased comparison.
  *
+ * @param {string} directory
+ * @returns {string}
+ */
+function resolvedDirectory(directory) {
+  const resolved = fs.realpathSync.native(path.resolve(directory))
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/**
  * @param {string} actual
  * @param {string} expected
  */
 function expectSameDirectory(actual, expected) {
-  expect(fs.realpathSync(actual)).toBe(fs.realpathSync(expected))
+  expect(resolvedDirectory(actual)).toBe(resolvedDirectory(expected))
 }
 
 /**
@@ -445,5 +458,25 @@ describe('v0.6.12 editor open (real Git)', () => {
     const observed = await readControlledCapture(program)
     expect(observed.argv).toEqual(['--line', '2', fs.realpathSync(file)])
     expectSameDirectory(observed.cwd, root)
+  })
+})
+
+// Regression for CI #102: the captured cwd was the 8.3 short form
+// (`C:\Users\RUNNER~1\…`) while the fixture root was the long form
+// (`C:\Users\runneradmin\…`) — the same directory, so the comparison must
+// resolve both sides instead of comparing strings.
+describe('v0.6.12 editor cwd comparison', () => {
+  it('matches one directory across spellings but never two different ones', async () => {
+    const root = await setup()
+    const nested = path.join(root, 'nested')
+    fs.mkdirSync(nested)
+
+    expectSameDirectory(root, root)
+    expectSameDirectory(`${root}${path.sep}`, root)
+    expectSameDirectory(resolvedDirectory(root), root)
+    // Windows paths are case-insensitive; the resolved comparison follows.
+    if (process.platform === 'win32') expectSameDirectory(root.toUpperCase(), root)
+    // Resolving must not become a tautology: a different directory still fails.
+    expect(() => expectSameDirectory(root, nested)).toThrow()
   })
 })
