@@ -500,7 +500,8 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .settings-group{min-width:0;margin:0;padding:0;border:0}
 .settings-group+.settings-group{margin-top:14px;padding-top:16px;border-top:1px solid var(--line)}
 .settings-group legend{padding:0;color:var(--muted);font-size:12px;font-weight:600}
-.settings-row{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:12px;padding:10px 0}
+.settings-group+.settings-group{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.settings-row{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:12px;padding:10px 0}
 .settings-row:first-of-type{padding-top:12px}
 .settings-row+.settings-row{border-top:1px solid var(--line)}
 .settings-label{color:var(--text);font-size:12px;font-weight:600}
@@ -522,9 +523,9 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .settings-program{display:flex;align-items:center;gap:8px;min-width:0}
 .settings-program code{flex:1 1 auto;min-width:0;overflow:hidden;color:var(--muted);font:var(--font-aux) var(--mono);text-overflow:ellipsis;white-space:nowrap}
 .settings-program .secondary-action{flex:none;height:28px;min-height:0;font-size:var(--font-secondary)}
-.settings-footer{display:flex;align-items:center;justify-content:flex-start;gap:8px;padding:12px 20px 16px;border-top:1px solid var(--line)}
-.settings-footer .secondary-action{height:32px}
-.settings-footer span{color:var(--muted);font-size:var(--font-aux)}
+/* 窄窗（最小产品宽度 1024px，但用户可能缩放或使用更窄的测试视口）：标签与选项改为
+   上下两行，错误可换行；对话框本身不产生横向滚动。 */
+@media(max-width:620px){.settings-dialog.settings-dialog{width:calc(100vw - 24px);max-height:calc(100vh - 24px)}.settings-heading{padding:14px 14px}.settings-body{padding:12px 14px 14px}.settings-row{grid-template-columns:minmax(0,1fr);align-items:start;gap:7px;padding:9px 0}.settings-choices{width:100%}.settings-choice{flex:1 1 auto;white-space:normal;text-align:center}}
 
 :root[data-accent="teal"]{--blue:#0f766e;--blue-soft:#e6f7f4;--ring:#0f766e}
 :root[data-accent="violet"]{--blue:#6d3bbf;--blue-soft:#f2ebff;--ring:#6d3bbf}

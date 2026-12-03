@@ -12,13 +12,20 @@ import {
   editorAvailabilityText,
   isDefaultEditor,
 } from "./editor-model.js";
+import { LANGUAGE_OPTIONS, isDefaultLanguage } from "./language-model.js";
+import { t } from "./i18n.js";
 
 /**
  * @param {object} props
+ * @param {{ locale: string }} props.language
  * @param {{ theme: string, accent: string }} props.appearance
  * @param {boolean} props.saving
+ * @param {boolean} props.languageSaving
  * @param {string} props.error
+ * @param {string} props.languageError
+ * @param {(language: { locale: string }) => void} props.onLanguageChange
  * @param {(appearance: { theme: string, accent: string }) => void} props.onChange
+ * @param {() => void} props.onLanguageReset
  * @param {() => void} props.onReset
  * @param {{ kind: string, path: string }} props.editor
  * @param {Record<string, { available: boolean, reason: string }> | null} props.editorAvailability
@@ -31,10 +38,15 @@ import {
  * @param {() => void} props.onClose
  */
 export function SettingsDialog({
+  language,
   appearance,
   saving,
+  languageSaving,
   error,
+  languageError,
+  onLanguageChange,
   onChange,
+  onLanguageReset,
   onReset,
   editor,
   editorAvailability,
@@ -62,6 +74,9 @@ export function SettingsDialog({
   };
   const busy = saving || editorSaving || editorChoosing;
   const availabilityNote = editorAvailabilityText(editor, editorAvailability);
+  // 三组偏好各自独立保存；同一时刻只显示一条错误，编辑器优先、语言其次，
+  // 与「最后一次操作」一致，也避免多个 role=alert 抢读屏。
+  const activeError = editorError || languageError || error;
 
   return (
     <dialog
@@ -78,13 +93,13 @@ export function SettingsDialog({
       onKeyDown={(event) => event.stopPropagation()}
     >
       <div className="settings-heading">
-        <h2 id="settings-title">设置</h2>
+        <h2 id="settings-title">{t("设置")}</h2>
         <button
           type="button"
           className="icon-button"
           ref={closeRef}
-          aria-label="关闭设置"
-          title="关闭（Esc）"
+          aria-label={t("关闭设置")}
+          title={t("关闭（Esc）")}
           onClick={onClose}
           autoFocus
         >
@@ -92,10 +107,41 @@ export function SettingsDialog({
         </button>
       </div>
       <div className="settings-body">
-        <fieldset className="settings-group" aria-busy={saving}>
-          <legend>外观</legend>
+        <fieldset className="settings-group" aria-busy={languageSaving}>
+          <legend>{t("语言")}</legend>
           <div className="settings-row">
-            <span className="settings-label">主题</span>
+            <span className="settings-label">{t("界面语言")}</span>
+            <div className="settings-choices">
+              {LANGUAGE_OPTIONS.map((option) => (
+                <label className="settings-choice" key={option.value}>
+                  <input
+                    type="radio"
+                    name="settings-language"
+                    value={option.value}
+                    checked={language.locale === option.value}
+                    disabled={languageSaving}
+                    onChange={() => onLanguageChange({ locale: option.value })}
+                  />
+                  <span>{option.value === "system" ? t("跟随系统") : option.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="settings-group-actions">
+            <button
+              type="button"
+              className="secondary-action"
+              onClick={onLanguageReset}
+              disabled={languageSaving || isDefaultLanguage(language)}
+            >
+              {t("恢复语言默认")}
+            </button>
+          </div>
+        </fieldset>
+        <fieldset className="settings-group" aria-busy={saving}>
+          <legend>{t("外观")}</legend>
+          <div className="settings-row">
+            <span className="settings-label">{t("主题")}</span>
             <div className="settings-choices">
               {THEME_OPTIONS.map((option) => (
                 <label className="settings-choice" key={option.value}>
@@ -107,13 +153,13 @@ export function SettingsDialog({
                     disabled={saving}
                     onChange={() => choose("theme", option.value)}
                   />
-                  <span>{option.label}</span>
+                  <span>{t(option.label)}</span>
                 </label>
               ))}
             </div>
           </div>
           <div className="settings-row">
-            <span className="settings-label">强调色</span>
+            <span className="settings-label">{t("强调色")}</span>
             <div className="settings-choices">
               {ACCENT_OPTIONS.map((option) => (
                 <label className="settings-choice accent-choice" key={option.value}>
@@ -126,7 +172,7 @@ export function SettingsDialog({
                     onChange={() => choose("accent", option.value)}
                   />
                   <i className={`accent-dot ${option.value}`} aria-hidden="true" />
-                  <span>{option.label}</span>
+                  <span>{t(option.label)}</span>
                 </label>
               ))}
             </div>
@@ -138,15 +184,15 @@ export function SettingsDialog({
               onClick={onReset}
               disabled={saving || isDefaultAppearance(appearance)}
             >
-              恢复本组默认
+              {t("恢复本组默认")}
             </button>
           </div>
         </fieldset>
 
         <fieldset className="settings-group" aria-busy={editorSaving || editorChoosing}>
-          <legend>编辑器</legend>
+          <legend>{t("编辑器")}</legend>
           <div className="settings-row">
-            <span className="settings-label">打开文件</span>
+            <span className="settings-label">{t("打开文件")}</span>
             <div className="settings-choices">
               {EDITOR_OPTIONS.map((option) => (
                 <label className="settings-choice" key={option.value}>
@@ -158,30 +204,30 @@ export function SettingsDialog({
                     disabled={busy}
                     onChange={() => onEditorKind(option.value)}
                   />
-                  <span>{option.label}</span>
+                  <span>{t(option.label)}</span>
                 </label>
               ))}
             </div>
           </div>
           {editor.kind === "custom" && (
             <div className="settings-row">
-              <span className="settings-label">程序</span>
+              <span className="settings-label">{t("程序")}</span>
               <div className="settings-program">
-                <code title={editor.path}>{editor.path || "未选择程序"}</code>
+                <code title={editor.path}>{editor.path || t("未选择程序")}</code>
                 <button
                   type="button"
                   className="secondary-action"
                   onClick={onChooseEditorProgram}
                   disabled={busy}
                 >
-                  {editorChoosing ? "选择中…" : "选择程序…"}
+                  {editorChoosing ? t("选择中…") : t("选择程序…")}
                 </button>
               </div>
             </div>
           )}
-          {availabilityNote && <p className="settings-hint" role="status">{availabilityNote}</p>}
+          {availabilityNote && <p className="settings-hint" role="status">{t(availabilityNote)}</p>}
           <p className="settings-hint">
-            系统默认与手选程序只打开文件；VS Code / IntelliJ IDEA 在 Diff 行仍可靠的映射时才跳转到该行。
+            {t("系统默认与手选程序仅打开文件。")}
           </p>
           <div className="settings-group-actions">
             <button
@@ -190,15 +236,13 @@ export function SettingsDialog({
               onClick={onResetEditor}
               disabled={busy || isDefaultEditor(editor)}
             >
-              恢复编辑器默认
+              {t("恢复编辑器默认")}
             </button>
           </div>
         </fieldset>
-        {error && <p className="settings-error" role="alert">{error}</p>}
-        {editorError && <p className="settings-error" role="alert">{editorError}</p>}
-      </div>
-      <div className="settings-footer">
-        <span>设置会立即保存。</span>
+        {activeError && (
+          <p className="settings-error" role="alert">{t(activeError)}</p>
+        )}
       </div>
     </dialog>
   );

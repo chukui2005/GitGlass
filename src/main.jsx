@@ -56,6 +56,8 @@ import { CloneRepositoryDialog } from "./clone-repository-dialog.jsx";
 import { SettingsDialog } from "./settings-dialog.jsx";
 import { useAppearance } from "./use-appearance.js";
 import { useEditor } from "./use-editor.js";
+import { useLanguage } from "./use-language.js";
+import { I18nProvider, t } from "./i18n.js";
 import { ConflictPanel, MergeAbortContext, MergeTaskContext, MergetoolContext } from "./merge-panel.jsx";
 import { HistoryGraphNotice, HistoryRefs } from "./history-graph.jsx";
 import {
@@ -102,30 +104,30 @@ function buildPaletteCommands({
 }) {
   // Stash 保存是仓库级动作：没有仓库、或正在执行其他操作时都不可用。
   const stashSave = !hasRepository
-    ? { available: false, reason: "请先打开仓库。" }
+    ? { available: false, reason: t("请先打开仓库。") }
     : loading
-      ? { available: false, reason: "正在执行其他操作。" }
+      ? { available: false, reason: t("正在执行其他操作。") }
       : { available: true, reason: "" };
   return [
-    { id: "open-repository", label: "打开仓库", shortcut: commandShortcut, keywords: "打开 文件夹 仓库", ...availability.openRepository, run: actions.chooseRepo },
-    { id: "clone-repository", label: "克隆仓库", keywords: "克隆 地址 远程 下载 仓库", ...availability.cloneRepository, run: actions.openClone },
-    { id: "stash-save", label: "保存 Stash…", keywords: "stash 暂存 暂存区 保存", ...stashSave, run: actions.openStashSave },
+    { id: "open-repository", label: t("打开仓库"), shortcut: commandShortcut, keywords: "打开 文件夹 仓库 open folder repository", ...availability.openRepository, run: actions.chooseRepo },
+    { id: "clone-repository", label: t("克隆仓库"), keywords: "克隆 地址 远程 下载 仓库 clone remote", ...availability.cloneRepository, run: actions.openClone },
+    { id: "stash-save", label: t("保存 Stash…"), keywords: "stash 暂存 暂存区 保存 save", ...stashSave, run: actions.openStashSave },
     // ⟳ 常驻按钮已降级（0.6.5 验收反馈 #21）：自动刷新正常时没有手动入口，
     // watcher 不可用时才在面板里提供手动重读；label 写明「不联网」以区别「获取…」。
     ...(watcherActive
       ? []
-      : [{ id: "refresh", label: "重新读取本地状态（不联网）", keywords: "刷新 状态 手动", ...availability.refresh, run: actions.refreshFromUser }]),
-    { id: "workspace", label: "前往工作区", keywords: "工作区 文件", ...availability.workspace, run: () => actions.setHistoryMode(false) },
-    { id: "history", label: "前往历史审查", keywords: "历史 提交", ...availability.history, run: () => actions.setHistoryMode(true) },
-    { id: "ledger", label: ledgerOpen ? "收起命令账本" : "展开命令账本", shortcut: ledgerShortcut, keywords: "账本 命令", ...availability.ledger, run: () => actions.setLedgerOpen((value) => !value) },
-    { id: "history-search", label: "聚焦历史搜索", shortcut: historySearchShortcut, keywords: "历史 搜索", ...availability.historySearch, run: actions.focusHistorySearch },
+      : [{ id: "refresh", label: t("重新读取本地状态（不联网）"), keywords: "刷新 状态 手动 refresh state", ...availability.refresh, run: actions.refreshFromUser }]),
+    { id: "workspace", label: t("前往工作区"), keywords: "工作区 文件 workspace", ...availability.workspace, run: () => actions.setHistoryMode(false) },
+    { id: "history", label: t("前往历史审查"), keywords: "历史 提交 history commits", ...availability.history, run: () => actions.setHistoryMode(true) },
+    { id: "ledger", label: t(ledgerOpen ? "收起命令账本" : "展开命令账本"), shortcut: ledgerShortcut, keywords: "账本 命令 ledger command", ...availability.ledger, run: () => actions.setLedgerOpen((value) => !value) },
+    { id: "history-search", label: t("聚焦历史搜索"), shortcut: historySearchShortcut, keywords: "历史 搜索 history search", ...availability.historySearch, run: actions.focusHistorySearch },
     // 外观设置不依赖仓库，也不等 Git 操作：打开对话框只是本地偏好读写。
-    { id: "settings", label: "设置", keywords: "设置 外观 主题 强调色 preferences", available: true, reason: "", run: actions.openSettings },
-    { id: "open-editor", label: "在编辑器中打开当前文件", keywords: "编辑器 打开 VS Code IDEA 文件", available: Boolean(selected) && !loading, reason: selected ? "" : "请先选择一个文件。", run: actions.openEditor },
-    { id: "stage-selected", label: "暂存当前选中文件", keywords: "暂存 文件", ...availability.stageSelected, run: () => selected?.area === "unstaged" && actions.operate("stage", { path: selected.path }) },
+    { id: "settings", label: t("设置"), keywords: "设置 外观 主题 强调色 语言 preferences language editor", available: true, reason: "", run: actions.openSettings },
+    { id: "open-editor", label: t("在编辑器中打开当前文件"), keywords: "编辑器 打开 VS Code IDEA 文件 editor open", available: Boolean(selected) && !loading, reason: selected ? "" : t("请先选择一个文件。"), run: actions.openEditor },
+    { id: "stage-selected", label: t("暂存当前选中文件"), keywords: "暂存 文件 stage file", ...availability.stageSelected, run: () => selected?.area === "unstaged" && actions.operate("stage", { path: selected.path }) },
     // 合并与冲突：入口与顶栏一致，可用性由 App 用真实事实（仓库 / 加载中 / 未合并索引）给出。
-    { id: "merge-branch", label: "合并分支…", keywords: "合并 分支 标签 merge", ...availability.mergeBranch, run: actions.startMerge },
-    { id: "conflicts", label: "处理冲突文件", keywords: "冲突 解决 未合并", ...availability.conflicts, run: actions.openConflicts },
+    { id: "merge-branch", label: t("合并分支…"), keywords: "合并 分支 标签 merge branch tag", ...availability.mergeBranch, run: actions.startMerge },
+    { id: "conflicts", label: t("处理冲突文件"), keywords: "冲突 解决 未合并 conflict resolve unmerged", ...availability.conflicts, run: actions.openConflicts },
   ];
 }
 
@@ -134,6 +136,7 @@ function buildPaletteCommands({
 // See tests/support/render-app.mjs.
 export function App() {
   const updates = useAppUpdates();
+  const language = useLanguage(window.gitglass);
   const appearance = useAppearance(window.gitglass);
   const editor = useEditor(window.gitglass);
   // 三栏宽度：持久化、窗口变窄时夹紧、拖拽与键盘调整（纯计算在 panel-resize.js）。
@@ -1066,15 +1069,15 @@ export function App() {
       }),
       // 合并只依赖「有没有仓库」；冲突条目只在索引确实有未合并项时可用。
       mergeBranch: !repo
-        ? { available: false, reason: "请先打开仓库。" }
+        ? { available: false, reason: t("请先打开仓库。") }
         : loading
-          ? { available: false, reason: "正在执行其他操作。" }
+          ? { available: false, reason: t("正在执行其他操作。") }
           : { available: true, reason: "" },
       conflicts: loading
-        ? { available: false, reason: "正在执行其他操作。" }
+        ? { available: false, reason: t("正在执行其他操作。") }
         : merge.conflicts.unmergedCount > 0
           ? { available: true, reason: "" }
-          : { available: false, reason: "当前没有冲突文件。" },
+          : { available: false, reason: t("当前没有冲突文件。") },
     },
     hasRepository: Boolean(repo),
     loading,
@@ -1234,9 +1237,9 @@ export function App() {
       ) : (
         <section className="inspector-flow current-file current-file-empty">
           <div className="section-label">
-            <h2>当前文件</h2>
+            <h2>{t("当前文件")}</h2>
           </div>
-          <p className="inspector-hint">从左侧文件列表选择文件后，这里显示它的暂存与丢弃动作。</p>
+          <p className="inspector-hint">{t("从左侧文件列表选择文件后，这里显示它的暂存与丢弃动作。")}</p>
         </section>
       )}
       <CommitInspector
@@ -1261,11 +1264,12 @@ export function App() {
     </>
   );
   return (
+    <I18nProvider language={language.effectiveLanguage}>
     <main
       className={`app-shell ${ledgerOpen ? "ledger-open" : "ledger-closed"} ${isDarwin ? "platform-darwin" : ""} ${workspaceBanner ? "has-banner" : ""}`}
     >
       <a className="skip-link" href="#workspace-main">
-        跳至主工作区
+        {t("跳至主工作区")}
       </a>
       {/* 顶栏三组：左「品牌 / 仓库 / 分支 / 改动」，中「工作区 / 历史审查」，右动作区。
           当前视图用蓝色下划线与 aria-pressed 同时表达；1240px 以下先把文字标签折成图标。 */}
@@ -1275,7 +1279,7 @@ export function App() {
             <BrandMark size={20} />
             <h1>GitGlass</h1>
             <span className="topbar-divider" aria-hidden="true" />
-            <strong title={repo || ""}>{repo ? basename(repo) : "未打开仓库"}</strong>
+            <strong title={repo || ""}>{repo ? basename(repo) : t("未打开仓库")}</strong>
           </div>
           <div className="top-state">
             <span>
@@ -1285,9 +1289,9 @@ export function App() {
             <span className={state.files.length ? "dirty" : "clean"}>
               {repo
                 ? state.files.length
-                  ? `${state.files.length} 个改动`
-                  : "工作区干净"
-                : "等待仓库"}
+                  ? state.files.length === 1 ? t("1 个改动") : t("{count} 个改动", { count: state.files.length })
+                  : t("工作区干净")
+                : t("等待仓库")}
             </span>
             {remote?.upstream && (
               <span className="sync-counts">
@@ -1301,28 +1305,28 @@ export function App() {
             )}
           </div>
         </div>
-        <nav className="view-switch" aria-label="视图">
+        <nav className="view-switch" aria-label={t("视图")}>
           <button
             type="button"
             className="view-tab"
             onClick={() => setHistoryMode(false)}
-            aria-label="工作区"
-            title="工作区"
+            aria-label={t("工作区")}
+            title={t("工作区")}
             aria-pressed={!historyMode}
           >
             <File size={15} aria-hidden="true" />
-            <span className="view-tab-label">工作区</span>
+            <span className="view-tab-label">{t("工作区")}</span>
           </button>
           <button
             type="button"
             className="view-tab"
             onClick={() => setHistoryMode(true)}
-            aria-label="历史审查"
-            title="历史审查"
+            aria-label={t("历史审查")}
+            title={t("历史审查")}
             aria-pressed={historyMode}
           >
             <GitCommit size={15} aria-hidden="true" />
-            <span className="view-tab-label">历史审查</span>
+            <span className="view-tab-label">{t("历史审查")}</span>
           </button>
         </nav>
         <div className="topbar-group top-actions">
@@ -1331,8 +1335,8 @@ export function App() {
             type="button"
             className="icon-button settings-trigger"
             ref={settingsTriggerRef}
-            aria-label="设置"
-            title="设置"
+            aria-label={t("设置")}
+            title={t("设置")}
             aria-haspopup="dialog"
             disabled={blockingContextOpen}
             onClick={(event) => openSettings(event.currentTarget)}
@@ -1344,45 +1348,45 @@ export function App() {
             className="toolbar-button"
             ref={paletteTriggerRef}
             onClick={(event) => openCommandPalette(event.currentTarget)}
-            aria-label="命令面板"
-            title={`命令面板（${commandShortcut}）`}
+            aria-label={t("命令面板")}
+            title={t("命令面板（{shortcut}）", { shortcut: commandShortcut })}
             aria-haspopup="dialog"
             aria-keyshortcuts={isDarwin ? "Meta+K" : "Control+K"}
             disabled={loading || blockingContextOpen}
           >
             <MagnifyingGlass size={15} />
-            <span className="top-action-label">命令</span>
+            <span className="top-action-label">{t("命令")}</span>
           </button>
           <button
             type="button"
             className="toolbar-button"
-            aria-label="恢复"
-            title="恢复"
+            aria-label={t("恢复")}
+            title={t("恢复")}
             disabled={!repo || loading}
             onClick={openRecovery}
           >
             <ArrowCounterClockwise size={15} />
-            <span className="top-action-label">恢复</span>
+            <span className="top-action-label">{t("恢复")}</span>
           </button>
           {/* 索引里有未合并项时才出现：切回工作区并聚焦第一个冲突文件。 */}
           {merge.conflicts.unmergedCount > 0 && (
             <button
               type="button"
               className="toolbar-button conflict-entry"
-              aria-label="处理冲突文件"
-              title="查看并解决冲突文件"
+              aria-label={t("处理冲突文件")}
+              title={t("查看并解决冲突文件")}
               disabled={loading}
               onClick={openConflicts}
             >
               <WarningCircle size={15} />
-              <span className="top-action-label">冲突</span>
+              <span className="top-action-label">{t("冲突")}</span>
             </button>
           )}
           <span className="topbar-divider" aria-hidden="true" />
           <div className="open-repository">
-            <button type="button" className="secondary-button" onClick={chooseRepo} aria-label="打开仓库" title="打开仓库" disabled={loading}>
+            <button type="button" className="secondary-button" onClick={chooseRepo} aria-label={t("打开仓库")} title={t("打开仓库")} disabled={loading}>
               <FolderOpen size={15} />
-              <span className="top-action-label">打开仓库</span>
+              <span className="top-action-label">{t("打开仓库")}</span>
             </button>
             <RecentRepositoriesMenu
               repositories={recentRepositories}
@@ -1397,23 +1401,23 @@ export function App() {
             type="button"
             className="secondary-button"
             onClick={clone.start}
-            aria-label="克隆仓库"
-            title="从远程地址克隆仓库"
+            aria-label={t("克隆仓库")}
+            title={t("从远程地址克隆仓库")}
             disabled={loading}
           >
             <CloudArrowDown size={15} />
-            <span className="top-action-label">克隆</span>
+            <span className="top-action-label">{t("克隆")}</span>
           </button>
           <button
             type="button"
             className="secondary-button"
-            aria-label="获取远程更新（先查看计划）"
-            title="联网拉取远程更新（先生成计划，不会立即执行）"
+            aria-label={t("获取远程更新（先查看计划）")}
+            title={t("联网拉取远程更新（先生成计划，不会立即执行）")}
             disabled={!repo || loading || !remote?.remotes?.length}
             onClick={fetchRemote}
           >
             <ArrowClockwise size={15} />
-            <span className="top-action-label">获取…</span>
+            <span className="top-action-label">{t("获取…")}</span>
           </button>
         </div>
       </header>
@@ -1434,26 +1438,26 @@ export function App() {
           ) : (
             <WarningCircle size={15} weight="fill" />
           )}
-          <span>{workspaceBanner.text}</span>
+          <span>{t(workspaceBanner.text)}</span>
           {!operationBanner && (
             <>
               <button
                 type="button"
                 className="app-notice-pin"
                 aria-pressed={Boolean(notice?.pinned)}
-                title={notice?.pinned ? "取消钉住：恢复自动收起" : `钉住提示：不再自动收起（默认 ${AUTO_DISMISS_MS / 1000} 秒后收起）`}
+                title={notice?.pinned ? t("取消钉住：恢复自动收起") : t("钉住提示：不再自动收起（默认 {seconds} 秒后收起）", { seconds: AUTO_DISMISS_MS / 1000 })}
                 onClick={() => setNotice((current) => (current ? { ...current, pinned: !current.pinned } : current))}
               >
-                {notice?.pinned ? "已钉住" : "钉住"}
+                {notice?.pinned ? t("已钉住") : t("钉住")}
               </button>
-              <button type="button" className="app-notice-dismiss" onClick={() => setNotice(null)} aria-label="关闭提示">×</button>
+              <button type="button" className="app-notice-dismiss" onClick={() => setNotice(null)} aria-label={t("关闭提示")}>×</button>
             </>
           )}
         </div>
       )}
       {historyMode ? <div ref={workspaceRef} id="workspace-main" className="workspace history-workspace" style={{ "--left-panel-width": `${panelWidths.left}px`, "--right-panel-width": `${panelWidths.right}px` }} tabIndex="-1">
         <aside className="status-panel">
-          <div className="panel-heading"><h2>历史审查</h2></div>
+          <div className="panel-heading"><h2>{t("历史审查")}</h2></div>
           <HistoryFilters
             draft={historyDraft}
             branches={branches}
@@ -1477,41 +1481,41 @@ export function App() {
             onSelect={selectHistoryRef}
           />
           <section className="branch-list compare-panel">
-            <div className="section-label"><span>双提交比较</span></div>
+            <div className="section-label"><span>{t("双提交比较")}</span></div>
             <p className="selection-line">
-              基准 {historyCompare.base ? (
+              {t("基准")} {historyCompare.base ? (
                 <>
                   <code>{historyCompare.base.shortHash}</code>
                   <span className="selection-subject" title={historyCompare.base.subject}>{historyCompare.base.subject}</span>
                 </>
-              ) : "未选择"}
+              ) : t("未选择")}
             </p>
             <p className="selection-line">
-              对比 {historyCompare.target ? (
+              {t("对比")} {historyCompare.target ? (
                 <>
                   <code>{historyCompare.target.shortHash}</code>
                   <span className="selection-subject" title={historyCompare.target.subject}>{historyCompare.target.subject}</span>
                 </>
-              ) : "未选择"}
+              ) : t("未选择")}
             </p>
             {historyCompare.base && historyCompare.target && (
               <>
                 <p className="compare-direction">
-                  比较方向：<code>{historyCompare.base.shortHash}</code> → <code>{historyCompare.target.shortHash}</code>（基准 → 对比）
+                  {t("比较方向：")}<code>{historyCompare.base.shortHash}</code> → <code>{historyCompare.target.shortHash}</code>{t("（基准 → 对比）")}
                 </p>
                 <div className="compare-actions">
                   <button
                     type="button"
                     className="secondary-action"
-                    aria-label="交换基准提交与对比提交"
-                    title="交换基准提交与对比提交"
+                    aria-label={t("交换基准提交与对比提交")}
+                    title={t("交换基准提交与对比提交")}
                     onClick={swapCompare}
                   >
                     <ArrowsLeftRight size={14} aria-hidden="true" />
-                    交换
+                    {t("交换")}
                   </button>
                   <button type="button" className="secondary-action" onClick={readCompare} disabled={loading}>
-                    读取比较
+                    {t("读取比较")}
                   </button>
                 </div>
               </>
@@ -1520,11 +1524,11 @@ export function App() {
               <button
                 type="button"
                 className="text-action"
-                aria-label="清除比较选择"
-                title="清除比较选择"
+                aria-label={t("清除比较选择")}
+                title={t("清除比较选择")}
                 onClick={clearCompare}
               >
-                清除比较选择
+                {t("清除比较选择")}
               </button>
             )}
           </section>
@@ -1533,28 +1537,29 @@ export function App() {
         <section className="main-panel">
           <div className="main-toolbar">
             <div>
-              <h2>{historyTitle}</h2>
+              <h2>{t(historyTitle)}</h2>
+              {/* 副标题已由 hook 只翻译模板；路径、提交标题与 SHA 原样显示。 */}
               <span title={historySubtitle}>{historySubtitle}</span>
             </div>
             {historyResult?.path && (
               <button
                 type="button"
                 className="secondary-action"
-                aria-label="在编辑器中打开当前文件"
-                title={`在${editor.availability?.[editor.editor.kind]?.label || "编辑器"}中打开当前文件`}
+                aria-label={t("在编辑器中打开当前文件")}
+                title={`在${editor.availability?.[editor.editor.kind]?.label || t("编辑器")}中打开当前文件`}
                 onClick={openHistoryInEditor}
                 disabled={editorOpening}
               >
                 <ArrowSquareOut size={14} aria-hidden="true" />
-                打开
+                {t("打开")}
               </button>
             )}
             {historyResult?.record && (
               <button
                 type="button"
                 className="icon-button"
-                aria-label="复制真实 Git 命令"
-                title="复制真实 Git 命令"
+                aria-label={t("复制真实 Git 命令")}
+                title={t("复制真实 Git 命令")}
                 onClick={() => navigator.clipboard?.writeText(historyResult.record?.displayCommand || "")}
               >
                 <Copy size={15} aria-hidden="true" />
@@ -1564,15 +1569,15 @@ export function App() {
               <button
                 type="button"
                 className="secondary-action"
-                aria-label="返回提交列表"
-                title="返回提交列表"
+                aria-label={t("返回提交列表")}
+                title={t("返回提交列表")}
                 onClick={dismissResult}
               >
-                返回列表
+                {t("返回列表")}
               </button>
             )}
           </div>
-          <div className="main-content"><div className="history-notice" role="status" aria-live="polite">{historyNotice}</div>
+          <div className="main-content"><div className="history-notice" role="status" aria-live="polite">{t(historyNotice)}</div>
             <div className="history-view">
               {historyResult ? (
                 <HistoryResult result={historyResult} onBack={dismissResult} />
@@ -1589,7 +1594,7 @@ export function App() {
                         shortcut={historySearchShortcut}
                         loading={loading}
                       />
-                      {historyApplied && <p className="history-filter-summary" aria-live="polite">已应用：{historyApplied.keyword && <code>关键词：{historyApplied.keyword}</code>}{historyApplied.author && <code>作者：{historyApplied.author}</code>}{historyApplied.branch && <code>分支：{historyApplied.branch}</code>}{historyApplied.filePath && <code>文件：{historyApplied.filePath}</code>}</p>}
+                      {historyApplied && <p className="history-filter-summary" aria-live="polite">{t("已应用：")}{historyApplied.keyword && <code>{t("关键词：")}{historyApplied.keyword}</code>}{historyApplied.author && <code>{t("作者：")}{historyApplied.author}</code>}{historyApplied.branch && <code>{t("分支：")}{historyApplied.branch}</code>}{historyApplied.filePath && <code>{t("文件：")}{historyApplied.filePath}</code>}</p>}
                     </>
                   )}
                   <div className="commit-list">
@@ -1603,13 +1608,13 @@ export function App() {
                     )}
                     {selectedOutsideList && !historyFile && (
                       <div className="history-selection-note" role="status">
-                        当前选中的提交不在本页 {commits.length} 条历史中；右侧详情来自按完整 ID 的只读读取。
+                        {t("当前选中的提交不在本页 {count} 条历史中；右侧详情来自按完整 ID 的只读读取。", { count: commits.length })}
                       </div>
                     )}
                     {!repo ? (
-                      <div className="history-empty"><p>打开仓库后可查看提交历史。</p></div>
+                      <div className="history-empty"><p>{t("打开仓库后可查看提交历史。")}</p></div>
                     ) : loading && !commits.length && !historyFile ? (
-                      <div className="history-empty"><p>正在读取提交历史…</p></div>
+                      <div className="history-empty"><p>{t("正在读取提交历史…")}</p></div>
                     ) : historyFile ? (
                       (historyFile.entries || []).length ? (
                         historyFile.entries.map((entry) => (
@@ -1623,21 +1628,21 @@ export function App() {
                         ))
                       ) : (
                         <div className="history-empty">
-                          <p>此文件没有可读取的历史提交。</p>
-                          {historyFile.reason && <span>{historyFile.reason}</span>}
+                          <p>{t("此文件没有可读取的历史提交。")}</p>
+                          {historyFile.reason && <span>{t(historyFile.reason)}</span>}
                         </div>
                       )
                     ) : !commits.length && historyApplied ? (
                       <div className="history-empty">
                         <MagnifyingGlass size={22} aria-hidden="true" />
-                        <p>当前筛选条件下没有匹配的提交。</p>
-                        <span>可以调整条件后再次应用，或重置筛选查看最近提交。</span>
+                        <p>{t("当前筛选条件下没有匹配的提交。")}</p>
+                        <span>{t("可以调整条件后再次应用，或重置筛选查看最近提交。")}</span>
                         <button type="button" className="secondary-action" onClick={() => applyHistoryFilters(undefined, true)} disabled={loading}>
-                          重置筛选
+                          {t("重置筛选")}
                         </button>
                       </div>
                     ) : commitsReason ? (
-                      <div className="history-empty"><p>{commitsReason}</p></div>
+                      <div className="history-empty"><p>{t(commitsReason)}</p></div>
                     ) : (
                       commits.map((commit) => (
                         <CommitRow
@@ -1671,25 +1676,25 @@ export function App() {
         <aside className="context-panel">
           {historyFile ? (
             <div className="inspector-flow">
-              <div className="inspector-heading"><span>文件历史</span><h2 title={historyFile.path}>{historyFile.path}</h2></div>
-              <p className="inspector-copy">点击左侧列表中的提交，可查看该文件在对应提交中的真实 Diff。</p>
+              <div className="inspector-heading"><span>{t("文件历史")}</span><h2 title={historyFile.path}>{historyFile.path}</h2></div>
+              <p className="inspector-copy">{t("点击左侧列表中的提交，可查看该文件在对应提交中的真实 Diff。")}</p>
               <button type="button" className="text-action" onClick={dismissResult}>
-                返回提交详情
+                {t("返回提交详情")}
               </button>
             </div>
           ) : historySelected ? (
             <div className="inspector-flow">
-              <div className="inspector-heading"><span>提交详情</span><h2 title={detailSubject}>{detailSubject}</h2></div>
+              <div className="inspector-heading"><span>{t("提交详情")}</span><h2 title={detailSubject}>{detailSubject}</h2></div>
               <dl className="file-facts">
                 <div>
-                  <dt>完整 SHA</dt>
+                  <dt>{t("完整 SHA")}</dt>
                   <dd>
                     <code title={historySelected.hash}>{historySelected.hash}</code>
-                    <CopyButton value={historySelected.hash} label="复制完整 SHA" />
+                    <CopyButton value={historySelected.hash} label={t("复制完整 SHA")} />
                   </dd>
                 </div>
                 <div>
-                  <dt>父提交</dt>
+                  <dt>{t("父提交")}</dt>
                   <dd className="parent-list">
                     {historySelected.parents?.length ? (
                       historySelected.parents.map((parent) => (
@@ -1697,48 +1702,48 @@ export function App() {
                           type="button"
                           className="parent-link"
                           key={parent}
-                          title={`查看父提交 ${parent}`}
-                          aria-label={`查看父提交 ${parent}`}
+                          title={t("查看父提交 {hash}", { hash: parent })}
+                          aria-label={t("查看父提交 {hash}", { hash: parent })}
                           onClick={() => viewParentCommit(parent)}
                         >
                           <code>{parent.slice(0, 7)}</code>
                         </button>
                       ))
                     ) : (
-                      <span className="initial-commit">初始提交（没有父提交）</span>
+                      <span className="initial-commit">{t("初始提交（没有父提交）")}</span>
                     )}
                   </dd>
                 </div>
                 <div>
-                  <dt>作者</dt>
+                  <dt>{t("作者")}</dt>
                   <dd title={detailAuthor}>{detailAuthor || "—"}</dd>
                 </div>
                 <div>
-                  <dt>邮箱</dt>
+                  <dt>{t("邮箱")}</dt>
                   <dd title={detailEmail}>{detailEmail || "—"}</dd>
                 </div>
                 <div>
-                  <dt>时间</dt>
+                  <dt>{t("时间")}</dt>
                   <dd className="commit-time">
                     <span>{relativeTime(detailTime)}</span>
                     <span className="full-time" title={fullLocalTime(detailTime)}>{fullLocalTime(detailTime)}</span>
                   </dd>
                 </div>
               </dl>
-              <div className="commit-stats" aria-label="变更统计">
-                <span className="stat-chip">变更文件 {historyDetail?.filesChanged ?? 0}</span>
-                <span className="stat-chip added">新增 +{historyDetail?.insertions ?? 0}</span>
-                <span className="stat-chip deleted">删除 −{historyDetail?.deletions ?? 0}</span>
+              <div className="commit-stats" aria-label={t("变更统计")}>
+                <span className="stat-chip">{(historyDetail?.filesChanged ?? 0) === 1 ? t("变更文件 1") : t("变更文件 {count}", { count: historyDetail?.filesChanged ?? 0 })}</span>
+                <span className="stat-chip added">{t("新增 +{count}", { count: historyDetail?.insertions ?? 0 })}</span>
+                <span className="stat-chip deleted">{t("删除 −{count}", { count: historyDetail?.deletions ?? 0 })}</span>
               </div>
               <div className="commit-message-block">
-                <span className="section-label">完整提交说明</span>
+                <span className="section-label">{t("完整提交说明")}</span>
                 <pre className="commit-message">{historyDetail?.message || detailSubject}</pre>
               </div>
               <button type="button" className="secondary-button" onClick={readHistoryDiff} disabled={loading}>
-                查看完整 Diff
+                {t("查看完整 Diff")}
               </button>
               <section className="history-files">
-                <h3>改动文件</h3>
+                <h3>{t("改动文件")}</h3>
                 {historyDetail?.changedFiles?.length ? (
                   historyDetail.changedFiles.map((file) => {
                     const kind = changeOf(file.status);
@@ -1747,20 +1752,20 @@ export function App() {
                         <button
                           type="button"
                           className="history-file"
-                          title={`查看 ${file.path} 在此提交中的 Diff`}
+                          title={t("查看 {path} 在此提交中的 Diff", { path: file.path })}
                           onClick={() => openCommitFileDiff(file)}
                           disabled={loading}
                         >
                           <span className={`file-kind-tag ${kind}`}>
-                            {changeKindLetter[kind]} {titleFor[kind]}
+                            {changeKindLetter[kind]} {t(titleFor[kind])}
                           </span>
                           <code>{file.path}</code>
                         </button>
                         <button
                           type="button"
                           className="icon-button"
-                          aria-label={`查看 ${file.path} 的文件历史`}
-                          title={`查看 ${file.path} 的文件历史`}
+                          aria-label={t("查看 {path} 的文件历史", { path: file.path })}
+                          title={t("查看 {path} 的文件历史", { path: file.path })}
                           onClick={() => openFileHistory(file.path)}
                           disabled={loading}
                         >
@@ -1770,21 +1775,21 @@ export function App() {
                     );
                   })
                 ) : (
-                  <p className="inspector-copy">{loading ? "正在读取改动文件…" : "没有读取到改动文件。"}</p>
+                  <p className="inspector-copy">{loading ? t("正在读取改动文件…") : t("没有读取到改动文件。")}</p>
                 )}
               </section>
             </div>
           ) : (
             <div className="inspector-flow">
-              <h2>选择一个提交</h2>
-              <p className="inspector-copy">这是只读审阅，不会切换分支或改写工作区。选中提交后可查看详情、文件 Diff，并可将两个提交加入比较。</p>
+              <h2>{t("选择一个提交")}</h2>
+              <p className="inspector-copy">{t("这是只读审阅，不会切换分支或改写工作区。选中提交后可查看详情、文件 Diff，并可将两个提交加入比较。")}</p>
             </div>
           )}
         </aside>
       </div> : <div ref={workspaceRef} id="workspace-main" className="workspace" style={{ "--left-panel-width": `${panelWidths.left}px`, "--right-panel-width": `${panelWidths.right}px` }} tabIndex="-1">
         <aside className="status-panel">
           <div className="panel-heading">
-            <h2>工作区</h2>
+            <h2>{t("工作区")}</h2>
           </div>
           {repo ? (
             <>
@@ -1801,9 +1806,9 @@ export function App() {
                 onAbort={merge.requestAbort}
               />
               <FileSection
-                title="未暂存改动"
+                title={t("未暂存改动")}
                 files={unstaged}
-                emptyText={state.files.length ? "没有未暂存的改动。" : "工作区干净，没有待暂存的改动。"}
+                emptyText={t(state.files.length ? "没有未暂存的改动。" : "工作区干净，没有待暂存的改动。")}
                 selected={selected}
                 onSelect={loadDiff}
                 onStage={(file) => operate("stage", { path: file.path })}
@@ -1829,9 +1834,9 @@ export function App() {
                 busy={loading}
               />
               <FileSection
-                title="已暂存改动"
+                title={t("已暂存改动")}
                 files={staged}
-                emptyText="没有已暂存的改动。"
+                emptyText={t("没有已暂存的改动。")}
                 selected={selected}
                 onSelect={loadDiff}
                 onStage={(file) => operate("unstage", { path: file.path })}
@@ -1840,12 +1845,12 @@ export function App() {
               {!state.files.length && (
                 <div className="clean-state">
                   <CheckCircle size={17} weight="fill" />
-                  工作区干净，没有待暂存的改动。
+                  {t("工作区干净，没有待暂存的改动。")}
                 </div>
               )}
               <section className="branch-list">
                 <div className="section-label">
-                  <span>本地分支</span>
+                  <span>{t("本地分支")}</span>
                   <b>{branches.length}</b>
                 </div>
                 {branches.map((branch) => {
@@ -1861,14 +1866,14 @@ export function App() {
                       >
                         <GitBranch size={14} />
                         <code>{branchName(branch)}</code>
-                        {current && <span>当前</span>}
+                        {current && <span>{t("当前")}</span>}
                       </button>
                       {!current && (
                         <button
                           type="button"
                           className="branch-delete"
-                          aria-label={`删除已合并分支 ${branchName(branch)}`}
-                          title="删除已合并分支"
+                          aria-label={t("删除已合并分支 {branch}", { branch: branchName(branch) })}
+                          title={t("删除已合并分支")}
                           onClick={() =>
                             requestDeleteMergedBranch(branchName(branch))
                           }
@@ -1886,8 +1891,8 @@ export function App() {
                     autoComplete="off"
                     value={newBranch}
                     onChange={(event) => setNewBranch(event.target.value)}
-                    placeholder="新分支名称"
-                    aria-label="新分支名称"
+                    placeholder={t("新分支名称")}
+                    aria-label={t("新分支名称")}
                   />
                   <button
                     type="button"
@@ -1895,7 +1900,7 @@ export function App() {
                     disabled={!newBranch.trim() || loading}
                     onClick={() => requestSwitch(newBranch, true)}
                   >
-                    创建
+                    {t("创建")}
                   </button>
                 </div>
               </section>
@@ -1911,20 +1916,20 @@ export function App() {
                 onRefresh={stash.refresh}
               />
               {/* 合并是仓库级动作，与「创建分支」同处左栏：省略号表示只生成计划。 */}
-              <section className="merge-entry" aria-label="合并">
+              <section className="merge-entry" aria-label={t("合并")}>
                 <div className="section-label">
-                  <span>合并</span>
+                  <span>{t("合并")}</span>
                 </div>
                 <button
                   type="button"
                   className="secondary-action merge-action"
-                  aria-label="合并分支"
-                  title="合并分支（先查看计划，不会立即执行）"
+                  aria-label={t("合并分支")}
+                  title={t("合并分支（先查看计划，不会立即执行）")}
                   disabled={loading}
                   onClick={merge.startMerge}
                 >
                   <GitMerge size={15} aria-hidden="true" />
-                  合并…
+                  {t("合并分支…")}
                 </button>
               </section>
               <SidebarRemote
@@ -1945,15 +1950,15 @@ export function App() {
           ) : (
             <div className="empty-repo">
               <FolderOpen size={24} />
-              <p>打开本地 Git 仓库</p>
-              <span>查看改动、历史与真实命令记录。</span>
+              <p>{t("打开本地 Git 仓库")}</p>
+              <span>{t("查看改动、历史与真实命令记录。")}</span>
               <button
                 type="button"
                 className="primary-button"
                 onClick={chooseRepo}
                 disabled={loading}
               >
-                打开仓库
+                {t("打开仓库")}
               </button>
               <button
                 type="button"
@@ -1962,7 +1967,7 @@ export function App() {
                 disabled={loading}
               >
                 <CloudArrowDown size={15} />
-                克隆仓库
+                {t("克隆仓库")}
               </button>
             </div>
           )}
@@ -1972,16 +1977,16 @@ export function App() {
           {/* 中央只保留一条标题：面包屑承载路径，右侧是「未暂存 / 已暂存差异」与文件状态。
               「文件差异」作为可访问标题保留给读屏，不再重复显示在视觉层。 */}
           <div className="main-toolbar diff-title">
-            <h2 className="visually-hidden">文件差异</h2>
+            <h2 className="visually-hidden">{t("文件差异")}</h2>
             {selected ? (
               <>
                 <PathBreadcrumb path={selected.path} className="diff-title-path" />
                 <div className="diff-title-meta">
                   <span className={selected.area === "staged" ? "staged-diff-label" : ""}>
-                    {selected.area === "staged" ? "已暂存差异" : "未暂存差异"}
+                    {selected.area === "staged" ? t("已暂存差异") : t("未暂存差异")}
                   </span>
                   <span className={`file-kind ${selected.status}`}>
-                    {titleFor[selected.status]}
+                    {t(titleFor[selected.status])}
                   </span>
                 </div>
                 <button
@@ -1989,22 +1994,22 @@ export function App() {
                   className="secondary-action diff-open-button"
                   onClick={() => openSelectedInEditor()}
                   disabled={editorOpening}
-                  title={`在${editor.availability?.[editor.editor.kind]?.label || "编辑器"}中打开当前文件`}
-                  aria-label="在编辑器中打开当前文件"
+                  title={`在${editor.availability?.[editor.editor.kind]?.label || t("编辑器")}中打开当前文件`}
+                  aria-label={t("在编辑器中打开当前文件")}
                 >
                   <ArrowSquareOut size={14} aria-hidden="true" />
-                  打开
+                  {t("打开")}
                 </button>
               </>
             ) : (
-              <span className="diff-title-empty">未选择文件</span>
+              <span className="diff-title-empty">{t("未选择文件")}</span>
             )}
           </div>
           {selected ? (
             <div className="diff-view">
               {diffMessage ? (
                 <div className="diff-empty" role="status" aria-live="polite">
-                  <p>{diffMessage}</p>
+                  <p>{t(diffMessage)}</p>
                 </div>
               ) : (
                 <DiffContent diff={diff} titlePath={selected.path} hunkActions={hunkActions} onOpenLine={editor.supportsLine ? openSelectedInEditor : null} />
@@ -2046,10 +2051,15 @@ export function App() {
       )}
       {settingsOpen && (
         <SettingsDialog
+          language={language.language}
           appearance={appearance.appearance}
           saving={appearance.saving}
+          languageSaving={language.saving}
           error={appearance.error}
+          languageError={language.error}
+          onLanguageChange={language.update}
           onChange={appearance.update}
+          onLanguageReset={language.reset}
           onReset={appearance.reset}
           editor={editor.editor}
           editorAvailability={editor.availability}
@@ -2077,6 +2087,7 @@ export function App() {
         />
       )}
     </main>
+    </I18nProvider>
   );
 }
 

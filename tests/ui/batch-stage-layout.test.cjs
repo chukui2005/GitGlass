@@ -17,7 +17,7 @@ function readLayout() {
 describe('工作台布局（真实 Electron：1024 / 1280 / 1440）', () => {
   it('renders checkboxes only in the unstaged section in the source structure', () => {
     // 已暂存区不允许出现复选框：结构断言守卫。
-    const stagedBlock = source.split('title="已暂存改动"')[1] || ''
+    const stagedBlock = source.split('title={t("已暂存改动")}')[1] || ''
     expect(stagedBlock.slice(0, stagedBlock.indexOf('/>'))).not.toContain('stage-check')
     expect(styles).toContain('.stage-check{flex:none')
     expect(styles).toContain('.batch-toolbar{display:grid')
@@ -109,8 +109,11 @@ describe('工作台布局（真实 Electron：1024 / 1280 / 1440）', () => {
 
   it('keeps the toolbar and right-panel copy free of duplicated path lines in the markup', () => {
     // 中央不再有第二行完整路径：「文件差异」标题由可访问的 h2 承载。
+    // 文案已国际化：这里守 className 与「标题只出现一次」的结构契约，
+    // 可访问名称「文件差异」由 tests/ui/workbench-structure.test.mjs 真渲染断言。
     expect(source).toContain('className="main-toolbar diff-title"')
-    expect(source).toContain('<h2 className="visually-hidden">文件差异</h2>')
+    expect(source).toContain('<h2 className="visually-hidden">{t("文件差异")}</h2>')
+    expect((source.match(/visually-hidden/g) || []).length).toBe(1)
     expect(source).not.toContain('className="diff-meta"')
     // 右栏两段共用同一个细线分隔规则，而不是各自画边框。
     expect(panels).toContain('className="inspector-flow commit-panel"')

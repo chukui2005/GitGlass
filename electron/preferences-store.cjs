@@ -8,12 +8,14 @@ const path = require('node:path')
 // Schema (0.6.12):
 //   { "appearance": { "theme": "light" | "dark" | "system",
 //                     "accent": "blue" | "teal" | "violet" },
+//     "language":   { "locale": "zh-CN" | "en-US" | "system" },
 //     "editor": { "kind": "system" | "vscode" | "idea" | "custom",
 //                 "path": "" }}
 //
 // Loading is fault tolerant per group and per field: a missing or damaged file,
 // an unknown value, or a damaged sibling group falls back to that group's default
-// while keeping every other valid group. Writing is all-or-nothing and atomic.
+// while keeping every other valid group. Writing is all-or-nothing and atomic,
+// and replaces only the group being saved.
 const MAX_FILE_BYTES = 64 * 1024
 // Windows paths are limited to 32,767 characters by the platform. Keeping the
 // stored value under that limit also keeps the preferences file bounded.
@@ -25,17 +27,23 @@ const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
  * @typedef {'light' | 'dark' | 'system'} AppearanceTheme
  * @typedef {'blue' | 'teal' | 'violet'} AppearanceAccent
  * @typedef {{ theme: AppearanceTheme, accent: AppearanceAccent }} Appearance
+ * @typedef {'zh-CN' | 'en-US' | 'system'} LanguageLocale
+ * @typedef {{ locale: LanguageLocale }} Language
  * @typedef {'system' | 'vscode' | 'idea' | 'custom'} EditorKind
  * @typedef {{ kind: EditorKind, path: string }} EditorPreference
- * @typedef {Record<string, unknown> & { appearance: Appearance, editor: EditorPreference }} PreferencesValue
+ * @typedef {Record<string, unknown> & { appearance: Appearance, language: Language, editor: EditorPreference }} PreferencesValue
  */
 
 /** @type {Appearance} */
 const DEFAULT_APPEARANCE = Object.freeze({ theme: 'light', accent: 'blue' })
+/** @type {Language} */
+const DEFAULT_LANGUAGE = Object.freeze({ locale: 'zh-CN' })
 /** @type {readonly AppearanceTheme[]} */
 const APPEARANCE_THEMES = Object.freeze(['light', 'dark', 'system'])
 /** @type {readonly AppearanceAccent[]} */
 const APPEARANCE_ACCENTS = Object.freeze(['blue', 'teal', 'violet'])
+/** @type {readonly LanguageLocale[]} */
+const LANGUAGE_LOCALES = Object.freeze(['zh-CN', 'en-US', 'system'])
 
 /** @type {EditorPreference} */
 const DEFAULT_EDITOR = Object.freeze({ kind: 'system', path: '' })
@@ -92,6 +100,14 @@ function isAbsoluteEditorPath(value) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {value is LanguageLocale}
+ */
+function isLanguageLocale(value) {
+  return typeof value === 'string' && LANGUAGE_LOCALES.some((locale) => locale === value)
+}
+
+/**
  * Read an appearance object from disk, falling back one field at a time.
  * Unknown keys are ignored; only the two fields this version owns are kept.
  *
@@ -122,6 +138,21 @@ function normalizeStoredEditor(value) {
   // A path only belongs to the custom choice. A stale path next to a built-in
   // choice must not be interpreted as an executable to run.
   return { kind: value.kind, path: '' }
+}
+
+/**
+ * Read a language group from disk. The group owns exactly one field; an
+ * unknown key or value falls back to the default locale without touching the
+ * appearance or editor groups.
+ *
+ * @param {unknown} value
+ * @returns {Language}
+ */
+function normalizeStoredLanguage(value) {
+  const language = isPlainObject(value) ? value : /** @type {Record<string, unknown>} */ ({})
+  return {
+    locale: isLanguageLocale(language.locale) ? language.locale : DEFAULT_LANGUAGE.locale,
+  }
 }
 
 /**
@@ -189,6 +220,31 @@ function parseEditorUpdate(value) {
   return { ok: true, editor: { kind: 'custom', path: value.path } }
 }
 
+/**
+ * Validate a complete language update from the renderer. The language group is
+ * deliberately strict: a string shortcut, a nested locale, unknown keys,
+ * missing fields and unsupported values are all rejected instead of coerced.
+ *
+ * @param {unknown} value
+ * @returns {{ ok: true, language: Language } | { ok: false, reason: string }}
+ */
+function parseLanguageUpdate(value) {
+  if (!isPlainObject(value)) {
+    return { ok: false, reason: '语言设置必须是包含 locale 的对象。' }
+  }
+  const keys = Object.keys(value)
+  if (keys.some((key) => key !== 'locale')) {
+    return { ok: false, reason: '语言设置包含未知字段，未保存。' }
+  }
+  if (!Object.prototype.hasOwnProperty.call(value, 'locale')) {
+    return { ok: false, reason: '语言设置必须包含 locale。' }
+  }
+  if (!isLanguageLocale(value.locale)) {
+    return { ok: false, reason: '界面语言只能是简体中文、English 或跟随系统。' }
+  }
+  return { ok: true, language: { locale: value.locale } }
+}
+
 class PreferencesStore {
   /** @param {string} file absolute path under Electron's userData directory */
   constructor(file) {
@@ -198,7 +254,11 @@ class PreferencesStore {
 
   /** @returns {PreferencesValue} */
   load() {
-    const defaults = () => ({ appearance: { ...DEFAULT_APPEARANCE }, editor: { ...DEFAULT_EDITOR } })
+    const defaults = () => ({
+      appearance: { ...DEFAULT_APPEARANCE },
+      language: { ...DEFAULT_LANGUAGE },
+      editor: { ...DEFAULT_EDITOR },
+    })
     try {
       if (fs.statSync(this.file).size > MAX_FILE_BYTES) {
         return defaults()
@@ -208,16 +268,16 @@ class PreferencesStore {
         return defaults()
       }
       // Keep sibling preference groups written by newer builds. This version
-      // does not understand them, but saving either owned group must not erase
-      // them.
+      // does not understand them, but saving one owned group must not erase them.
       /** @type {Record<string, unknown>} */
       const siblings = {}
       for (const [key, value] of Object.entries(saved)) {
-        if (key !== 'appearance' && key !== 'editor') siblings[key] = value
+        if (key !== 'appearance' && key !== 'language' && key !== 'editor') siblings[key] = value
       }
       return {
         ...siblings,
         appearance: normalizeStoredAppearance(saved.appearance),
+        language: normalizeStoredLanguage(saved.language),
         editor: normalizeStoredEditor(saved.editor),
       }
     } catch {
@@ -242,8 +302,8 @@ class PreferencesStore {
   }
 
   /**
-   * Persist a complete editor group. Only `editor` is replaced; appearance and
-   * any sibling groups written by another build survive.
+   * Persist a complete editor group. Only `editor` is replaced; appearance,
+   * language and any sibling groups written by another build survive.
    *
    * @param {EditorPreference} editor
    * @returns {EditorPreference}
@@ -256,14 +316,38 @@ class PreferencesStore {
   }
 
   /**
-   * @param {'appearance' | 'editor'} group
-   * @param {Appearance | EditorPreference} value
+   * Persist a complete language group. As with appearance, the in-memory value
+   * changes only after the atomic rename succeeds, so a failed write is never
+   * reported as saved and a restart still sees the previous locale.
+   *
+   * @param {Language} language
+   * @returns {Language}
+   */
+  saveLanguage(language) {
+    const parsed = parseLanguageUpdate(language)
+    if (parsed.ok === false) throw new Error(parsed.reason)
+    this.commit('language', parsed.language)
+    return { ...this.value.language }
+  }
+
+  /**
+   * Replace only the named group. Sibling groups (the other two owned groups and
+   * anything written by a newer build) survive every save, in memory and on disk.
+   *
+   * @param {'appearance' | 'language' | 'editor'} group
+   * @param {Appearance | Language | EditorPreference} value
    */
   commit(group, value) {
-    // Replace only this group; sibling groups (language, editor, …) survive
-    // even when written by a newer build this one does not understand.
     /** @type {PreferencesValue} */
     const next = { ...this.value, [group]: { ...value } }
+    this.write(next)
+  }
+
+  /**
+   * @param {PreferencesValue} next
+   * @returns {void}
+   */
+  write(next) {
     const temporary = `${this.file}.tmp`
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true })
@@ -279,14 +363,18 @@ class PreferencesStore {
 
 module.exports = {
   DEFAULT_APPEARANCE,
+  DEFAULT_LANGUAGE,
   APPEARANCE_THEMES,
   APPEARANCE_ACCENTS,
+  LANGUAGE_LOCALES,
   DEFAULT_EDITOR,
   EDITOR_KINDS,
   PreferencesStore,
   normalizeStoredAppearance,
+  normalizeStoredLanguage,
   normalizeStoredEditor,
   parseAppearanceUpdate,
+  parseLanguageUpdate,
   parseEditorUpdate,
   isAbsoluteEditorPath,
 }

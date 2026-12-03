@@ -89,9 +89,16 @@ function buildControlledProgram() {
   controlledProgram = program
 }
 
+// `csc.exe` is a cold-start .NET Framework compiler: on a loaded Windows CI
+// runner a single compile can take well over the 10 s default hook timeout
+// (issue #102). The budget is only about how long the harness may wait for the
+// toolchain; a compile that actually fails still records its concrete reason
+// through `controlledSkipReason` and each dependent case skips with it.
+const CONTROLLED_COMPILE_TIMEOUT_MS = 60_000
+
 beforeAll(() => {
   buildControlledProgram()
-})
+}, CONTROLLED_COMPILE_TIMEOUT_MS)
 
 function tempWorkspace() {
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-editor-integration-'))

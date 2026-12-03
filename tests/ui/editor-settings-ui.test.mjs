@@ -108,6 +108,18 @@ describe('editor settings and open-in-editor (rendered)', () => {
     expect(view.gitglass.setEditor).not.toHaveBeenCalled()
   })
 
+  it('keeps the editor hint short and drops the redundant save footnote', async () => {
+    const view = await renderWorkspace()
+    const dialog = await openSettings(view)
+    const group = within(dialog).getByRole('group', { name: '编辑器' })
+    // 只保留必要提示：哪些选择不会跳行。
+    expect(within(group).getByText('系统默认与手选程序仅打开文件。')).toBeInTheDocument()
+    expect(within(group).queryByText(/VS Code \/ IntelliJ IDEA 在 Diff 行/)).toBeNull()
+    // 保存是即时的，对话框不再用一行常驻小字重复说明。
+    expect(within(dialog).queryByText('设置会立即保存。')).toBeNull()
+    expect(dialog.querySelector('.settings-footer')).toBeNull()
+  })
+
   it('saves VS Code and IntelliJ IDEA as complete editor groups', async () => {
     const view = await renderWorkspace()
     const dialog = await openSettings(view)

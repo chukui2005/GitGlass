@@ -3,6 +3,7 @@
 // 快捷键不会在打开期间穿透到后台。
 import { useEffect, useRef } from "react";
 import { CloudArrowDown, FolderOpen, X } from "@phosphor-icons/react";
+import { t } from "./i18n.js";
 
 /**
  * @param {object} props
@@ -59,14 +60,14 @@ export function CloneRepositoryDialog({
     >
       <div className="clone-heading">
         <div>
-          <span>仓库</span>
-          <h2 id="clone-title">克隆仓库</h2>
+          <span>{t("仓库")}</span>
+          <h2 id="clone-title">{t("克隆仓库")}</h2>
         </div>
         <button
           type="button"
           className="icon-button"
-          aria-label="关闭克隆仓库"
-          title="关闭（Esc）"
+          aria-label={t("关闭克隆仓库")}
+          title={t("关闭（Esc）")}
           disabled={running}
           onClick={close}
         >
@@ -75,13 +76,13 @@ export function CloneRepositoryDialog({
       </div>
       <div className="clone-body">
         <div className="clone-field">
-          <label htmlFor="clone-source">仓库地址</label>
+          <label htmlFor="clone-source">{t("仓库地址")}</label>
           <input
             id="clone-source"
             name="clone-source"
             value={draft.source}
             onChange={(event) => onField("source", event.target.value)}
-            placeholder="https://host/owner/repo.git 或 git@host:owner/repo.git"
+            placeholder={t("https://host/owner/repo.git 或 git@host:owner/repo.git")}
             autoComplete="off"
             spellCheck={false}
             disabled={running}
@@ -89,35 +90,35 @@ export function CloneRepositoryDialog({
           />
         </div>
         <p className="clone-hint">
-          支持 HTTPS 与 SSH 地址，也接受本地仓库路径。含内嵌用户名或令牌的地址会被直接拒绝；认证请使用本机 Git 凭据。
+          {t("支持 HTTPS 与 SSH 地址，也接受本地仓库路径。含内嵌用户名或令牌的地址会被直接拒绝；认证请使用本机 Git 凭据。")}
         </p>
         <div className="clone-field">
-          <label htmlFor="clone-parent">目标位置</label>
+          <label htmlFor="clone-parent">{t("目标位置")}</label>
           <span className="clone-target-row">
             <input
               id="clone-parent"
               name="clone-parent"
               value={draft.parent}
               onChange={(event) => onField("parent", event.target.value)}
-              placeholder="选择一个本地文件夹"
+              placeholder={t("选择一个本地文件夹")}
               autoComplete="off"
               spellCheck={false}
               disabled={running}
             />
             <button type="button" className="secondary-action" onClick={onChooseTarget} disabled={busy}>
               <FolderOpen size={14} aria-hidden="true" />
-              选择目录…
+              {t("选择目录…")}
             </button>
           </span>
         </div>
         <div className="clone-field">
-          <label htmlFor="clone-name">仓库文件夹名（可选）</label>
+          <label htmlFor="clone-name">{t("仓库文件夹名（可选）")}</label>
           <input
             id="clone-name"
             name="clone-name"
             value={draft.name}
             onChange={(event) => onField("name", event.target.value)}
-            placeholder="留空则使用远程仓库名"
+            placeholder={t("留空则使用远程仓库名")}
             autoComplete="off"
             spellCheck={false}
             disabled={running}
@@ -126,41 +127,41 @@ export function CloneRepositoryDialog({
         {ready ? (
           <div className="clone-plan">
             <p className="clone-target-path">
-              最终目录
+              {t("最终目录")}
               <code title={planned.target || ""}>{planned.target}</code>
             </p>
             {planned.existingEmpty && (
-              <p className="clone-hint">该目录已存在但为空，Git 会直接在其中创建工作区。</p>
+              <p className="clone-hint">{t("该目录已存在但为空，Git 会直接在其中创建工作区。")}</p>
             )}
             <div className="planned-command">
-              <span>计划执行（尚未运行）</span>
+              <span>{t("计划执行（尚未运行）")}</span>
               <code>{planned.plan.displayCommand}</code>
             </div>
             <p className="clone-hint">
-              工作目录：<code>{planned.plan.cwd}</code>
+              {t("工作目录：")}<code>{planned.plan.cwd}</code>
             </p>
           </div>
         ) : (
-          <p className="clone-hint">先「预览克隆」核对最终目录与真实命令，再开始执行。</p>
+          <p className="clone-hint">{t("先「预览克隆」核对最终目录与真实命令，再开始执行。")}</p>
         )}
         {error && (
           <p className="clone-error" role="alert">
-            {error}
+            {t(error)}
           </p>
         )}
       </div>
       <div className="clone-footer">
         <button type="button" className="secondary-action" onClick={close} disabled={running}>
-          取消
+          {t("取消")}
         </button>
         {ready ? (
           <button type="button" className="primary-action" onClick={onConfirm} disabled={busy}>
             <CloudArrowDown size={15} aria-hidden="true" />
-            {running ? "正在克隆…" : "开始克隆"}
+            {running ? t("正在克隆…") : t("开始克隆")}
           </button>
         ) : (
           <button type="button" className="primary-action" onClick={onPrepare} disabled={!canPrepare}>
-            预览克隆
+            {t("预览克隆")}
           </button>
         )}
       </div>
