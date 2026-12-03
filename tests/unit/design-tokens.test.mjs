@@ -319,12 +319,14 @@ describe('Design tokens: 顶栏层次', () => {
     expect(topbar).toContain('className="topbar-group top-actions"')
     expect((topbar.match(/className="view-tab"/g) || []).length).toBe(2)
     // 打开仓库 / 获取… 是次按钮（描边），命令 / 恢复是低权重工具条。
-    expect(topbar).toMatch(/className="secondary-button"[^>]*aria-label="打开仓库"/)
-    expect(topbar).toMatch(/className="secondary-button"[^>]*aria-label="获取远程更新/)
+    // 文案已国际化，源码里是 t("…")；可访问名称本身由真渲染用例
+    // （tests/ui/history-ui-regression.test.mjs、workbench-structure.test.mjs）断言。
+    expect(topbar).toMatch(/className="secondary-button"[^>]*aria-label=\{t\("打开仓库"\)\}/)
+    expect(topbar).toMatch(/className="secondary-button"[^>]*aria-label=\{t\("获取远程更新/)
     expect((topbar.match(/className="toolbar-button"/g) || []).length).toBe(2)
     // 顶栏唯一的实心按钮是「更新」：平时是 30×30 的纯图标按钮，只有下载完成、等待重启时才展开成实心「更新」。
     expect(updates).toMatch(/\$\{ready \? 'primary-button' : 'icon-button'\} update-trigger/)
-    expect(updates).toContain("aria-label={ready ? '更新已就绪' : '检查更新'}")
+    expect(updates).toContain("aria-label={ready ? t('更新已就绪') : t('检查更新')}")
     expect(topbar).not.toContain('primary-button')
     expect(topbar).not.toContain('primary-action')
   })

@@ -1,9 +1,11 @@
+import { t } from "./i18n.js";
+
 function enabled() {
   return { available: true, reason: "" };
 }
 
 function disabled(reason) {
-  return { available: false, reason };
+  return { available: false, reason: t(reason) };
 }
 
 // This model deliberately describes availability only. Command handlers stay in

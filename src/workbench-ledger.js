@@ -1,5 +1,9 @@
-// User-facing Chinese labels. Git commands, paths and SHAs stay verbatim; these
-// map the internal English intents to the wording shown in the ledger UI.
+import { getActiveLanguage, t } from './i18n.js'
+
+// User-facing labels. Git commands, paths and SHAs stay verbatim; these map the
+// internal English intents to the wording shown in the ledger UI. The English
+// UI reuses the internal intent text (it is already human-readable) and only
+// translates the fallback labels.
 const intentText = {
   'Resolve repository root': '定位仓库根目录',
   'Read created commit hash': '读取新提交哈希',
@@ -81,8 +85,10 @@ const intentText = {
 }
 
 export function intentLabel(record) {
-  const mapped = record?.intent ? intentText[record.intent] : ''
-  return mapped || (record?.source === 'background' ? '系统读取' : '用户执行')
+  const known = record?.intent && Object.prototype.hasOwnProperty.call(intentText, record.intent)
+  if (getActiveLanguage() === 'en-US' && known) return record.intent
+  const mapped = known ? intentText[record.intent] : ''
+  return mapped || t(record?.source === 'background' ? '系统读取' : '用户执行')
 }
 
 // 账本“命令结果”的展示层格式化。Git 的结构化格式（如 --pretty=format:%B%x1e%an%x1f%ae）
@@ -107,19 +113,19 @@ export function formatLedgerOutput(value) {
 }
 
 export function recordTypeLabel(source) {
-  return source === 'background' ? '系统读取' : '用户执行'
+  return t(source === 'background' ? '系统读取' : '用户执行')
 }
 
 export function recordStatusLabel(record) {
-  if (!record) return '尚无记录'
+  if (!record) return t('尚无记录')
   // 本地校验拒绝不是一次执行失败的 Git 命令：明确区分，避免误读为已执行。
-  if (record.rejected) return '已拒绝'
-  if (record.ok === false) return '失败'
-  return record.stderr ? '警告' : '成功'
+  if (record.rejected) return t('已拒绝')
+  if (record.ok === false) return t('失败')
+  return record.stderr ? t('警告') : t('成功')
 }
 
 export function glanceSummary(record) {
-  return record ? `最近：${intentLabel(record)} · ${recordStatusLabel(record)}` : '尚无命令记录'
+  return record ? t('最近：{intent} · {status}', { intent: intentLabel(record), status: recordStatusLabel(record) }) : t('尚无命令记录')
 }
 
 // 收起态摘要独立于展开面板的筛选状态：只要有用户操作，折叠条就显示最近一条用户操作；

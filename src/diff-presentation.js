@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+
 const hunkPattern = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: ?(.*))?$/
 
 // Git 在 patch 头里用 C 风格引号包住「不寻常」的路径：中文、引号、控制字符都会这样输出，
@@ -77,19 +79,19 @@ function rawPath(path) {
 // 一个文件只留一行面包屑：改动用路径本身，重命名用「旧 → 新」。
 function breadcrumb(oldPath, newPath) {
   if (oldPath && newPath && oldPath !== newPath) return `${oldPath} → ${newPath}`
-  return newPath || oldPath || '（无路径）'
+  return newPath || oldPath || t('（无路径）')
 }
 
 function metadataRow(line) {
   if (line.startsWith('index ')) return null
-  if (line.startsWith('new file mode ')) return { type: 'metadata', label: '新增文件', content: `权限 ${line.slice(14)}` }
-  if (line.startsWith('deleted file mode ')) return { type: 'metadata', label: '删除文件', content: `权限 ${line.slice(18)}` }
-  if (line.startsWith('old mode ')) return { type: 'metadata', label: '原文件权限', content: line.slice(9) }
-  if (line.startsWith('new mode ')) return { type: 'metadata', label: '新文件权限', content: line.slice(9) }
-  if (line.startsWith('similarity index ')) return { type: 'metadata', label: '内容相似度', content: line.slice(17) }
-  if (/^Binary files .+ differ$/.test(line)) return { type: 'binary', label: '二进制文件差异', content: 'Git 无法生成文本内容' }
-  if (line === '\\ No newline at end of file') return { type: 'metadata', label: '文件提示', content: '文件末尾没有换行符' }
-  return { type: 'metadata', label: 'Git 信息', content: line }
+  if (line.startsWith('new file mode ')) return { type: 'metadata', label: t('新增文件'), content: t('权限 {mode}', { mode: line.slice(14) }) }
+  if (line.startsWith('deleted file mode ')) return { type: 'metadata', label: t('删除文件'), content: t('权限 {mode}', { mode: line.slice(18) }) }
+  if (line.startsWith('old mode ')) return { type: 'metadata', label: t('原文件权限'), content: line.slice(9) }
+  if (line.startsWith('new mode ')) return { type: 'metadata', label: t('新文件权限'), content: line.slice(9) }
+  if (line.startsWith('similarity index ')) return { type: 'metadata', label: t('内容相似度'), content: line.slice(17) }
+  if (/^Binary files .+ differ$/.test(line)) return { type: 'binary', label: t('二进制文件差异'), content: t('Git 无法生成文本内容') }
+  if (line === '\\ No newline at end of file') return { type: 'metadata', label: t('文件提示'), content: t('文件末尾没有换行符') }
+  return { type: 'metadata', label: t('Git 信息'), content: line }
 }
 
 // `diff --git <old> <new>`：两侧都可能带引号（非 ASCII / 含引号的路径），也可能都不带。
@@ -202,7 +204,7 @@ export function presentDiff(diff, options = {}) {
       newLine = Number(newStart)
       const oldEnd = oldLine + Number(oldCount) - 1
       const newEnd = newLine + Number(newCount) - 1
-      rows.push({ type: 'hunk', rawHeader: line, oldLine: null, newLine: null, marker: '…', content: `旧版第 ${oldLine}${oldEnd === oldLine ? '' : `–${oldEnd}`} 行 → 新版第 ${newLine}${newEnd === newLine ? '' : `–${newEnd}`} 行${heading ? ` · ${heading}` : ''}` })
+      rows.push({ type: 'hunk', rawHeader: line, oldLine: null, newLine: null, marker: '…', content: t('旧版第 {oldStart} 行 → 新版第 {newStart} 行{heading}', { oldStart: `${oldLine}${oldEnd === oldLine ? '' : `–${oldEnd}`}`, newStart: `${newLine}${newEnd === newLine ? '' : `–${newEnd}`}`, heading: heading ? ` · ${heading}` : '' }) })
       inHunk = true
       continue
     }

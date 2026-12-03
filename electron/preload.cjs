@@ -113,4 +113,15 @@ contextBridge.exposeInMainWorld('gitglass', {
     ipcRenderer.on('appearance:changed', listener)
     return () => ipcRenderer.removeListener('appearance:changed', listener)
   },
+  // 界面语言（v0.6.12）：独立的读写通道，只传 `{ locale }` 与安全字符串快照。
+  getLanguage: () => ipcRenderer.invoke('language:get'),
+  setLanguage: (language) => ipcRenderer.invoke('language:set', language),
+  onLanguageChanged: (callback) => {
+    const listener = (_event, snapshot) => {
+      if (typeof callback !== 'function' || !snapshot) return
+      callback(snapshot)
+    }
+    ipcRenderer.on('language:changed', listener)
+    return () => ipcRenderer.removeListener('language:changed', listener)
+  },
 })
