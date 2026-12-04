@@ -391,12 +391,26 @@ describe('v0.6.12 cherry-pick protection (real Git)', () => {
     const prepared = await cherry.prepareCherryPick({ commit: topic })
     expect(prepared).toMatchObject({ ok: false, blocked: true, plan: null, preview: null })
     expect(prepared.reason).toContain('未提交的变更')
+    expect(prepared.reason).toContain('移除这些改动')
+    // 已暂存的改动同样不允许：文案不能再建议「暂存后」重试。
+    expect(prepared.reason).not.toContain('暂存后')
     // GitGlass 不会替用户 stash 或清理：文件和 HEAD 都原样保留。
     expect(read(work, 'shared.txt')).toBe('dirty\n')
     expect(read(work, 'untracked.txt')).toBe('untracked\n')
     expect(await rev(work)).toBe(main)
     expect(marker(work, 'CHERRY_PICK_HEAD')).toBe(false)
     expect(commands.history().filter((record) => record.argv[1] === 'cherry-pick')).toHaveLength(0)
+
+    // 只有已暂存改动时也必须拒绝，并且提示同样的「提交或移除」。
+    fs.rmSync(path.join(work, 'untracked.txt'))
+    await git(work, ['add', 'shared.txt'])
+    expect(await status(work)).toBe('M  shared.txt')
+    const stagedOnly = await cherry.prepareCherryPick({ commit: topic })
+    expect(stagedOnly).toMatchObject({ ok: false, blocked: true, plan: null })
+    expect(stagedOnly.reason).toContain('移除这些改动')
+    expect(stagedOnly.reason).not.toContain('暂存后')
+    expect(read(work, 'shared.txt')).toBe('dirty\n')
+    expect(await rev(work)).toBe(main)
   })
 
   it('refuses to plan while the index still has unmerged entries', async () => {
@@ -512,6 +526,137 @@ describe('v0.6.12 cherry-pick protection (real Git)', () => {
     await git(twin, ['cherry-pick', '--no-edit', '--', topic])
     expect(read(twin, 'ignored.txt')).toBe('tracked on topic\n')
     expect(await rev(twin)).not.toBe(main)
+  })
+
+  // 目录重命名：源提交只改了 dir/new，但当前分支把 dir/ 重命名成 newdir/。
+  // git cherry-pick 的目录重命名检测会把新文件写到 newdir/new；只检查源提交路径
+  // 会漏掉这个实际目标路径。
+  async function setupDirectoryRename({ withIgnoredFile = false } = {}) {
+    const work = await initRepo(tempWorkspace())
+    write(work, 'dir/a', 'base\n')
+    write(work, '.gitignore', 'newdir/new\n')
+    write(work, 'keep.txt', 'keep\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    await git(work, ['switch', '-q', '-c', 'topic'])
+    write(work, 'dir/new', 'SOURCE\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'feat: add dir/new'])
+    const topic = await rev(work)
+    await git(work, ['switch', '-q', 'main'])
+    await git(work, ['mv', 'dir', 'newdir'])
+    await git(work, ['commit', '-q', '-m', 'refactor: rename dir to newdir'])
+    const main = await rev(work)
+    if (withIgnoredFile) write(work, 'newdir/new', 'LOCAL\n')
+    return { work, base, topic, main, ...serviceFor(work) }
+  }
+
+  it('blocks a directory-rename target that would overwrite an ignored file', async () => {
+    const { work, topic, main, cherry, commands } = await setupDirectoryRename({ withIgnoredFile: true })
+    // 被忽略文件不出现在 status 里；旧实现只看源路径 dir/new，会放行这次遴选。
+    expect(await status(work)).toBe('')
+    const indexBefore = await git(work, ['ls-files', '-s'])
+
+    const prepared = await cherry.prepareCherryPick({ commit: topic })
+    expect(prepared).toMatchObject({ ok: false, blocked: true, plan: null })
+    expect(prepared.reason).toContain('newdir/new')
+    expect(read(work, 'newdir/new')).toBe('LOCAL\n')
+    expect(await rev(work)).toBe(main)
+    expect(await git(work, ['ls-files', '-s'])).toBe(indexBefore)
+    expect(await status(work)).toBe('')
+    expect(commands.history().filter((record) => record.argv[1] === 'cherry-pick')).toHaveLength(0)
+
+    // 孪生仓库用 Git 默认行为证明实际覆盖路径确实是 newdir/new：文件变成 SOURCE，
+    // 并留下真实的 file location 冲突。
+    const twin = path.join(path.dirname(work), 'twin-dirrename')
+    fs.cpSync(work, twin, { recursive: true })
+    const record = await gitFails(twin, ['cherry-pick', '--no-edit', '--', topic])
+    expect(record.exitCode).toBe(1)
+    expect(read(twin, 'newdir/new')).toBe('SOURCE\n')
+    expect(marker(twin, 'CHERRY_PICK_HEAD')).toBe(true)
+    expect(await status(twin)).toContain('newdir/new')
+  })
+
+  it('allows the preview without an ignored collision and reports the real directory-rename conflict', async () => {
+    const { work, topic, main, cherry } = await setupDirectoryRename()
+    const prepared = await cherry.prepareCherryPick({ commit: topic })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    expect(prepared.preview.filesChanged).toBe(1)
+
+    // 没有同名被忽略文件时不该过度阻止；Git 自己会因为目录重命名产生 file location 冲突。
+    const executed = await cherry.executeCherryPick({ commit: topic }, prepared.plan.operationId)
+    expect(executed).toMatchObject({ ok: false, blocked: false, outcome: 'conflict' })
+    expect(executed.execution.exitCode).toBe(1)
+    expect(read(work, 'newdir/new')).toBe('SOURCE\n')
+    expect(await rev(work)).toBe(main)
+    expect(marker(work, 'CHERRY_PICK_HEAD')).toBe(true)
+    expect(await status(work)).toContain('newdir/new')
+    await git(work, ['cherry-pick', '--abort'])
+    expect(await status(work)).toBe('')
+  })
+
+  it('blocks when an ignored directory-rename target appears after the preview', async () => {
+    const { work, topic, main, cherry, commands } = await setupDirectoryRename()
+    const prepared = await cherry.prepareCherryPick({ commit: topic })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const indexBefore = await git(work, ['ls-files', '-s'])
+
+    // 预览之后才创建目标路径上的被忽略文件；执行前复核必须重新计算目标路径。
+    write(work, 'newdir/new', 'LATE\n')
+    const executed = await cherry.executeCherryPick({ commit: topic }, prepared.plan.operationId)
+    expect(executed).toMatchObject({ ok: false, blocked: true, execution: null })
+    expect(executed.reason).toContain('newdir/new')
+    expect(executed.reason).toContain('预览后')
+    expect(read(work, 'newdir/new')).toBe('LATE\n')
+    expect(await rev(work)).toBe(main)
+    expect(await git(work, ['ls-files', '-s'])).toBe(indexBefore)
+    expect(marker(work, 'CHERRY_PICK_HEAD')).toBe(false)
+    expect(await status(work)).toBe('')
+    expect(executedCherryPicks(commands)).toHaveLength(0)
+    expect(commands.history().some((record) => record.rejected && record.intent === CHERRY_PICK_INTENT)).toBe(true)
+  })
+
+  it('blocks an ignored dangling symlink without replacing the link or its target', async (ctx) => {
+    const work = await initRepo(tempWorkspace())
+    write(work, '.gitignore', 'ignored-link\n')
+    write(work, 'keep.txt', 'keep\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    await git(work, ['switch', '-q', '-c', 'topic'])
+    write(work, 'ignored-link', 'SOURCE\n')
+    await git(work, ['add', '-f', 'ignored-link'])
+    await git(work, ['commit', '-q', '-m', 'feat: add ignored link path'])
+    const topic = await rev(work)
+    await git(work, ['switch', '-q', 'main'])
+    const main = await rev(work)
+
+    const link = path.join(work, 'ignored-link')
+    const target = path.join(path.dirname(work), 'missing-target')
+    try {
+      fs.symlinkSync(target, link, 'file')
+    } catch (error) {
+      // 没有创建符号链接权限的环境必须明确报告原因，不能把跳过当作通过。
+      ctx.skip(`当前 Windows 环境无法创建符号链接（${error.code || error.message}）；请在开发者模式或具备权限的环境重跑`)
+      return
+    }
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(fs.readlinkSync(link)).toBe(target)
+    const indexBefore = await git(work, ['ls-files', '-s'])
+
+    const { cherry, commands } = serviceFor(work)
+    const prepared = await cherry.prepareCherryPick({ commit: topic })
+    expect(prepared).toMatchObject({ ok: false, blocked: true, plan: null })
+    expect(prepared.reason).toContain('ignored-link')
+    // 悬空链接仍是链接，目标没有被创建/替换，其他文件与仓库状态不变。
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(fs.readlinkSync(link)).toBe(target)
+    expect(fs.existsSync(target)).toBe(false)
+    expect(read(work, 'keep.txt')).toBe('keep\n')
+    expect(await rev(work)).toBe(main)
+    expect(await git(work, ['ls-files', '-s'])).toBe(indexBefore)
+    expect(await status(work)).toBe('')
+    expect(executedCherryPicks(commands)).toHaveLength(0)
   })
 })
 

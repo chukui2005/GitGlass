@@ -16,6 +16,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { MergeService } = require('./merge-service.cjs')
+const { isRepositoryRelativePath } = require('./repository-service.cjs')
 
 const CHERRY_PICK_INTENT = 'Cherry-pick commit'
 const PREVIEW_EXPIRED = '这份预览已过期，请重新预览后再执行。'
@@ -77,7 +78,7 @@ function describeStaleCherryPick(snapshot, current) {
   if (snapshot.branch !== current.branch) return '当前分支在预览后发生了变化，请重新预览这次遴选。'
   if (snapshot.head !== current.head) return '当前分支的提交在预览后发生了变化，请重新预览这次遴选。'
   if (current.ignoredCollisions?.length) {
-    return `被忽略的本地文件在预览后出现，遴选会覆盖它们：${current.ignoredCollisions.join('、')}。请先备份或移除后再重新预览。`
+    return `被忽略的本地文件或符号链接在预览后出现，遴选会覆盖它们：${current.ignoredCollisions.join('、')}。请先备份或移除后再重新预览。`
   }
   return ''
 }
@@ -140,6 +141,55 @@ function parseNameOnly(raw) {
   return String(raw ?? '')
     .split('\0')
     .filter((entry) => entry.length > 0)
+}
+
+/**
+ * 检查仓库相对路径上是否已有内容，包括悬空符号链接。
+ *
+ * `lstatSync` 不跟随链接：悬空链接会成功返回 `isSymbolicLink() === true`，
+ * 而 `existsSync` 会把它当成不存在。除 ENOENT 外的错误（权限、路径组件不是
+ * 目录等）都无法证明目标路径安全，返回错误让调用方保守阻止。
+ *
+ * @param {string} root
+ * @param {string} entry
+ * @returns {{ exists: boolean, error: string }}
+ */
+function inspectPath(root, entry) {
+  const target = path.join(root, entry)
+  try {
+    fs.lstatSync(target)
+    return { exists: true, error: '' }
+  } catch (error) {
+    const code = error && typeof error === 'object' ? error.code : ''
+    if (code !== 'ENOENT') {
+      const detail = code || (error && error.message ? String(error.message) : 'unknown error')
+      return { exists: false, error: `${entry}（${detail}）` }
+    }
+  }
+  // Windows 在「上级路径是文件」时也会返回 ENOENT（而不是 ENOTDIR）。
+  // 因此不能直接把 ENOENT 当成「不存在」：逐级确认父路径确实是目录。
+  const segments = String(entry).split(/[\\/]/).filter(Boolean)
+  let current = root
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    current = path.join(current, segments[index])
+    try {
+      const stat = fs.lstatSync(current)
+      // 上级路径是符号链接 / junction 时，无法确认 Git 最终写入的是仓库内还是
+      // 链接目标；保守阻止，绝不沿着链接去覆盖仓库外的内容。
+      if (stat.isSymbolicLink()) {
+        return { exists: false, error: `${entry}（上级路径 ${segments.slice(0, index + 1).join('/')} 是符号链接）` }
+      }
+      if (!stat.isDirectory()) {
+        return { exists: false, error: `${entry}（上级路径 ${segments.slice(0, index + 1).join('/')} 不是目录）` }
+      }
+    } catch (error) {
+      const code = error && typeof error === 'object' ? error.code : ''
+      if (code === 'ENOENT') return { exists: false, error: '' }
+      const detail = code || (error && error.message ? String(error.message) : 'unknown error')
+      return { exists: false, error: `${entry}（${detail}）` }
+    }
+  }
+  return { exists: false, error: '' }
 }
 
 class CherryPickService {
@@ -252,14 +302,146 @@ class CherryPickService {
   }
 
   /**
+   * 计算 cherry-pick 真正会写入/覆盖的仓库相对路径。
+   *
+   * 只检查源提交 diff-tree 的路径是不够的：`git cherry-pick` 使用合并策略，
+   * 当前分支相对源提交父提交的目录重命名会被纳入考虑，源 diff 里的 `dir/new`
+   * 可能被写到 `newdir/new`。这里用
+   * `git merge-tree --write-tree --merge-base <parent> HEAD <commit>` 在**不碰
+   * 工作区、索引和引用**的前提下算出合并结果树，再与 HEAD 的树比较得到实际
+   * 目标路径；merge-tree 报告的冲突路径也并入集合。任一步读不出完整结果都返回
+   * 失败，由调用方保守阻止执行。
+   *
+   * `merge-tree` 在产生冲突时退出 1，但仍会输出可用的结果树；退出 0/1 之外的
+   * 结果、无效的结果树或截断输出都无法保证安全。
+   *
+   * 根提交没有父提交，也就不存在「当前分支相对基线」的目录重命名；此时源路径
+   * 就是目标路径。
+   *
+   * @param {string} commit
+   * @param {{ parents: string[] }} target
+   * @param {string} headCommit 预览 / 复核时读到的 HEAD；用它而不是字面 `HEAD`
+   *   计算目标路径，避免计算期间的 HEAD 移动让目标路径与快照不一致。
+   * @param {string} [cwd]
+   */
+  async readTargetPaths(commit, target, headCommit, cwd = this.cwd) {
+    const source = await this.readChangedPaths(commit, cwd)
+    if (!source.ok) return { ...source, sourcePaths: [], conflicted: false, targetTree: '' }
+    if (!target.parents.length) {
+      return { ok: true, paths: source.paths, sourcePaths: source.paths, truncated: false, reason: '', record: source.record, conflicted: false, targetTree: '' }
+    }
+    const base = target.parents[0]
+    const merge = await this.commands.runCapturingOutput({
+      argv: ['merge-tree', '--write-tree', '-z', '--no-messages', '--merge-base', base, headCommit, commit],
+      intent: 'Simulate cherry-pick target tree',
+      source: 'background',
+      cwd,
+      maxOutputBytes: CHERRY_PICK_READ_BYTES,
+    })
+    const truncated = merge.record.outputTruncated === true
+    const exitCode = merge.record.exitCode
+    if (truncated || merge.record.timedOut || (exitCode !== 0 && exitCode !== 1)) {
+      return {
+        ok: false,
+        paths: [],
+        sourcePaths: source.paths,
+        truncated,
+        reason: truncated
+          ? '遴选目标路径的计算超出可读取上限（输出被截断），无法确认会覆盖哪些被忽略的本地文件。'
+          : '无法在不写入工作区的情况下计算遴选的实际目标路径；为保护现有内容，已阻止执行。请升级 Git 或改用命令行完成这次遴选。',
+        record: merge.record,
+        conflicted: false,
+        targetTree: '',
+      }
+    }
+    const fields = String(merge.stdout ?? '').split('\0')
+    const targetTree = String(fields[0] ?? '').trim().toLowerCase()
+    if (!isCommitId(targetTree)) {
+      return {
+        ok: false,
+        paths: [],
+        sourcePaths: source.paths,
+        truncated: false,
+        reason: '无法在不写入工作区的情况下计算遴选的实际目标路径；为保护现有内容，已阻止执行。请改用命令行完成这次遴选。',
+        record: merge.record,
+        conflicted: false,
+        targetTree: '',
+      }
+    }
+    const conflictPaths = []
+    for (const field of fields.slice(1)) {
+      const tab = field.indexOf('\t')
+      if (tab <= 0) continue
+      const entry = field.slice(tab + 1)
+      if (entry) conflictPaths.push(entry)
+    }
+    const diff = await this.commands.runCapturingOutput({
+      argv: ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', headCommit, targetTree],
+      intent: 'Read cherry-pick target paths',
+      source: 'background',
+      cwd,
+      maxOutputBytes: CHERRY_PICK_READ_BYTES,
+    })
+    if (!diff.record.ok || diff.record.outputTruncated === true) {
+      return {
+        ok: false,
+        paths: [],
+        sourcePaths: source.paths,
+        truncated: diff.record.outputTruncated === true,
+        reason: diff.record.outputTruncated === true
+          ? '遴选目标路径的读取超出可读取上限（输出被截断），无法确认会覆盖哪些被忽略的本地文件。'
+          : '无法读取遴选结果的目标路径，请刷新后重试。',
+        record: diff.record,
+        conflicted: exitCode === 1,
+        targetTree,
+      }
+    }
+    // 源路径、merge-tree 的冲突路径与结果树相对 HEAD 的变更路径取并集：
+    // 任何一处能指向被覆盖文件都要检查。源路径并集是保守兜底，宁可多拦一次。
+    const seen = new Set()
+    const paths = []
+    for (const entry of [...source.paths, ...conflictPaths, ...parseNameOnly(diff.stdout)]) {
+      if (seen.has(entry)) continue
+      seen.add(entry)
+      paths.push(entry)
+    }
+    if (paths.length > MAX_AFFECTED_PATHS) {
+      return {
+        ok: false,
+        paths: [],
+        sourcePaths: source.paths,
+        truncated: false,
+        reason: '遴选涉及的目标路径过多，无法逐项确认是否覆盖被忽略的本地文件；请改用命令行完成这次遴选。',
+        record: diff.record,
+        conflicted: exitCode === 1,
+        targetTree,
+      }
+    }
+    return {
+      ok: true,
+      paths,
+      sourcePaths: source.paths,
+      truncated: false,
+      reason: '',
+      record: diff.record,
+      conflicted: exitCode === 1,
+      targetTree,
+    }
+  }
+
+  /**
    * 找出提交会碰到、但当前工作区里是被忽略文件的路径。
    *
    * `git check-ignore --stdin -z` 只报告被忽略的路径（被跟踪的文件不会被报告），
    * 输入与输出都用 NUL 分隔，中文、空格与引号不会失真。退出码 1 表示没有匹配，
    * 是正常结果，不是失败。
    *
-   * 使用 runCapturingOutput 读取脱敏前的路径：账本记录仍然脱敏，但用于
-   * `fs.existsSync` 的路径必须逐字原样，否则含 `://…@` 样式的文件名会被误判为不存在。
+   * 使用 runCapturingOutput 读取脱敏前的路径：账本记录仍然脱敏，但用于文件系统
+   * 检查的路径必须逐字原样，否则含 `://…@` 样式的文件名会被误判为不存在。
+   *
+   * 存在性检查用 `lstatSync` 而不是 `existsSync`：悬空符号链接的 `existsSync`
+   * 为 false，但它同样会被 Git 覆盖。lstat 不跟随链接，能识别链接本身；除 ENOENT
+   * 之外的任何读取失败都说明无法确认该路径的状态，必须保守阻止执行。
    */
   async findIgnoredCollisions(paths, cwd = this.cwd) {
     if (!paths.length) return { ok: true, collisions: [], reason: '', record: null }
@@ -280,13 +462,25 @@ class CherryPickService {
         record,
       }
     }
-    const collisions = parseNameOnly(stdout).filter((entry) => {
-      try {
-        return fs.existsSync(path.join(cwd, entry))
-      } catch {
-        return false
+    const collisions = []
+    const unreadable = []
+    for (const entry of parseNameOnly(stdout)) {
+      if (!isRepositoryRelativePath(entry)) {
+        unreadable.push(`${entry}（不是仓库相对路径）`)
+        continue
       }
-    })
+      const inspected = inspectPath(cwd, entry)
+      if (inspected.error) unreadable.push(inspected.error)
+      else if (inspected.exists) collisions.push(entry)
+    }
+    if (unreadable.length) {
+      return {
+        ok: false,
+        collisions: [],
+        reason: `无法可靠读取被忽略文件或符号链接的状态：${unreadable.join('、')}。请检查文件权限后重试。`,
+        record,
+      }
+    }
     return { ok: true, collisions, reason: '', record }
   }
 
@@ -332,7 +526,7 @@ class CherryPickService {
       return { ok: false, blocked: true, reason: '索引中还有未解决的冲突文件，请先处理后再遴选。', plan: null, preview: null, state }
     }
     if (state.files.length) {
-      return { ok: false, blocked: true, reason: '工作区存在未提交的变更。GitGlass 不会自动 stash、清理或覆盖它们；请先提交或暂存后再遴选。', plan: null, preview: null, state }
+      return { ok: false, blocked: true, reason: '工作区存在未提交的变更。GitGlass 不会自动 stash、清理或覆盖它们；请先提交或移除这些改动后再遴选。', plan: null, preview: null, state }
     }
     const head = await this.readHead(undefined, repo)
     if (!head.ok) {
@@ -350,15 +544,15 @@ class CherryPickService {
     if (target.parents.length > 1) {
       return { ok: false, blocked: true, reason: '不能遴选合并提交；首版只支持普通、非合并提交。', plan: null, preview: null, state, target }
     }
-    const changed = await this.readChangedPaths(commit, repo)
-    if (!changed.ok) return { ok: false, blocked: true, reason: changed.reason, plan: null, preview: null, state }
-    const ignored = await this.findIgnoredCollisions(changed.paths, repo)
+    const targets = await this.readTargetPaths(commit, target, head.commit, repo)
+    if (!targets.ok) return { ok: false, blocked: true, reason: targets.reason, plan: null, preview: null, state }
+    const ignored = await this.findIgnoredCollisions(targets.paths, repo)
     if (!ignored.ok) return { ok: false, blocked: true, reason: ignored.reason, plan: null, preview: null, state }
     if (ignored.collisions.length) {
       return {
         ok: false,
         blocked: true,
-        reason: `遴选会覆盖被忽略的本地文件：${ignored.collisions.join('、')}。GitGlass 不会覆盖它们；请先备份或移除后再试。`,
+        reason: `遴选会覆盖被忽略的本地文件或符号链接：${ignored.collisions.join('、')}。GitGlass 不会覆盖它们；请先备份或移除后再试。`,
         plan: null,
         preview: null,
         state,
@@ -392,7 +586,7 @@ class CherryPickService {
         head: head.commit,
         headShort: head.commit.slice(0, 7),
         alreadyInHistory,
-        filesChanged: changed.paths.length,
+        filesChanged: targets.sourcePaths.length,
       },
       state,
     }
@@ -428,11 +622,11 @@ class CherryPickService {
       const failure = index.truncated ? '未合并索引超出可读取上限（输出被截断），无法确认工作区状态。' : '无法读取未合并索引，请刷新后重试。'
       return { failure, state, repo, branch: state.branch, head: head.commit, commit: target.commit, clean: false, operation: state.operation, ignoredCollisions: [] }
     }
-    const changed = await this.readChangedPaths(commit, repo)
-    if (!changed.ok) {
-      return { failure: changed.reason, state, repo, branch: state.branch, head: head.commit, commit: target.commit, clean: false, operation: state.operation, ignoredCollisions: [] }
+    const targets = await this.readTargetPaths(commit, target, head.commit, repo)
+    if (!targets.ok) {
+      return { failure: targets.reason, state, repo, branch: state.branch, head: head.commit, commit: target.commit, clean: false, operation: state.operation, ignoredCollisions: [] }
     }
-    const ignored = await this.findIgnoredCollisions(changed.paths, repo)
+    const ignored = await this.findIgnoredCollisions(targets.paths, repo)
     if (!ignored.ok) {
       return { failure: ignored.reason, state, repo, branch: state.branch, head: head.commit, commit: target.commit, clean: false, operation: state.operation, ignoredCollisions: [] }
     }
@@ -498,7 +692,11 @@ class CherryPickService {
     const state = await this.repository.state(repo)
     const conflicts = await this.merge.conflicts(repo)
     const head = await this.readHead('Read HEAD after cherry-pick', repo)
-    const unreadable = !head.ok || conflicts.ok !== true
+    // 工作区分支 / status 任一条读取失败或被截断，都无法确认 HEAD 之外的仓库状态；
+    // 这与「未合并索引读不出」「HEAD 读不出」一样属于不可确认结果。
+    const stateUnreadable = !state.ok || state.records?.some((record) => !record.ok || record.outputTruncated)
+    const conflictsUnreadable = conflicts.ok !== true || conflicts.truncated === true
+    const unreadable = stateUnreadable || conflictsUnreadable || !head.ok
     let parents = []
     if (!unreadable && execution.ok && head.commit !== before) {
       const record = await this.run(['rev-list', '--parents', '-n', '1', 'HEAD'], 'Read cherry-pick commit parents', 'background', undefined, repo)
@@ -517,7 +715,7 @@ class CherryPickService {
           files: state.ok ? state.files.length : -1,
         })
     const reason = unreadable
-      ? '遴选已执行，但无法完整读取当前状态，请刷新后检查当前分支与冲突文件。'
+      ? '遴选已执行，但无法完整读取当前状态，请刷新后检查当前分支、工作区与冲突文件。'
       : OUTCOME_REASONS[outcome] || ''
     return {
       ok: outcome === 'picked' || outcome === 'no-change',

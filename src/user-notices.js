@@ -139,7 +139,10 @@ export function cherryPickNotice(result) {
     };
   }
   if (result?.outcome === "conflict") {
-    return { type: "error", text: "遴选产生了冲突；请在冲突面板解决后继续。" };
+    return {
+      type: "error",
+      text: "遴选产生了冲突；解决并暂存全部冲突文件后，在终端运行 git cherry-pick --continue 继续，或运行 git cherry-pick --abort 放弃。",
+    };
   }
   if (result?.outcome === "empty") {
     return {
@@ -148,7 +151,10 @@ export function cherryPickNotice(result) {
     };
   }
   if (result?.outcome === "stopped") {
-    return { type: "error", text: "Git 停在遴选状态；请在终端完成或放弃后再继续。" };
+    return {
+      type: "error",
+      text: "Git 停在遴选状态；请在终端运行 git cherry-pick --continue 完成，或运行 git cherry-pick --abort 放弃。",
+    };
   }
   if (result?.outcome === "no-change") {
     return { type: "error", text: "没有可应用的变更。" };
