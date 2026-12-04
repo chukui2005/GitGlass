@@ -172,6 +172,28 @@ app.whenReady().then(async () => {
       return false
     }, label)
 
+    // Do not poll Git while `git stash push` / `apply` is running: a concurrent
+    // `git status` can contend for `.git/index.lock` and make the product's write
+    // fail. Wait for the UI to close the reviewed plan and show its success
+    // notice first, then read Git once.
+    const confirmStashOperation = (label, confirmText, successText) => waitUntil(async () => {
+      const state = await js(`(() => {
+        const context = document.querySelector('.stash-context')
+        const notice = document.querySelector('.app-notice')?.textContent || ''
+        if (!context) return { context: false, confirm: false, notice, text: '' }
+        const confirm = [...context.querySelectorAll('.primary-action')].some((node) => node.textContent.includes(${JSON.stringify(confirmText)}))
+        return { context: true, confirm, notice, text: context.textContent || '' }
+      })()`)
+      if (!state.context) {
+        if (!state.notice.includes(successText)) throw new Error(`${label}结束但没有成功提示：${state.notice || '(无)'}`)
+        return state.notice
+      }
+      if (!state.confirm) throw new Error(`${label}失败：${state.text || '(没有确认按钮)'}`)
+      await clickByText('.stash-context .primary-action', confirmText)
+      await pause(120)
+      return false
+    }, `${label}完成`)
+
     // 1. 保存 Stash：预览 → 确认。
     await js(`[...document.querySelectorAll('.stash-actions button')].find((node) => node.getAttribute('aria-label') === '保存 Stash…').click()`)
     await waitUntil(() => js(`Boolean(document.querySelector('#stash-message'))`), '保存 Stash 预览面')
@@ -185,13 +207,13 @@ app.whenReady().then(async () => {
     )
     const saveCommand = await js(`document.querySelector('.stash-context .planned-command code').textContent`)
     const savePreview = await js(`document.querySelector('.stash-context').textContent`)
-    await clickUntil(
-      '.stash-context .primary-action',
-      '确认保存 Stash',
-      async () => stashIds().length === 1 && status() === '',
-      '真实 Stash 已保存且工作区干净',
-    )
-    const stashId = stashIds()[0]
+    const saveNotice = await confirmStashOperation('保存 Stash', '确认保存 Stash', '已保存 Stash')
+    const saveStatus = status()
+    const saveIds = stashIds()
+    if (saveIds.length !== 1 || saveStatus !== '') {
+      throw new Error(`保存 Stash 后 Git 状态不符：ids=${JSON.stringify(saveIds)} status=${JSON.stringify(saveStatus)} notice=${JSON.stringify(saveNotice)}`)
+    }
+    const stashId = saveIds[0]
     await waitUntil(() => js(`Boolean(document.querySelector('.stash-entry')) && document.querySelector('.stash-panel').textContent.includes('stash@{0}')`), '列表出现新条目')
 
     // 2. 切到另一条分支，做事，再切回来。
@@ -219,12 +241,7 @@ app.whenReady().then(async () => {
     await waitUntil(() => js(`document.querySelector('.stash-context .planned-command code')?.textContent.includes('--index')`), '勾选「恢复暂存状态」后的计划')
     const applyCommand = await js(`document.querySelector('.stash-context .planned-command code').textContent`)
     const applyFacts = await js(`document.querySelector('.stash-context').textContent`)
-    await clickUntil(
-      '.stash-context .primary-action',
-      '确认应用 Stash',
-      async () => status() === before.status,
-      '工作区与索引恢复到保存前的状态',
-    )
+    const applyNotice = await confirmStashOperation('应用 Stash', '确认应用 Stash', '已应用 Stash')
     await waitUntil(() => js(`Boolean(document.querySelector('.stash-entry'))`), '应用后条目仍然在列表里')
 
     const after = snapshot()
@@ -232,6 +249,7 @@ app.whenReady().then(async () => {
     const ledger = await js(`window.gitglass.getLedger()`)
     const userRecords = ledger.filter((record) => record.source === 'user')
     const stashRecords = userRecords.filter((record) => record.intent === 'Save stash' || record.intent === 'Apply stash')
+    const applyRecord = stashRecords.find((record) => record.intent === 'Apply stash')
     const conflicted = await js(`document.querySelectorAll('.stash-conflict-files li').length`)
     const screenshotBytes = await capture(window, 'v0611-stash-1440')
 
@@ -244,6 +262,8 @@ app.whenReady().then(async () => {
       stashId,
       entriesAfterApply,
       branchAfterRoundTrip,
+      saveNotice,
+      applyNotice,
       before,
       after,
       restored: after.status === before.status && after.diff === before.diff && after.cached === before.cached,
@@ -255,6 +275,8 @@ app.whenReady().then(async () => {
       },
       applyFactsNameEntry: applyFacts.includes(stashId),
       ledger: stashRecords.map((record) => ({ intent: record.intent, argv: record.argv, ok: record.ok, rejected: record.rejected === true })),
+      applyOk: applyRecord?.ok === true,
+      applyError: applyRecord ? `${applyRecord.stderr || ''}\n${applyRecord.stdout || ''}`.trim() : 'missing Apply stash record',
       userIntents: userRecords.map((record) => record.intent),
       conflictedPathsRendered: conflicted,
       screenshotBytes,
