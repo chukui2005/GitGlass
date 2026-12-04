@@ -364,6 +364,85 @@ describe('v0.6.12 stale cherry-pick plans (real Git)', () => {
     expect(executedCherryPicks(commands)).toHaveLength(0)
   })
 
+  it('rejects a target path whose ancestor becomes a file after preview without writing', async () => {
+    const { work, topic, cherry, commands } = await setupPick()
+    const prepared = await cherry.prepareCherryPick({ commit: topic })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    // 目标路径的上级 src 在预览后变成普通文件：无法可靠读取目标路径。
+    write(work, 'src', 'not a directory\n')
+    const headBefore = await rev(work)
+    const indexBefore = await git(work, ['ls-files', '-s'])
+
+    const executed = await cherry.executeCherryPick({ commit: topic }, prepared.plan.operationId)
+    expect(executed).toMatchObject({
+      ok: false,
+      blocked: true,
+      outcome: 'failed',
+      execution: null,
+      reasonCode: 'target-path-unreadable',
+    })
+    expect(executed.reasonParams.issues[0]).toMatchObject({
+      cause: 'not-directory',
+      path: 'src/带 空格 的 文件.txt',
+      ancestor: 'src',
+    })
+    expect(executed.record).toMatchObject({ rejected: true })
+
+    // 本地复核拒绝：HEAD、索引、工作区和 CHERRY_PICK_HEAD 都没有被写。
+    expect(await rev(work)).toBe(headBefore)
+    expect(await git(work, ['ls-files', '-s'])).toBe(indexBefore)
+    expect(await status(work)).toBe('?? src')
+    expect(read(work, 'src')).toBe('not a directory\n')
+    expect(marker(work, 'CHERRY_PICK_HEAD')).toBe(false)
+    expect(executedCherryPicks(commands)).toHaveLength(0)
+  })
+
+  it('rejects an ignored path whose ancestor becomes a file after preview without writing', async () => {
+    const work = await initRepo(tempWorkspace())
+    write(work, '.gitignore', 'blocked/*\n')
+    write(work, 'base.txt', 'base\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    await git(work, ['switch', '-q', '-c', 'topic'])
+    write(work, 'blocked/child.txt', 'ignored source\n')
+    // 源提交可以包含被忽略的路径；目标仓库里的同名路径仍可能是被忽略的本地内容。
+    await git(work, ['add', '-f', 'blocked/child.txt'])
+    await git(work, ['commit', '-q', '-m', 'feat: ignored path'])
+    const topic = await rev(work)
+    await git(work, ['switch', '-q', 'main'])
+    const { cherry, commands } = serviceFor(work)
+
+    const prepared = await cherry.prepareCherryPick({ commit: topic })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    // 让 check-ignore 报告的 blocked/child.txt 的上级 blocked 变成普通文件。
+    write(work, 'blocked', 'not a directory\n')
+    const headBefore = await rev(work)
+    const indexBefore = await git(work, ['ls-files', '-s'])
+
+    const executed = await cherry.executeCherryPick({ commit: topic }, prepared.plan.operationId)
+    expect(executed).toMatchObject({
+      ok: false,
+      blocked: true,
+      outcome: 'failed',
+      execution: null,
+      reasonCode: 'ignored-path-unreadable',
+    })
+    expect(executed.reasonParams.issues[0]).toMatchObject({
+      cause: 'not-directory',
+      path: 'blocked/child.txt',
+      ancestor: 'blocked',
+    })
+    expect(executed.record).toMatchObject({ rejected: true })
+
+    expect(await rev(work)).toBe(headBefore)
+    expect(await git(work, ['ls-files', '-s'])).toBe(indexBefore)
+    expect(await status(work)).toBe('?? blocked')
+    expect(read(work, 'blocked')).toBe('not a directory\n')
+    expect(fs.existsSync(path.join(work, 'blocked/child.txt'))).toBe(false)
+    expect(marker(work, 'CHERRY_PICK_HEAD')).toBe(false)
+    expect(executedCherryPicks(commands)).toHaveLength(0)
+  })
+
   it('rejects an unknown operation id without consuming the real preview', async () => {
     const { work, topic, main, cherry, commands } = await setupPick()
     const prepared = await cherry.prepareCherryPick({ commit: topic })

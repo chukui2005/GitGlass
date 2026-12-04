@@ -30,6 +30,14 @@ export function shouldAutoDismiss(notice, operationBanner) {
   return noticeTimerKey(notice) !== null;
 }
 
+// 「遴选已执行但结果无法确认」不是普通瞬时结果：它需要用户核对分支、HEAD、
+// 工作区和冲突状态后再决定下一步。即使 Git 的 operation 已经结束，也不能让
+// 普通的「仓库已回到正常状态」静默替换它；只有用户点击 ×（notice 变空）或
+// 后续操作明确替换通知时才清除。其他 merge/rebase/revert 的结束提示不受影响。
+export function isUnconfirmedNotice(notice) {
+  return Boolean(notice && typeof notice === "object" && notice.unconfirmed === true);
+}
+
 /**
  * @typedef {object} NoticeTimerDependencies
  * @property {(callback: () => void, ms: number) => any} [setTimeout] injected scheduler (defaults to the global one)
@@ -117,7 +125,7 @@ export function createNoticeTimer({
 
 /**
  * @typedef {object} NoticeTimerState
- * @property {{ type?: string, text?: string, pinned?: boolean } | null} [notice] transient success/failure banner
+ * @property {{ type?: string, text?: string, pinned?: boolean, unconfirmed?: boolean } | null} [notice] transient success/failure banner
  * @property {boolean} [operationBanner] true while the repository is mid-merge/rebase
  */
 

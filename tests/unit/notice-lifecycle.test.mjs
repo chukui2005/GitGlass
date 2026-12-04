@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AUTO_DISMISS_MS,
   createNoticeTimer,
+  isUnconfirmedNotice,
   noticeTimerKey,
   shouldAutoDismiss,
   syncNoticeTimer,
@@ -54,6 +55,15 @@ describe('shouldAutoDismiss', () => {
   it('被钉住的通知不自动收起，没有通知时也不计时', () => {
     expect(shouldAutoDismiss({ ...stagedNotice, pinned: true }, null)).toBe(false)
     expect(shouldAutoDismiss(null, null)).toBe(false)
+  })
+})
+
+describe('isUnconfirmedNotice', () => {
+  it('recognizes only the explicitly marked unconfirmed result', () => {
+    expect(isUnconfirmedNotice({ ...failureNotice, unconfirmed: true })).toBe(true)
+    expect(isUnconfirmedNotice({ ...failureNotice, pinned: true })).toBe(false)
+    expect(isUnconfirmedNotice(null)).toBe(false)
+    expect(isUnconfirmedNotice('unconfirmed')).toBe(false)
   })
 })
 

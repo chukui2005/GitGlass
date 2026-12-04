@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { operationFinishedNotice, operationInProgressNotice } from '../../src/user-notices.js'
+import { cherryPickNotice, operationFinishedNotice, operationInProgressNotice } from '../../src/user-notices.js'
 
 describe('in-progress operation copy', () => {
   it('points a merge at the in-app conflict panel instead of the terminal', () => {
@@ -27,5 +27,24 @@ describe('in-progress operation copy', () => {
 
   it('confirms when the repository is back to normal', () => {
     expect(operationFinishedNotice()).toEqual({ type: 'success', text: '仓库已回到正常状态。' })
+  })
+
+  it('keeps a structured cherry-pick reason and the unconfirmed marker', () => {
+    const reasonParams = { issues: [{ cause: 'unreadable', path: 'locked/file.txt', code: 'EACCES' }] }
+    expect(cherryPickNotice({
+      outcome: 'failed',
+      reason: '中文兜底原因',
+      reasonCode: 'target-path-unreadable',
+      reasonParams,
+    })).toMatchObject({
+      type: 'error',
+      text: '中文兜底原因',
+      reasonCode: 'target-path-unreadable',
+      reasonParams,
+    })
+    expect(cherryPickNotice({ outcome: 'unconfirmed', reason: '遴选已执行，但结果无法确认。' })).toMatchObject({
+      type: 'error',
+      unconfirmed: true,
+    })
   })
 })
