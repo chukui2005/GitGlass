@@ -244,6 +244,7 @@ export function ConflictPanel({
 }) {
   const files = Array.isArray(conflicts?.files) ? conflicts.files : [];
   const merging = conflicts?.mergeInProgress === true;
+  const cherryPicking = conflicts?.operation === "cherry-pick";
   if (!files.length && !merging && !conflicts?.reason) return null;
   const availability = conflicts?.availability || {};
   const continueHint = !merging
@@ -251,10 +252,14 @@ export function ConflictPanel({
     : files.length
       ? t("解决并暂存全部冲突后才能继续合并。")
       : t("冲突已全部解决，可以继续合并。");
+  // 遴选的首版没有「继续 / 中止」按钮：真实状态（CHERRY_PICK_HEAD）由主进程
+  // 识别，界面只说清楚 Git 自己提供的恢复命令，重启后仍然成立。
   const mergeHint = merging
     ? ""
     : files.length
-      ? t("这些冲突来自其他操作；解决并暂存后按原有流程提交。")
+      ? cherryPicking
+        ? t("遴选提交产生了冲突。解决并暂存全部文件后，在终端运行 git cherry-pick --continue 继续，或运行 git cherry-pick --abort 放弃；应用重启后仍会识别这个状态。")
+        : t("这些冲突来自其他操作；解决并暂存后按原有流程提交。")
       : "";
   return (
     <section className="conflict-panel" aria-label={t("合并冲突")} onKeyDown={moveConflictFocus}>

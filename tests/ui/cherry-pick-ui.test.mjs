@@ -1,0 +1,366 @@
+// @vitest-environment jsdom
+//
+// 遴选单个提交（cherry-pick）的真渲染断言：在历史审查里选中一个提交后，右栏出现
+// 「遴选此提交…」→ 计划面（源提交 / 当前分支 / 固定命令 / 风险）→「确认遴选」才执行，
+// 执行后按 Git 的真实结局（成功 / 冲突 / 空提交）收尾。
+// 断言只看角色 / 可访问名称 / 可见文案，不读源码文本，也不用固定延时。
+//
+// 主进程契约（electron/cherry-pick-service.cjs）由假桥按同一份形状复刻：prepare 返回
+// plan + preview，execute 回传 operationId 并给出 picked / conflict / empty 结局。
+// 停在遴选状态时 `getState()` 会像真服务一样报告 `operation: 'cherry-pick'`
+// （CHERRY_PICK_HEAD 还在），界面据此把恢复说明常驻显示。
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { renderApp } from '../support/render-app.mjs'
+import {
+  commitDetailFixture,
+  commitFixture,
+  minutesAgo,
+  repositoryState,
+} from '../support/gitglass-fixtures.mjs'
+
+const HEAD_COMMIT = commitFixture({
+  hash: '1'.repeat(40),
+  shortHash: '1111111',
+  subject: '补上账本的耗时列',
+  refs: ['HEAD -> main'],
+  authoredAt: minutesAgo(3),
+})
+const SOURCE_COMMIT = commitFixture({
+  hash: 'c'.repeat(40),
+  shortHash: 'ccccccc',
+  subject: '把遴选入口接进历史审查',
+  parents: [HEAD_COMMIT.hash],
+  authoredAt: minutesAgo(25),
+})
+// 合并提交有两条父提交：界面允许点开计划面，但主进程会阻止执行。
+const MERGE_COMMIT = commitFixture({
+  hash: 'd'.repeat(40),
+  shortHash: 'ddddddd',
+  subject: '合并 topic 分支',
+  parents: ['2'.repeat(40), '3'.repeat(40)],
+  authoredAt: minutesAgo(60),
+})
+
+const CHERRY_COMMAND = `git cherry-pick --no-edit -- ${SOURCE_COMMIT.hash}`
+const EMPTY_REASON =
+  '这个提交没有可应用的变更；Git 已停在遴选状态，请运行 git cherry-pick --skip 结束这次遴选，或 git cherry-pick --abort 放弃。'
+const CONFLICT_REASON =
+  '遴选产生了冲突；请在冲突面板解决并暂存冲突文件，然后在终端运行 git cherry-pick --continue 继续，或运行 git cherry-pick --abort 放弃。'
+
+const cleanConflicts = (overrides = {}) => ({
+  ok: true,
+  files: [],
+  unmergedCount: 0,
+  mergeInProgress: false,
+  mergeHead: '',
+  operation: null,
+  truncated: false,
+  availability: { continue: false, abort: false, mergetool: false },
+  reason: '',
+  ...overrides,
+})
+
+const CONFLICT_FILE = {
+  path: 'shared.txt',
+  code: 'UU',
+  label: '双方都修改',
+  stages: { 1: '1'.repeat(40), 2: '2'.repeat(40), 3: '3'.repeat(40) },
+}
+
+// 遴选留下的冲突：索引里有未合并项，但没有 MERGE_HEAD（operation 是 cherry-pick）。
+const cherryPickConflicts = (overrides = {}) =>
+  cleanConflicts({
+    files: [CONFLICT_FILE],
+    unmergedCount: 1,
+    mergeInProgress: false,
+    operation: 'cherry-pick',
+    availability: { continue: false, abort: false, mergetool: true },
+    ...overrides,
+  })
+
+const CHERRY_PLAN = {
+  ok: true,
+  blocked: false,
+  reason: '',
+  plan: { operationId: 'op-cherry', displayCommand: CHERRY_COMMAND },
+  preview: {
+    commit: SOURCE_COMMIT.hash,
+    commitShort: SOURCE_COMMIT.shortHash,
+    subject: SOURCE_COMMIT.subject,
+    author: 'GitGlass Dev',
+    authoredAt: SOURCE_COMMIT.authoredAt,
+    parents: SOURCE_COMMIT.parents,
+    branch: 'main',
+    head: 'a'.repeat(40),
+    headShort: 'aaaaaaa',
+    alreadyInHistory: false,
+    filesChanged: 1,
+  },
+  state: repositoryState({ files: [] }),
+}
+
+const pickedResult = () => ({
+  ok: true,
+  blocked: false,
+  outcome: 'picked',
+  reason: '',
+  execution: { ok: true, operationId: 'op-cherry' },
+  state: repositoryState({ files: [] }),
+  conflicts: cleanConflicts(),
+  head: 'b'.repeat(40),
+  headShort: 'bbbbbbb',
+})
+
+// 挂载 → 等首屏 → 切到历史审查模式。
+async function renderHistory(overrides = {}) {
+  const view = renderApp({
+    getState: async () => repositoryState({ files: [] }),
+    getLedger: async () => [],
+    getBranches: async () => ({ branches: [{ name: 'main', current: true }] }),
+    getCommits: vi.fn(async () => ({ commits: [HEAD_COMMIT, SOURCE_COMMIT, MERGE_COMMIT] })),
+    queryHistory: vi.fn(async () => ({ commits: [HEAD_COMMIT, SOURCE_COMMIT, MERGE_COMMIT] })),
+    getCommitDetail: vi.fn(async (hash) => commitDetailFixture({ hash })),
+    getConflicts: async () => cleanConflicts(),
+    prepareCherryPick: vi.fn(async () => CHERRY_PLAN),
+    executeCherryPick: vi.fn(async () => pickedResult()),
+    ...overrides,
+  })
+  const user = userEvent.setup()
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: '历史审查' })).toBeInTheDocument()
+  })
+  await user.click(screen.getByRole('button', { name: '历史审查' }))
+  await waitFor(() => {
+    expect(screen.getByRole('textbox', { name: '搜索提交历史' })).toBeInTheDocument()
+  })
+  return { ...view, user, stub: view.gitglass }
+}
+
+// 选中提交 → 等详情读完（入口可用）→ 点「遴选此提交…」。
+async function openCherryPick(user, commit = SOURCE_COMMIT) {
+  await user.click(await screen.findByRole('button', { name: `查看提交 ${commit.subject}` }))
+  const entry = await screen.findByRole('button', { name: '遴选此提交…' })
+  await waitFor(() => expect(entry).toBeEnabled())
+  await user.click(entry)
+}
+
+// 计划面是一块有名字的 region（section + aria-labelledby）：用它做作用域，
+// 避免和左侧提交列表里的同名文本串台。
+async function findPlanPanel(name = '将提交遴选到 main') {
+  return within(await screen.findByRole('region', { name }))
+}
+
+describe('cherry-pick from history review (rendered)', () => {
+  it('previews the fixed command for the selected commit and runs nothing yet', async () => {
+    const { stub, user } = await renderHistory()
+    await openCherryPick(user)
+
+    expect(stub.prepareCherryPick).toHaveBeenCalledWith({ commit: SOURCE_COMMIT.hash })
+    expect(stub.executeCherryPick).not.toHaveBeenCalled()
+
+    const panel = await findPlanPanel()
+    expect(panel.getByText('遴选提交')).toBeInTheDocument()
+    expect(panel.getByText('这一步不会执行任何命令。')).toBeInTheDocument()
+    // 计划面只说明三件事：源提交、目标分支 / 当前提交、即将执行的固定命令。
+    expect(panel.getByText('源提交')).toBeInTheDocument()
+    expect(panel.getByTitle(SOURCE_COMMIT.hash)).toHaveTextContent(SOURCE_COMMIT.shortHash)
+    expect(panel.getByText('当前分支')).toBeInTheDocument()
+    expect(panel.getByText('当前提交')).toBeInTheDocument()
+    expect(panel.getByTitle('a'.repeat(40))).toHaveTextContent('aaaaaaa')
+    expect(panel.getByText('计划执行（尚未运行）')).toBeInTheDocument()
+    expect(panel.getByText(CHERRY_COMMAND)).toBeInTheDocument()
+    // 风险如实说明：新提交、冲突会停在遴选状态、需要去终端继续或放弃。
+    expect(
+      panel.getByText('将在当前分支创建一个新提交，源提交与源分支保持不变。'),
+    ).toBeInTheDocument()
+    expect(
+      panel.getByText(
+        '如果目标内容与当前分支冲突，Git 会停在遴选状态并保留真实冲突文件；首版需要在终端继续或放弃。',
+      ),
+    ).toBeInTheDocument()
+    expect(panel.getByRole('button', { name: '确认遴选' })).toBeEnabled()
+    expect(panel.getByRole('button', { name: '返回' })).toBeInTheDocument()
+  })
+
+  it('shows the main-process reason instead of a plan when the prepare is blocked', async () => {
+    const reason =
+      '工作区存在未提交的变更。GitGlass 不会自动 stash、清理或覆盖它们；请先提交或暂存后再遴选。'
+    const { stub, user } = await renderHistory({
+      prepareCherryPick: vi.fn(async () => ({
+        ok: false,
+        blocked: true,
+        reason,
+        plan: null,
+        preview: null,
+        state: repositoryState(),
+      })),
+    })
+    await openCherryPick(user)
+
+    const panel = await findPlanPanel('遴选到当前分支')
+    expect(await panel.findByRole('alert')).toHaveTextContent(reason)
+    // 被本地校验阻止时没有绕过入口，只有「重新预览」。
+    expect(panel.queryByRole('button', { name: '确认遴选' })).toBeNull()
+    expect(panel.getByRole('button', { name: '重新预览' })).toBeEnabled()
+    expect(panel.getByTitle(SOURCE_COMMIT.hash)).toHaveTextContent(SOURCE_COMMIT.shortHash)
+    expect(stub.executeCherryPick).not.toHaveBeenCalled()
+  })
+
+  it('runs the reviewed pick with the prepared operationId and closes on success', async () => {
+    const { stub, user } = await renderHistory()
+    await openCherryPick(user)
+
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认遴选' }))
+
+    await waitFor(() => {
+      expect(stub.executeCherryPick).toHaveBeenCalledWith(
+        { commit: SOURCE_COMMIT.hash },
+        'op-cherry',
+      )
+    })
+    expect(await screen.findByText('已遴选提交 bbbbbbb。')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: '将提交遴选到 main' })).toBeNull()
+    })
+    // 成功不切视图：仍然留在历史审查里看剩下的提交。
+    expect(screen.getByRole('textbox', { name: '搜索提交历史' })).toBeInTheDocument()
+  })
+
+  it('closes the panel and hands a conflict over to the conflict view with the recovery hint', async () => {
+    const conflicts = cherryPickConflicts()
+    // 冲突后 Git 仍停在遴选状态（CHERRY_PICK_HEAD），主进程的 state 会如实报告。
+    const operation = { current: null }
+    const executeCherryPick = vi.fn(async () => {
+      operation.current = 'cherry-pick'
+      return {
+        ok: false,
+        blocked: false,
+        outcome: 'conflict',
+        reason: CONFLICT_REASON,
+        execution: { ok: false, operationId: 'op-cherry' },
+        state: repositoryState({ files: [] }),
+        conflicts,
+        head: 'a'.repeat(40),
+        headShort: 'aaaaaaa',
+      }
+    })
+    const { stub, user } = await renderHistory({
+      getState: async () => repositoryState({ files: [], operation: operation.current }),
+      getConflicts: async () => conflicts,
+      executeCherryPick,
+    })
+    await openCherryPick(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认遴选' }))
+    await waitFor(() => expect(stub.executeCherryPick).toHaveBeenCalledTimes(1))
+
+    // 冲突结局：计划面退出并切回工作区，交给已有的冲突视图。
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: '工作区' })).toBeInTheDocument()
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: '将提交遴选到 main' })).toBeNull()
+    })
+    const panel = within(await waitFor(() => screen.getByRole('region', { name: '合并冲突' })))
+    expect(panel.getByRole('button', { name: '选择冲突文件 shared.txt' })).toBeInTheDocument()
+    // 遴选专属的恢复说明：只有 cherry-pick 状态才会出现，且指向 Git 自己的命令。
+    expect(
+      panel.getByText(/^遴选提交产生了冲突。解决并暂存全部文件后，在终端运行 git cherry-pick --continue 继续，或运行 git cherry-pick --abort 放弃；应用重启后仍会识别这个状态。$/),
+    ).toBeInTheDocument()
+    // 首版没有「继续 / 中止」按钮：不允许在没有真实安全路径时给出期待。
+    expect(panel.queryByRole('button', { name: '继续合并（创建合并提交）' })).toBeNull()
+    expect(panel.queryByRole('button', { name: '中止合并' })).toBeNull()
+  })
+
+  it('reports an empty pick with the --skip recovery instead of a success', async () => {
+    // 空提交不是退出 0：Git 停在遴选状态，state.operation 仍然是 cherry-pick。
+    const operation = { current: null }
+    const executeCherryPick = vi.fn(async () => {
+      operation.current = 'cherry-pick'
+      return {
+        ok: false,
+        blocked: false,
+        outcome: 'empty',
+        reason: EMPTY_REASON,
+        execution: { ok: false, operationId: 'op-cherry' },
+        state: repositoryState({ files: [] }),
+        conflicts: cleanConflicts(),
+        head: 'a'.repeat(40),
+        headShort: 'aaaaaaa',
+      }
+    })
+    const { stub, user } = await renderHistory({
+      getState: async () => repositoryState({ files: [], operation: operation.current }),
+      executeCherryPick,
+    })
+    await openCherryPick(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认遴选' }))
+    await waitFor(() => expect(stub.executeCherryPick).toHaveBeenCalledTimes(1))
+
+    expect(await screen.findByText(/git cherry-pick --skip/)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: '将提交遴选到 main' })).toBeNull()
+    })
+    expect(screen.queryByText(/已遴选提交/)).toBeNull()
+  })
+
+  it('closes the panel with 返回 without executing anything', async () => {
+    const { stub, user } = await renderHistory()
+    await openCherryPick(user)
+
+    await user.click((await findPlanPanel()).getByRole('button', { name: '返回' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: '将提交遴选到 main' })).toBeNull()
+    })
+    expect(stub.executeCherryPick).not.toHaveBeenCalled()
+    expect(stub.prepareCherryPick).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the panel with Escape without executing anything', async () => {
+    const { stub, user } = await renderHistory()
+    await openCherryPick(user)
+    expect((await findPlanPanel()).getByRole('button', { name: '确认遴选' })).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: '将提交遴选到 main' })).toBeNull()
+    })
+    expect(stub.executeCherryPick).not.toHaveBeenCalled()
+    // Esc 只关掉计划面，不会顺带退出历史审查模式。
+    expect(screen.getByRole('textbox', { name: '搜索提交历史' })).toBeInTheDocument()
+  })
+
+  it('lets a merge commit be reviewed and shows why it cannot be picked', async () => {
+    const reason = '不能遴选合并提交；首版只支持普通、非合并提交。'
+    const { stub, user } = await renderHistory({
+      prepareCherryPick: vi.fn(async () => ({
+        ok: false,
+        blocked: true,
+        reason,
+        plan: null,
+        preview: null,
+        state: repositoryState({ files: [] }),
+      })),
+    })
+    await openCherryPick(user, MERGE_COMMIT)
+
+    expect(stub.prepareCherryPick).toHaveBeenCalledWith({ commit: MERGE_COMMIT.hash })
+    const panel = await findPlanPanel('遴选到当前分支')
+    expect(await panel.findByRole('alert')).toHaveTextContent(reason)
+    expect(panel.queryByRole('button', { name: '确认遴选' })).toBeNull()
+  })
+
+  it('previews the same commit again when the user asks for a new preview', async () => {
+    const { stub, user } = await renderHistory()
+    await openCherryPick(user)
+
+    await user.click((await findPlanPanel()).getByRole('button', { name: '重新预览' }))
+
+    await waitFor(() => expect(stub.prepareCherryPick).toHaveBeenCalledTimes(2))
+    expect(stub.prepareCherryPick).toHaveBeenNthCalledWith(1, { commit: SOURCE_COMMIT.hash })
+    expect(stub.prepareCherryPick).toHaveBeenNthCalledWith(2, { commit: SOURCE_COMMIT.hash })
+    expect(stub.executeCherryPick).not.toHaveBeenCalled()
+    // 重新预览后仍然是同一份计划：确认按钮的 operationId 来自这一次预览。
+    expect((await findPlanPanel()).getByRole('button', { name: '确认遴选' })).toBeEnabled()
+  })
+})

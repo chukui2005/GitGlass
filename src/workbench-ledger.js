@@ -82,6 +82,16 @@ const intentText = {
   'Continue merge': '继续合并',
   'Abort merge': '中止合并',
   'Run merge tool': '运行合并工具',
+  // 遴选单个提交（cherry-pick）
+  'Read HEAD for cherry-pick': '读取遴选起点',
+  'Read cherry-pick target commit': '读取遴选目标提交',
+  'Read cherry-pick commit metadata': '读取遴选提交信息',
+  'Read cherry-pick commit files': '读取遴选提交改动文件',
+  'Check ignored files for cherry-pick': '检查遴选会覆盖的被忽略文件',
+  'Check cherry-pick commit in branch history': '检查提交是否已在当前分支历史',
+  'Read HEAD after cherry-pick': '读取遴选后的提交',
+  'Read cherry-pick commit parents': '读取遴选提交父提交',
+  'Cherry-pick commit': '遴选提交',
 }
 
 export function intentLabel(record) {
