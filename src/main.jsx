@@ -39,6 +39,7 @@ import { RecentRepositoriesMenu } from "./recent-repositories-menu.jsx";
 import { GENERIC_GIT_FAILURE, editorOpenNotice, hunkOperationNotice, operationFinishedNotice, operationInProgressNotice, operationNotice } from "./user-notices.js";
 import { AUTO_DISMISS_MS, createNoticeTimer, isUnconfirmedNotice, syncNoticeTimer } from "./notice-lifecycle.js";
 import { cherryPickReasonText } from "./cherry-pick-reason.js";
+import { revertReasonText } from "./revert-reason.js";
 import { canStartRepositoryContextOperation, resolveRepositoryRefresh } from "./repository-refresh.js";
 import { shouldRefreshOnChange } from "./auto-refresh.js";
 import { isBlockingContextOpen, resolveShortcut, shortcutLabel } from "./shortcut-policy.js";
@@ -51,6 +52,7 @@ import { useRemoteOverview } from "./use-remote-overview.js";
 import { useCloneRepository } from "./use-clone-repository.js";
 import { useMerge } from "./use-merge.js";
 import { useCherryPick } from "./use-cherry-pick.js";
+import { useRevert } from "./use-revert.js";
 import { usePanelResize } from "./use-panel-resize.js";
 import { useStash } from "./use-stash.js";
 import { StashApplyContext, StashSaveContext, StashSection } from "./stash-panel.jsx";
@@ -62,6 +64,7 @@ import { useLanguage } from "./use-language.js";
 import { I18nProvider, t } from "./i18n.js";
 import { ConflictPanel, MergeAbortContext, MergeTaskContext, MergetoolContext } from "./merge-panel.jsx";
 import { CherryPickContext } from "./cherry-pick-panel.jsx";
+import { RevertContext } from "./revert-panel.jsx";
 import { HistoryGraphNotice, HistoryRefs } from "./history-graph.jsx";
 import {
   BatchStageToolbar,
@@ -403,6 +406,20 @@ export function App() {
     setFocusedOperationId,
     onNeedsWorkspace: () => setHistoryMode(false),
   });
+  // 撤销单个提交：从历史视图选中普通提交后进入「预览 → 确认」。
+  // 冲突会切回工作区，让已有冲突面板与状态横幅继续接手。
+  const revert = useRevert({
+    gitglass: window.gitglass,
+    repo,
+    loading,
+    setLoading,
+    refreshLedger,
+    refreshAll,
+    setNotice,
+    presetLedger,
+    setFocusedOperationId,
+    onNeedsWorkspace: () => setHistoryMode(false),
+  });
   const staged = useMemo(
     () => state.files.filter((file) => file.area === "staged"),
     [state.files],
@@ -633,6 +650,7 @@ export function App() {
     // 合并计划与冲突视图属于上一个仓库：切库/失效时一起作废。
     merge.resetMerge();
     cherry.resetCherryPick();
+    revert.resetRevert();
     setBranches([]);
     resetHistoryState();
     applyOverview(null);
@@ -878,6 +896,7 @@ export function App() {
     // 旧仓库的合并计划与冲突视图同样作废。
     merge.resetMerge();
     cherry.resetCherryPick();
+    revert.resetRevert();
     // 新仓库从收起态开始：总览按需读取，不会带着旧仓库的数据自动展开。
     setStagedOverviewOpen(false);
     setStagedOverview({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
@@ -963,26 +982,39 @@ export function App() {
     remoteTask,
     recoveryOpen,
     cloneOpen: clone.open,
-  }) || Boolean(stash.task) || mergeContextOpen || Boolean(cherry.cherryTask);
+  }) || Boolean(stash.task) || mergeContextOpen || Boolean(cherry.cherryTask) || Boolean(revert.revertTask);
   const blockingContextOpen = modalOpen || updates.open;
   // A merge/rebase in progress is state, not a transient message: keep it
   // visible until the user resolves it, even if a notice is dismissed.
   const operationBanner = state?.operation ? operationInProgressNotice(state.operation) : null;
   // 遴选停在 Git 里时优先显示这次遴选的具体结局：空提交要 --skip、冲突要
   // --continue 或 --abort。仓库恢复正常后（state.operation 变空）再清除。
+  // 未确认结果必须优先显示 pinned 的瞬时通知（带关闭/固定控件），不能被
+  // 常驻 outcome 横幅遮住；冲突/停在操作中仍显示 outcome 横幅。
   const cherryOperationBanner =
-    state?.operation === "cherry-pick" && cherry.cherryOutcomeNotice
+    state?.operation === "cherry-pick" && cherry.cherryOutcomeNotice && !cherry.cherryOutcomeNotice.unconfirmed
       ? cherry.cherryOutcomeNotice
       : null;
-  const workspaceBanner = cherryOperationBanner || operationBanner || notice;
+  const revertOperationBanner =
+    state?.operation === "revert" && revert.revertOutcomeNotice && !revert.revertOutcomeNotice.unconfirmed
+      ? revert.revertOutcomeNotice
+      : null;
+  // 未确认结果需要用户核对，优先级高于“仓库正在进行某个操作”的常驻横幅；
+  // 否则冲突/回滚状态会遮住带关闭与固定控件的提醒。
+  const workspaceBanner = notice?.unconfirmed
+    ? notice
+    : cherryOperationBanner || revertOperationBanner || operationBanner || notice;
   // 动态原因必须在渲染时按当前界面语言生成，不能把主进程返回的中文兜底文案
-  // 直接塞进通知；路径、祖先路径和错误码由 cherryPickReasonText() 原样保留。
+  // 直接塞进通知；路径、祖先路径和错误码由对应的 reason 格式化器原样保留。
   const workspaceBannerText = workspaceBanner
     ? workspaceBanner.reasonCode
-      ? cherryPickReasonText(workspaceBanner)
+      ? workspaceBanner.reasonFamily === "revert"
+        ? revertReasonText(workspaceBanner)
+        : cherryPickReasonText(workspaceBanner)
       : t(workspaceBanner.text)
     : "";
   const clearCherryOutcome = cherry.clearCherryOutcome;
+  const clearRevertOutcome = revert.clearRevertOutcome;
   const noticeWaiting = noticeHovered || noticeFocused;
   // 瞬时通知出现（或被新内容替换）就开始计时；文案变化会重新计满整段时间。
   // 依赖只放 notice 对象和 state.operation 原始值，并在 effect 里就地推出
@@ -1017,11 +1049,12 @@ export function App() {
       return;
     }
     clearCherryOutcome();
+    clearRevertOutcome();
     if (operationNoticeRef.current) {
       operationNoticeRef.current = null;
       setNotice((current) => (isUnconfirmedNotice(current) ? current : operationFinishedNotice()));
     }
-  }, [state?.operation, clearCherryOutcome]);
+  }, [state?.operation, clearCherryOutcome, clearRevertOutcome]);
   // 关闭提交后，模态已卸载，顶栏按钮也已恢复可用。
   // 直接恢复焦点，让被遮挡或最小化的窗口也能保留键盘位置。
   useEffect(() => {
@@ -1057,6 +1090,7 @@ export function App() {
     if (settingsOpen) { closeSettings(); return; }
     if (stash.task) { stash.cancel(); return; }
     if (cherry.cherryTask) { cherry.cancelCherryPick(); return; }
+    if (revert.revertTask) { revert.cancelRevert(); return; }
     if (safetyPlan) { setSafetyPlan(null); return; }
     if (branchPlan) { setBranchPlan(null); return; }
     if (remotePlan) { setRemotePlan(null); return; }
@@ -1174,6 +1208,14 @@ export function App() {
       onPrepare={cherry.prepareCherryPick}
       onConfirm={cherry.confirmCherryPick}
       onCancel={cherry.cancelCherryPick}
+    />
+  ) : revert.revertTask ? (
+    <RevertContext
+      task={revert.revertTask}
+      loading={loading}
+      onPrepare={revert.prepareRevert}
+      onConfirm={revert.confirmRevert}
+      onCancel={revert.cancelRevert}
     />
   ) : safetyPlan ? (
     <SafetyContext
@@ -1485,7 +1527,7 @@ export function App() {
             <WarningCircle size={15} weight="fill" />
           )}
           <span>{workspaceBannerText}</span>
-          {!operationBanner && (
+          {(!operationBanner || isUnconfirmedNotice(notice)) && (
             <>
               <button
                 type="button"
@@ -1728,6 +1770,14 @@ export function App() {
               onConfirm={cherry.confirmCherryPick}
               onCancel={cherry.cancelCherryPick}
             />
+          ) : revert.revertTask ? (
+            <RevertContext
+              task={revert.revertTask}
+              loading={loading}
+              onPrepare={revert.prepareRevert}
+              onConfirm={revert.confirmRevert}
+              onCancel={revert.cancelRevert}
+            />
           ) : historyFile ? (
             <div className="inspector-flow">
               <div className="inspector-heading"><span>{t("文件历史")}</span><h2 title={historyFile.path}>{historyFile.path}</h2></div>
@@ -1808,6 +1858,19 @@ export function App() {
               </button>
               <p className="inspector-copy">
                 {t("遴选会在当前分支创建新提交；首版只支持普通、非合并提交，确认前会先显示固定命令与风险。")}
+              </p>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => revert.requestRevert(historySelected)}
+                disabled={loading}
+                title={t("撤销这个提交在当前分支上的变更（先预览，不会立即执行）")}
+              >
+                <ArrowCounterClockwise size={15} aria-hidden="true" />
+                {t("撤销此提交…")}
+              </button>
+              <p className="inspector-copy">
+                {t("撤销会创建一个新的反向提交；原提交不会被删除或改写，确认前会先显示固定命令与风险。首版只支持普通、非合并提交。")}
               </p>
               <section className="history-files">
                 <h3>{t("改动文件")}</h3>

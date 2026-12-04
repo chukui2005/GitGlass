@@ -105,6 +105,10 @@ contextBridge.exposeInMainWorld('gitglass', {
   // 合并提交、批量遴选与提交信息修改不在首版范围，由主进程校验后拒绝。
   prepareCherryPick: (request) => ipcRenderer.invoke('cherry-pick:prepare', request),
   executeCherryPick: (request, operationId) => ipcRenderer.invoke('cherry-pick:execute', request, operationId),
+  // 撤销单个提交（revert）：只传完整提交 ID 与已预览的 operationId。
+  // 合并提交、批量撤销与提交信息修改不在首版范围，由主进程校验后拒绝。
+  prepareRevert: (request) => ipcRenderer.invoke('revert:prepare', request),
+  executeRevert: (request, operationId) => ipcRenderer.invoke('revert:execute', request, operationId),
   // 外观偏好（v0.6.12）：只收发完整的外观组与安全字符串快照。路径、nativeTheme
   // 和窗口对象都留在主进程；写入失败由主进程返回 ok:false 及原因。
   getAppearance: () => ipcRenderer.invoke('appearance:get'),
