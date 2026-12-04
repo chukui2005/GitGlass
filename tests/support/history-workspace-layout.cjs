@@ -1,7 +1,7 @@
 const { app, BrowserWindow } = require('electron')
 const path = require('node:path')
 
-const widths = [1024]
+const widths = [1024, 1280]
 const fixture = path.join(__dirname, 'history-workspace-layout-fixture.html')
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -13,13 +13,24 @@ app.whenReady().then(async () => {
     await win.loadFile(fixture)
     for (const width of widths) {
       win.setContentSize(width, 820)
-      await delay(120)
+      // A hidden Windows window can apply resize after the next tick. Measure only
+      // once the renderer really has the requested viewport, otherwise the second
+      // entry silently repeats the first width.
+      const deadline = Date.now() + 5_000
+      for (;;) {
+        const actual = await win.webContents.executeJavaScript('document.documentElement.clientWidth')
+        if (actual === width) break
+        if (Date.now() >= deadline) throw new Error(`设置视口 ${width}px 超时，实际 ${actual}px`)
+        await delay(25)
+      }
+      await delay(50)
       results.push(await win.webContents.executeJavaScript(`(() => {
         const root = document.documentElement
         const shell = document.querySelector('.app-shell')
         const topbar = document.querySelector('.topbar')
         topbar.style.paddingRight = '154px' // Reserve Windows caption buttons.
-        document.querySelectorAll('.top-action-label, .view-tab-label').forEach(label => { label.style.display = 'inline' })
+        const labels = [...document.querySelectorAll('.top-action-label')]
+        const viewLabels = [...document.querySelectorAll('.view-tab-label')]
         const groups = ['.topbar-left', '.view-switch', '.top-actions'].map(selector => {
           const { left, right } = document.querySelector(selector).getBoundingClientRect()
           return { left, right }
@@ -27,7 +38,22 @@ app.whenReady().then(async () => {
         const right = document.querySelector('.context-panel').getBoundingClientRect()
         const left = document.querySelector('.status-panel').getBoundingClientRect()
         const main = document.querySelector('.main-panel').getBoundingClientRect()
-        return { viewport: root.clientWidth, documentWidth: root.scrollWidth, shellWidth: shell.scrollWidth, shellClientWidth: shell.clientWidth, topbarWidth: topbar.scrollWidth, topbarClientWidth: topbar.clientWidth, leftWidth: left.width, mainWidth: main.width, rightWidth: right.width, rightEdge: right.right, groups }
+        return {
+          viewport: root.clientWidth,
+          documentWidth: root.scrollWidth,
+          shellWidth: shell.scrollWidth,
+          shellClientWidth: shell.clientWidth,
+          topbarWidth: topbar.scrollWidth,
+          topbarClientWidth: topbar.clientWidth,
+          topbarPaddingRight: Number.parseFloat(getComputedStyle(topbar).paddingRight),
+          topActionLabelsVisible: labels.some(label => getComputedStyle(label).display !== 'none'),
+          viewTabLabelsVisible: viewLabels.every(label => getComputedStyle(label).display !== 'none'),
+          leftWidth: left.width,
+          mainWidth: main.width,
+          rightWidth: right.width,
+          rightEdge: right.right,
+          groups,
+        }
       })()`))
     }
     console.log('[LAYOUT] ' + JSON.stringify(results))

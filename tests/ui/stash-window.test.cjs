@@ -32,6 +32,8 @@ describe('v0.6.11 stash window probe (real Electron)', () => {
     expect(data.branchAfterRoundTrip).toBe('main')
     expect(data.before.status).toBe('MM a.txt\n?? notes.md\n')
     expect(data.after.status).toBe(data.before.status)
+    expect(data.applyNotice).toContain('已应用 Stash')
+    expect(data.applyOk, data.applyError).toBe(true)
     expect(data.restored).toBe(true)
     expect(data.bytesRestored).toBe(true)
     // apply 保留条目：首版不做 drop。
