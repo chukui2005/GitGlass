@@ -28,7 +28,6 @@ app.whenReady().then(async () => {
         const root = document.documentElement
         const shell = document.querySelector('.app-shell')
         const topbar = document.querySelector('.topbar')
-        topbar.style.paddingRight = '154px' // Reserve Windows caption buttons.
         const labels = [...document.querySelectorAll('.top-action-label')]
         const viewLabels = [...document.querySelectorAll('.view-tab-label')]
         const groups = ['.topbar-left', '.view-switch', '.top-actions'].map(selector => {

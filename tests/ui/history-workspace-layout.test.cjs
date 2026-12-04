@@ -15,8 +15,8 @@ describe('V0.5.6 history workspace width', () => {
       expect(entry.groups[0].right, label).toBeLessThanOrEqual(entry.groups[1].left)
       expect(entry.groups[1].right, label).toBeLessThanOrEqual(entry.groups[2].left)
       // 154px simulates the Windows caption buttons; keep at least 140px free.
-      expect(entry.topbarPaddingRight, label).toBeGreaterThanOrEqual(140)
-      expect(entry.groups[2].right, label).toBeLessThanOrEqual(entry.viewport - 140)
+      expect(entry.topbarPaddingRight, `${label} ${JSON.stringify(entry)}`).toBeGreaterThanOrEqual(140)
+      expect(entry.groups[2].right, `${label} ${JSON.stringify(entry)}`).toBeLessThanOrEqual(entry.viewport - 140)
       expect(entry.rightEdge, label).toBeLessThanOrEqual(entry.viewport + 1)
       expect(entry.leftWidth, label).toBeGreaterThanOrEqual(190)
       expect(entry.mainWidth, label).toBeGreaterThanOrEqual(360)

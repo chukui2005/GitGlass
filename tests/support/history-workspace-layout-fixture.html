@@ -7,7 +7,9 @@
   </head>
   <body>
     <main class="app-shell">
-      <header class="topbar">
+      <!-- Static 154px simulates the Windows caption buttons so the reserve is
+           present before the first style calculation in a hidden CI window. -->
+      <header class="topbar" style="padding-right:154px">
         <div class="topbar-group topbar-left"><div class="brand"><span>◇</span><h1>GitGlass</h1><span class="topbar-divider"></span><strong>demo-repo-with-a-long-name</strong></div>
         <div class="top-state"><span>⌘ <code>long-feature-branch-name</code></span><span class="clean">Working tree clean</span><span class="sync-counts">↑ 0 ↓ 0</span></div></div>
         <nav class="view-switch"><button class="view-tab">▣<span class="view-tab-label">Workspace</span></button><button class="view-tab">◫<span class="view-tab-label">History</span></button></nav>
