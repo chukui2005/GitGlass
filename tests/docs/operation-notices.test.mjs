@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cherryPickNotice, operationFinishedNotice, operationInProgressNotice } from '../../src/user-notices.js'
+import { cherryPickNotice, operationFinishedNotice, operationInProgressNotice, revertNotice } from '../../src/user-notices.js'
 
 describe('in-progress operation copy', () => {
   it('points a merge at the in-app conflict panel instead of the terminal', () => {
@@ -17,6 +17,8 @@ describe('in-progress operation copy', () => {
     expect(operationInProgressNotice('cherry-pick').text).toContain('遴选提交')
     expect(operationInProgressNotice('cherry-pick').text).toContain('git cherry-pick --abort')
     expect(operationInProgressNotice('revert').text).toContain('回滚提交')
+    expect(operationInProgressNotice('revert').text).toContain('git revert --continue')
+    expect(operationInProgressNotice('revert').text).toContain('git revert --skip')
     expect(operationInProgressNotice('revert').text).toContain('git revert --abort')
   })
 
@@ -46,5 +48,19 @@ describe('in-progress operation copy', () => {
       type: 'error',
       unconfirmed: true,
     })
+  })
+
+  it('keeps revert outcomes distinct and preserves the unconfirmed marker', () => {
+    expect(revertNotice({ outcome: 'reverted', headShort: 'abc1234' })).toEqual({
+      type: 'success',
+      text: '已创建撤销提交 abc1234。',
+    })
+    expect(revertNotice({ outcome: 'empty' }).text).toContain('无需运行 git revert --skip')
+    expect(revertNotice({ outcome: 'conflict' }).text).toContain('git revert --continue')
+    expect(revertNotice({ outcome: 'unconfirmed', reason: '撤销已执行，但结果无法确认。' })).toMatchObject({
+      type: 'error',
+      unconfirmed: true,
+    })
+    expect(revertNotice({ execution: { rejected: true, userMessage: '工作区有改动。' } }).text).toContain('本地校验拒绝')
   })
 })

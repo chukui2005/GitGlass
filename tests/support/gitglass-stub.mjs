@@ -223,6 +223,9 @@ export function createGitglassStub(overrides = {}) {
     // 遴选单个提交（cherry-pick）：默认「什么都没配」，用例只覆盖自己关心的那一支。
     prepareCherryPick: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置遴选计划。', plan: null, preview: null })),
     executeCherryPick: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置遴选执行。', outcome: 'failed', execution: null, state: null, conflicts: null, head: '', headShort: '' })),
+    // 撤销单个提交（revert）：默认「什么都没配」，用例只覆盖自己关心的那一支。
+    prepareRevert: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置撤销计划。', plan: null, preview: null })),
+    executeRevert: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置撤销执行。', outcome: 'failed', execution: null, state: null, conflicts: null, head: '', headShort: '' })),
   }
   return Object.assign(stub, overrides)
 }

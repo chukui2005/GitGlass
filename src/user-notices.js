@@ -72,6 +72,12 @@ export function operationInProgressNotice(kind) {
       text: "仓库正在进行遴选提交操作。请在冲突面板解决冲突后，于终端运行 git cherry-pick --continue 继续；没有可应用的变更时运行 git cherry-pick --skip；放弃则运行 git cherry-pick --abort。",
     };
   }
+  if (kind === "revert") {
+    return {
+      type: "error",
+      text: "仓库正在进行回滚提交操作。请在冲突面板解决冲突后，于终端运行 git revert --continue 继续；需要跳过这次回滚时运行 git revert --skip；放弃则运行 git revert --abort。",
+    };
+  }
   const label = OPERATION_LABELS[kind] || "Git";
   return {
     type: "error",
@@ -183,6 +189,63 @@ export function cherryPickNotice(result) {
   return withCherryPickReason(
     { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE },
     result,
+  );
+}
+
+/**
+ * 撤销的反馈按 Git 的真实结局分开：成功（真的创建了新撤销提交）、冲突、
+ * 空结果（Git 没有创建提交，也没有留下回滚状态）、停在回滚状态与普通失败。
+ * 任何结局都不把 Git 的原始 stderr 透传到通知里，诊断只留在命令账本。
+ */
+export function revertNotice(result) {
+  const execution = result?.execution;
+  const withReason = (notice) =>
+    result?.reasonCode
+      ? { ...notice, reasonCode: result.reasonCode, reasonParams: result.reasonParams || null, reasonFamily: "revert" }
+      : notice;
+  if (execution?.rejected || result?.record?.rejected) {
+    return withReason({
+      type: "error",
+      text: `${REJECTION_PREFIX}${execution?.userMessage || result?.record?.userMessage || result?.reason || "请重新预览后重试。"}`,
+    });
+  }
+  if (result?.outcome === "reverted") {
+    return {
+      type: "success",
+      text: result.headShort ? `已创建撤销提交 ${result.headShort}。` : "已创建撤销提交。",
+    };
+  }
+  if (result?.outcome === "conflict") {
+    return {
+      type: "error",
+      text: "撤销产生了冲突；解决并暂存全部冲突文件后，在终端运行 git revert --continue 继续，或运行 git revert --abort 放弃。",
+    };
+  }
+  if (result?.outcome === "empty") {
+    return {
+      type: "error",
+      text: "这次撤销没有产生变更，Git 没有创建提交，也没有停在回滚状态。请刷新后检查当前分支、HEAD 与工作区；无需运行 git revert --skip。",
+    };
+  }
+  if (result?.outcome === "stopped") {
+    return {
+      type: "error",
+      text: "Git 停在回滚提交状态；请在终端运行 git revert --continue 完成，或运行 git revert --abort 放弃。",
+    };
+  }
+  if (result?.outcome === "no-change") {
+    return { type: "error", text: "没有创建新的撤销提交。" };
+  }
+  if (result?.outcome === "unconfirmed") {
+    return {
+      type: "error",
+      text: String(result?.reason || "").trim() || "撤销已执行，但无法完整读取当前状态，结果无法确认。请刷新后检查当前分支、HEAD、工作区与冲突状态。",
+      // 结果不可确认是一个需要用户核对的持久提醒，不能被普通的操作结束提示替换。
+      unconfirmed: true,
+    };
+  }
+  return withReason(
+    { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE },
   );
 }
 
