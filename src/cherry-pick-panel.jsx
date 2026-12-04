@@ -1,5 +1,6 @@
 import { GitCommit, WarningCircle } from "@phosphor-icons/react";
 import { t } from "./i18n.js";
+import { cherryPickReasonText } from "./cherry-pick-reason.js";
 
 // 遴选单个提交的右栏计划面：只接收 props，不发 IPC。
 //
@@ -29,7 +30,7 @@ export function CherryPickContext({ task, loading, onPrepare, onConfirm, onCance
           <div className="inspector-message" role="alert">
             <WarningCircle size={19} aria-hidden="true" />
             <div>
-              <strong>{t(task.reason || "无法预览这次遴选，请查看命令账本。")}</strong>
+              <strong>{cherryPickReasonText(task)}</strong>
               <p>{t("GitGlass 不会自动 stash、清理或覆盖工作区内容。")}</p>
             </div>
           </div>

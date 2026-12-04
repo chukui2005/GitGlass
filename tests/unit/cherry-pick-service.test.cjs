@@ -222,8 +222,15 @@ function fakeService(options = {}) {
     mergeBase: options.mergeBase ?? SHA_A,
     mergeTreeOk: options.mergeTreeOk !== false,
     mergeTreeTruncated: options.mergeTreeTruncated === true,
+    mergeTreeExitCode: options.mergeTreeExitCode ?? 0,
+    mergeTreeMessage: options.mergeTreeMessage ?? '',
+    mktreeOk: options.mktreeOk !== false,
     targetTree: options.targetTree ?? TREE_OID,
+    targetDiff: options.targetDiff,
     targetDiffTruncated: options.targetDiffTruncated === true,
+    directoryIgnored: options.directoryIgnored ?? '',
+    directoryIgnoredOk: options.directoryIgnoredOk !== false,
+    directoryIgnoredTruncated: options.directoryIgnoredTruncated === true,
     branchOk: options.branchOk !== false,
     branchTruncated: options.branchTruncated === true,
     statusOk: options.statusOk !== false,
@@ -235,6 +242,7 @@ function fakeService(options = {}) {
     changedTruncated: options.changedTruncated === true,
     parentsOk: options.parentsOk !== false,
     parentsTruncated: options.parentsTruncated === true,
+    parentsFormat: options.parentsFormat ?? 'normal',
     executionOk: options.executionOk !== false,
     movesHead: options.movesHead !== false,
     nextHead: options.nextHead ?? SHA_C,
@@ -266,23 +274,45 @@ function fakeService(options = {}) {
     if (command === 'show') return reply({ stdout: `${world.target}\n${world.parents.join(' ')}\nFixture Author\n2026-01-02T03:04:05+00:00\n${world.subject}\n` })
     if (command === 'diff-tree') {
       const targetDiff = args.includes(world.targetTree)
-      return reply({ stdout: world.changed, outputTruncated: targetDiff ? world.targetDiffTruncated === true : world.changedTruncated === true })
+      return reply({
+        stdout: targetDiff ? world.targetDiff ?? world.changed : world.changed,
+        outputTruncated: targetDiff ? world.targetDiffTruncated === true : world.changedTruncated === true,
+      })
     }
     if (command === 'merge-tree') {
       if (world.mergeTreeOk === false) return reply({ ok: false, exitCode: 128, stderr: 'fatal: fixture merge-tree' })
-      return reply({ stdout: `${world.targetTree}\0`, outputTruncated: world.mergeTreeTruncated === true })
+      const exitCode = world.mergeTreeExitCode
+      return reply({
+        stdout: `${world.targetTree}\0${world.mergeTreeMessage ? `${world.mergeTreeMessage}\0` : ''}`,
+        ok: exitCode === 0,
+        exitCode,
+        outputTruncated: world.mergeTreeTruncated === true,
+      })
+    }
+    if (command === 'mktree') {
+      return world.mktreeOk === false
+        ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture mktree' })
+        : reply({ stdout: `${TREE_OID}\n` })
     }
     if (command === 'check-ignore') return world.ignored ? reply({ stdout: world.ignored }) : reply({ ok: false, exitCode: 1 })
     if (command === 'merge-base') return reply({ stdout: `${world.mergeBase ?? SHA_A}\n` })
     if (command === 'ls-files') {
+      if (args.includes('--others')) {
+        return world.directoryIgnoredOk === false
+          ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture ls-files --others' })
+          : reply({ stdout: world.directoryIgnored, outputTruncated: world.directoryIgnoredTruncated === true })
+      }
       return world.unmergedOk === false
         ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture ls-files' })
         : reply({ stdout: world.unmerged, outputTruncated: world.unmergedTruncated === true })
     }
     if (command === 'rev-list') {
-      return world.parentsOk === false
-        ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture rev-list' })
-        : reply({ stdout: `${world.head} ${world.before}\n`, outputTruncated: world.parentsTruncated === true })
+      if (world.parentsOk === false) return reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture rev-list' })
+      let stdout = `${world.head} ${world.before}\n`
+      if (world.parentsFormat === 'malformed') stdout = 'not a parent list\n'
+      else if (world.parentsFormat === 'wrong-parent') stdout = `${world.head} ${SHA_C}\n`
+      else if (world.parentsFormat === 'missing-parent') stdout = `${world.head}\n`
+      return reply({ stdout, outputTruncated: world.parentsTruncated === true })
     }
     if (command === 'cherry-pick') {
       // 真实的 cherry-pick 会在执行过程中自己写下 CHERRY_PICK_HEAD 或未合并索引，
@@ -484,7 +514,77 @@ describe('preview lifecycle in the service', () => {
     const prepared = await fake.service.prepareCherryPick({ commit: SHA_B })
     expect(prepared).toMatchObject({ ok: false, blocked: true, plan: null, preview: null })
     expect(prepared.reason).toContain('无法可靠读取')
+    expect(prepared.reasonCode).toBe('ignored-path-unreadable')
+    expect(prepared.reasonParams.issues[0]).toMatchObject({ cause: 'not-directory', path: 'blocker/child', ancestor: 'blocker' })
     expect(userCherryPickRecords(fake.records)).toHaveLength(0)
+  })
+
+  it('blocks a file/directory conflict because its alternative path cannot be predicted', async () => {
+    const fake = fakeService({
+      changed: 'foo\0',
+      mergeTreeExitCode: 1,
+      mergeTreeMessage: 'CONFLICT (file/directory)',
+      targetDiff: 'foo~1234567 (add foo file)\0',
+    })
+    const prepared = await fake.service.prepareCherryPick({ commit: SHA_B })
+    expect(prepared).toMatchObject({ ok: false, blocked: true, plan: null, preview: null })
+    expect(prepared.reason).toContain('文件与目录')
+    expect(userCherryPickRecords(fake.records)).toHaveLength(0)
+  })
+
+  it('blocks any conflict that introduces paths outside the source commit', async () => {
+    const fake = fakeService({
+      changed: 'foo\0',
+      mergeTreeExitCode: 1,
+      targetDiff: 'foo~unexpected\0',
+    })
+    const prepared = await fake.service.prepareCherryPick({ commit: SHA_B })
+    expect(prepared).toMatchObject({ ok: false, blocked: true, plan: null, preview: null })
+    expect(prepared.reason).toContain('替代路径')
+  })
+
+  it('still allows an ordinary content conflict whose result paths are source paths', async () => {
+    const fake = fakeService({
+      changed: 'shared.txt\0',
+      mergeTreeExitCode: 1,
+      targetDiff: 'shared.txt\0',
+    })
+    const prepared = await fake.service.prepareCherryPick({ commit: SHA_B })
+    expect(prepared.ok, prepared.reason).toBe(true)
+  })
+
+  it('blocks a target path that is a directory with ignored contents', async () => {
+    const fake = fakeService({ changed: 'foo\0', directoryIgnored: 'foo/cache\0foo/nested/cache2\0' })
+    fs.mkdirSync(path.join(fake.root, 'foo'))
+    const prepared = await fake.service.prepareCherryPick({ commit: SHA_B })
+    expect(prepared).toMatchObject({ ok: false, blocked: true, plan: null, preview: null })
+    expect(prepared.reason).toContain('foo/cache')
+    expect(prepared.reason).toContain('foo/nested/cache2')
+  })
+
+  it('blocks when a target directory cannot be inspected completely', async () => {
+    for (const options of [{ directoryIgnoredOk: false }, { directoryIgnoredTruncated: true }]) {
+      const fake = fakeService({ changed: 'foo\0', ...options })
+      fs.mkdirSync(path.join(fake.root, 'foo'))
+      const prepared = await fake.service.prepareCherryPick({ commit: SHA_B })
+      expect(prepared, JSON.stringify(options)).toMatchObject({ ok: false, blocked: true, plan: null })
+      expect(prepared.reason).toContain('目标目录')
+    }
+  })
+
+  it('checks directory contents for a root commit too', async () => {
+    const fake = fakeService({ parents: [], changed: 'foo\0', directoryIgnored: 'foo/cache\0' })
+    fs.mkdirSync(path.join(fake.root, 'foo'))
+    const prepared = await fake.service.prepareCherryPick({ commit: SHA_B })
+    expect(prepared).toMatchObject({ ok: false, blocked: true, plan: null, preview: null })
+    expect(prepared.reason).toContain('foo/cache')
+  })
+
+  it('blocks a root commit when the empty tree or root target simulation is unavailable', async () => {
+    const fake = fakeService({ parents: [], mktreeOk: false })
+    const prepared = await fake.service.prepareCherryPick({ commit: SHA_B })
+    expect(prepared).toMatchObject({ ok: false, blocked: true, plan: null, preview: null })
+    expect(prepared.reason).toContain('空树')
   })
 
   it('expires the plan when the target, the worktree or the repository changed after the preview', async () => {
@@ -569,7 +669,7 @@ describe('unconfirmed post-execution reads', () => {
       const prepared = await service.prepareCherryPick({ commit: SHA_B })
       expect(prepared.ok, prepared.reason).toBe(true)
       const executed = await service.executeCherryPick({ commit: SHA_B }, prepared.plan.operationId)
-      expect(executed, label).toMatchObject({ ok: false, blocked: false, outcome: 'failed' })
+      expect(executed, label).toMatchObject({ ok: false, blocked: false, outcome: 'unconfirmed' })
       expect(executed.reason, label).toContain('无法完整读取当前状态')
     })
   }
@@ -577,12 +677,17 @@ describe('unconfirmed post-execution reads', () => {
   for (const [label, mutate] of [
     ['parent read failure', (world) => { world.parentsOk = false }],
     ['parent read truncated', (world) => { world.parentsTruncated = true }],
+    ['parent output malformed', (world) => { world.parentsFormat = 'malformed' }],
+    ['parent output missing the parent', (world) => { world.parentsFormat = 'missing-parent' }],
+    ['parent output points at another commit', (world) => { world.parentsFormat = 'wrong-parent' }],
   ]) {
-    it(`does not report success when ${label}`, async () => {
+    it(`does not report success or a plain failure when ${label}`, async () => {
       const { service } = fakeService({ onExecute: (world) => mutate(world) })
       const prepared = await service.prepareCherryPick({ commit: SHA_B })
       const executed = await service.executeCherryPick({ commit: SHA_B }, prepared.plan.operationId)
-      expect(executed, label).toMatchObject({ ok: false, blocked: false, outcome: 'failed' })
+      expect(executed, label).toMatchObject({ ok: false, blocked: false, outcome: 'unconfirmed' })
+      expect(executed.reason, label).toContain('父关系')
+      expect(executed.reason, label).not.toContain('遴选没有完成')
     })
   }
 })
