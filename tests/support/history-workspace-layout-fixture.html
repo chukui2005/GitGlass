@@ -8,15 +8,16 @@
   <body>
     <main class="app-shell">
       <header class="topbar">
-        <div class="brand"><span>◇</span><h1>GitGlass</h1><span class="topbar-divider"></span><strong>demo-repo-with-a-long-name</strong></div>
-        <div class="top-state"><span>⌘ <code>master</code></span><span class="dirty">3 个改动</span></div>
+        <div class="topbar-group topbar-left"><div class="brand"><span>◇</span><h1>GitGlass</h1><span class="topbar-divider"></span><strong>demo-repo-with-a-long-name</strong></div>
+        <div class="top-state"><span>⌘ <code>long-feature-branch-name</code></span><span class="clean">Working tree clean</span><span class="sync-counts">↑ 0 ↓ 0</span></div></div>
+        <nav class="view-switch"><button class="view-tab">▣<span class="view-tab-label">Workspace</span></button><button class="view-tab">◫<span class="view-tab-label">History</span></button></nav>
         <div class="top-actions">
-          <button type="button" class="top-action" aria-label="命令">⌕<span class="top-action-label">命令</span></button>
-          <button type="button" class="top-action" aria-label="工作区">▣<span class="top-action-label">工作区</span></button>
-          <button type="button" class="top-action" aria-label="历史审查">◫<span class="top-action-label">历史审查</span></button>
-          <button type="button" class="top-action" aria-label="恢复">◎<span class="top-action-label">恢复</span></button>
-          <button type="button" class="top-action" aria-label="打开仓库">▱<span class="top-action-label">打开仓库</span></button>
-          <button type="button" class="sync-action" aria-label="同步远程状态">↻<span class="top-action-label">同步</span></button>
+          <button class="icon-button">↻</button><button class="icon-button">⚙</button>
+          <button class="toolbar-button">⌕<span class="top-action-label">Command</span></button>
+          <button class="toolbar-button">◎<span class="top-action-label">Recovery</span></button>
+          <div class="open-repository"><button class="secondary-button">▱<span class="top-action-label">Open repository</span></button><button class="icon-button">⌄</button></div>
+          <button class="secondary-button">☁<span class="top-action-label">Clone</span></button>
+          <button class="secondary-button">↻<span class="top-action-label">Fetch...</span></button>
         </div>
       </header>
       <div class="workspace history-workspace">

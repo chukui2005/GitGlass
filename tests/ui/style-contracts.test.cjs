@@ -71,9 +71,9 @@ describe('workbench style contracts', () => {
     // 交互控件退出拖拽区；macOS 保留左侧原生交通灯空间。
     expect(styles).toContain('.topbar button,.topbar input,.top-state{-webkit-app-region:no-drag}')
     expect(declarations(styles, '.platform-darwin .topbar')).toMatchObject({ 'padding-left': '78px' })
-    // 1240px 以下先把文字标签折成图标，title / aria-label 仍在。
+    // 空间不足时把文字标签折成图标，title / aria-label 仍在。
     expect(styles).toContain('@media(max-width:1240px){.view-tab-label{display:none}')
-    expect(styles).toContain('@media(max-width:1240px){.top-action-label{display:none}}')
+    expect(styles).toContain('@media(max-width:1500px){.top-action-label{display:none}}')
   })
 
   it('gives each ledger record two lines with two distinct type sizes', () => {

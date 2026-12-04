@@ -299,7 +299,7 @@ describe('Design tokens: 顶栏层次', () => {
     // 48px 应用栏 + 三列 grid：左组、居中的视图切换、右动作组。
     expect(declarations(styles, '.topbar')).toMatchObject({
       display: 'grid',
-      'grid-template-columns': 'minmax(0,1fr) auto minmax(0,1fr)',
+      'grid-template-columns': 'minmax(0,1fr) auto max-content',
       height: '48px',
       '-webkit-app-region': 'drag',
     })
