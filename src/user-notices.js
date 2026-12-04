@@ -61,9 +61,16 @@ const OPERATION_LABELS = {
 export function operationInProgressNotice(kind) {
   if (!kind) return null;
   // 合并可以在 GitGlass 里完成或中止（冲突面板），所以这里不再把用户支到终端；
-  // rebase / cherry-pick / revert 仍然只能在终端处理。
+  // rebase / cherry-pick / revert 仍然只能在终端处理。遴选的首版不做安全的继续/
+  // 中止，因此把三种真实恢复方式都写清楚，重启后横幅仍然可见。
   if (kind === "merge") {
     return { type: "error", text: "仓库正在进行合并；请在冲突面板解决冲突后继续或中止。" };
+  }
+  if (kind === "cherry-pick") {
+    return {
+      type: "error",
+      text: "仓库正在进行遴选提交操作。请在冲突面板解决冲突后，于终端运行 git cherry-pick --continue 继续；没有可应用的变更时运行 git cherry-pick --skip；放弃则运行 git cherry-pick --abort。",
+    };
   }
   const label = OPERATION_LABELS[kind] || "Git";
   return {
@@ -109,6 +116,43 @@ export function mergeAbortNotice(result) {
 export function mergetoolNotice(result) {
   if (result?.execution?.rejected) return { type: "error", text: `${REJECTION_PREFIX}${result?.execution?.userMessage || "请重新预览后重试。"}` };
   if (result?.ok) return { type: "success", text: "合并工具已处理这个文件。" };
+  return { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE };
+}
+
+/**
+ * 遴选的反馈按 Git 的真实结局分开：成功（真的创建了新提交）、冲突（索引里有
+ * 未合并项）、空提交（Git 停在遴选状态，需要 --skip）与普通失败。
+ * 任何结局都不把 Git 的原始 stderr 透传到通知里，诊断只留在命令账本。
+ */
+export function cherryPickNotice(result) {
+  const execution = result?.execution;
+  if (execution?.rejected) {
+    return {
+      type: "error",
+      text: `${REJECTION_PREFIX}${execution.userMessage || "请重新预览后重试。"}`,
+    };
+  }
+  if (result?.outcome === "picked") {
+    return {
+      type: "success",
+      text: result.headShort ? `已遴选提交 ${result.headShort}。` : "已遴选提交。",
+    };
+  }
+  if (result?.outcome === "conflict") {
+    return { type: "error", text: "遴选产生了冲突；请在冲突面板解决后继续。" };
+  }
+  if (result?.outcome === "empty") {
+    return {
+      type: "error",
+      text: "这个提交没有可应用的变更；Git 已停在遴选状态，请运行 git cherry-pick --skip 结束这次遴选，或运行 git cherry-pick --abort 放弃。",
+    };
+  }
+  if (result?.outcome === "stopped") {
+    return { type: "error", text: "Git 停在遴选状态；请在终端完成或放弃后再继续。" };
+  }
+  if (result?.outcome === "no-change") {
+    return { type: "error", text: "没有可应用的变更。" };
+  }
   return { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE };
 }
 

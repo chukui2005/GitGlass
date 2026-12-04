@@ -49,6 +49,7 @@ import { branchName, useSafetyPlans } from "./use-safety-plans.js";
 import { useRemoteOverview } from "./use-remote-overview.js";
 import { useCloneRepository } from "./use-clone-repository.js";
 import { useMerge } from "./use-merge.js";
+import { useCherryPick } from "./use-cherry-pick.js";
 import { usePanelResize } from "./use-panel-resize.js";
 import { useStash } from "./use-stash.js";
 import { StashApplyContext, StashSaveContext, StashSection } from "./stash-panel.jsx";
@@ -59,6 +60,7 @@ import { useEditor } from "./use-editor.js";
 import { useLanguage } from "./use-language.js";
 import { I18nProvider, t } from "./i18n.js";
 import { ConflictPanel, MergeAbortContext, MergeTaskContext, MergetoolContext } from "./merge-panel.jsx";
+import { CherryPickContext } from "./cherry-pick-panel.jsx";
 import { HistoryGraphNotice, HistoryRefs } from "./history-graph.jsx";
 import {
   BatchStageToolbar,
@@ -386,6 +388,20 @@ export function App() {
     setFocusedOperationId,
     onSelectFile: loadDiff,
   });
+  // 遴选单个提交：从历史视图选中普通提交后进入「预览 → 确认」。
+  // 冲突或空提交会切回工作区，让已有冲突面板与状态横幅继续接手。
+  const cherry = useCherryPick({
+    gitglass: window.gitglass,
+    repo,
+    loading,
+    setLoading,
+    refreshLedger,
+    refreshAll,
+    setNotice,
+    presetLedger,
+    setFocusedOperationId,
+    onNeedsWorkspace: () => setHistoryMode(false),
+  });
   const staged = useMemo(
     () => state.files.filter((file) => file.area === "staged"),
     [state.files],
@@ -615,6 +631,7 @@ export function App() {
     setStageSelection(new Set());
     // 合并计划与冲突视图属于上一个仓库：切库/失效时一起作废。
     merge.resetMerge();
+    cherry.resetCherryPick();
     setBranches([]);
     resetHistoryState();
     applyOverview(null);
@@ -859,6 +876,7 @@ export function App() {
     setStageSelection(new Set());
     // 旧仓库的合并计划与冲突视图同样作废。
     merge.resetMerge();
+    cherry.resetCherryPick();
     // 新仓库从收起态开始：总览按需读取，不会带着旧仓库的数据自动展开。
     setStagedOverviewOpen(false);
     setStagedOverview({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
@@ -944,12 +962,19 @@ export function App() {
     remoteTask,
     recoveryOpen,
     cloneOpen: clone.open,
-  }) || Boolean(stash.task) || mergeContextOpen;
+  }) || Boolean(stash.task) || mergeContextOpen || Boolean(cherry.cherryTask);
   const blockingContextOpen = modalOpen || updates.open;
   // A merge/rebase in progress is state, not a transient message: keep it
   // visible until the user resolves it, even if a notice is dismissed.
   const operationBanner = state?.operation ? operationInProgressNotice(state.operation) : null;
-  const workspaceBanner = operationBanner || notice;
+  // 遴选停在 Git 里时优先显示这次遴选的具体结局：空提交要 --skip、冲突要
+  // --continue 或 --abort。仓库恢复正常后（state.operation 变空）再清除。
+  const cherryOperationBanner =
+    state?.operation === "cherry-pick" && cherry.cherryOutcomeNotice
+      ? cherry.cherryOutcomeNotice
+      : null;
+  const workspaceBanner = cherryOperationBanner || operationBanner || notice;
+  const clearCherryOutcome = cherry.clearCherryOutcome;
   const noticeWaiting = noticeHovered || noticeFocused;
   // 瞬时通知出现（或被新内容替换）就开始计时；文案变化会重新计满整段时间。
   // 依赖只放 notice 对象和 state.operation 原始值，并在 effect 里就地推出
@@ -980,11 +1005,12 @@ export function App() {
       operationNoticeRef.current = operation;
       return;
     }
+    clearCherryOutcome();
     if (operationNoticeRef.current) {
       operationNoticeRef.current = null;
       setNotice(operationFinishedNotice());
     }
-  }, [state?.operation]);
+  }, [state?.operation, clearCherryOutcome]);
   // 关闭提交后，模态已卸载，顶栏按钮也已恢复可用。
   // 直接恢复焦点，让被遮挡或最小化的窗口也能保留键盘位置。
   useEffect(() => {
@@ -1019,6 +1045,7 @@ export function App() {
   function escapeCurrentContext() {
     if (settingsOpen) { closeSettings(); return; }
     if (stash.task) { stash.cancel(); return; }
+    if (cherry.cherryTask) { cherry.cancelCherryPick(); return; }
     if (safetyPlan) { setSafetyPlan(null); return; }
     if (branchPlan) { setBranchPlan(null); return; }
     if (remotePlan) { setRemotePlan(null); return; }
@@ -1129,7 +1156,15 @@ export function App() {
           onApply: applyHunkSelection,
         }
       : null;
-  const inspector = safetyPlan ? (
+  const inspector = cherry.cherryTask ? (
+    <CherryPickContext
+      task={cherry.cherryTask}
+      loading={loading}
+      onPrepare={cherry.prepareCherryPick}
+      onConfirm={cherry.confirmCherryPick}
+      onCancel={cherry.cancelCherryPick}
+    />
+  ) : safetyPlan ? (
     <SafetyContext
       plan={safetyPlan}
       acknowledgement={acknowledgement}
@@ -1674,7 +1709,15 @@ export function App() {
         </section>
         <PanelSplitter side="right" value={panelWidths.right} limits={getPanelLimits("right")} onPointerDown={startPanelResize} onDoubleClick={resetPanelWidth} onKeyDown={resizePanelWithKeyboard} />
         <aside className="context-panel">
-          {historyFile ? (
+          {cherry.cherryTask ? (
+            <CherryPickContext
+              task={cherry.cherryTask}
+              loading={loading}
+              onPrepare={cherry.prepareCherryPick}
+              onConfirm={cherry.confirmCherryPick}
+              onCancel={cherry.cancelCherryPick}
+            />
+          ) : historyFile ? (
             <div className="inspector-flow">
               <div className="inspector-heading"><span>{t("文件历史")}</span><h2 title={historyFile.path}>{historyFile.path}</h2></div>
               <p className="inspector-copy">{t("点击左侧列表中的提交，可查看该文件在对应提交中的真实 Diff。")}</p>
@@ -1742,6 +1785,19 @@ export function App() {
               <button type="button" className="secondary-button" onClick={readHistoryDiff} disabled={loading}>
                 {t("查看完整 Diff")}
               </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => cherry.requestCherryPick(historySelected)}
+                disabled={loading}
+                title={t("把这个提交遴选到当前分支（先预览，不会立即执行）")}
+              >
+                <GitCommit size={15} aria-hidden="true" />
+                {t("遴选此提交…")}
+              </button>
+              <p className="inspector-copy">
+                {t("遴选会在当前分支创建新提交；首版只支持普通、非合并提交，确认前会先显示固定命令与风险。")}
+              </p>
               <section className="history-files">
                 <h3>{t("改动文件")}</h3>
                 {historyDetail?.changedFiles?.length ? (
