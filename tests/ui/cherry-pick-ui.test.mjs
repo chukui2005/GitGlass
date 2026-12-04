@@ -185,7 +185,7 @@ describe('cherry-pick from history review (rendered)', () => {
 
   it('shows the main-process reason instead of a plan when the prepare is blocked', async () => {
     const reason =
-      '工作区存在未提交的变更。GitGlass 不会自动 stash、清理或覆盖它们；请先提交或暂存后再遴选。'
+      '工作区存在未提交的变更。GitGlass 不会自动 stash、清理或覆盖它们；请先提交或移除这些改动后再遴选。'
     const { stub, user } = await renderHistory({
       prepareCherryPick: vi.fn(async () => ({
         ok: false,
@@ -267,9 +267,70 @@ describe('cherry-pick from history review (rendered)', () => {
     expect(
       panel.getByText(/^遴选提交产生了冲突。解决并暂存全部文件后，在终端运行 git cherry-pick --continue 继续，或运行 git cherry-pick --abort 放弃；应用重启后仍会识别这个状态。$/),
     ).toBeInTheDocument()
+    // 状态横幅也始终给出完整恢复命令，不依赖冲突面板是否可见。
+    const banner = document.querySelector('.app-notice')
+    expect(banner?.textContent).toContain('git cherry-pick --continue')
+    expect(banner?.textContent).toContain('git cherry-pick --abort')
     // 首版没有「继续 / 中止」按钮：不允许在没有真实安全路径时给出期待。
     expect(panel.queryByRole('button', { name: '继续合并（创建合并提交）' })).toBeNull()
     expect(panel.queryByRole('button', { name: '中止合并' })).toBeNull()
+  })
+
+  it('keeps the continue/abort guidance after every conflicted file is marked handled and the panel hides', async () => {
+    let resolved = false
+    const conflicts = cherryPickConflicts()
+    const executeCherryPick = vi.fn(async () => {
+      return {
+        ok: false,
+        blocked: false,
+        outcome: 'conflict',
+        reason: CONFLICT_REASON,
+        execution: { ok: false, operationId: 'op-cherry' },
+        state: repositoryState({ files: [] }),
+        conflicts,
+        head: 'a'.repeat(40),
+        headShort: 'aaaaaaa',
+      }
+    })
+    const { stub, user } = await renderHistory({
+      getState: async () => repositoryState({ files: [], operation: 'cherry-pick' }),
+      getConflicts: async () => (resolved ? cleanConflicts({ operation: 'cherry-pick' }) : conflicts),
+      executeCherryPick,
+      operate: vi.fn(async () => {
+        resolved = true
+        return { execution: { ok: true, operationId: 'op-stage' }, state: repositoryState({ files: [] }) }
+      }),
+    })
+    await openCherryPick(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认遴选' }))
+    const panel = within(await waitFor(() => screen.getByRole('region', { name: '合并冲突' })))
+
+    // 最后一个未合并文件被标记已处理后，冲突面板会隐藏；CHERRY_PICK_HEAD 仍在，
+    // 常驻横幅必须继续给出 --continue / --abort，而不是只说「在冲突面板解决」。
+    await user.click(panel.getByRole('button', { name: '标记 shared.txt 已处理' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: '合并冲突' })).toBeNull()
+    })
+    const banner = document.querySelector('.app-notice')
+    expect(banner?.textContent).toContain('git cherry-pick --continue')
+    expect(banner?.textContent).toContain('git cherry-pick --abort')
+    expect(stub.executeCherryPick).toHaveBeenCalledTimes(1)
+  })
+
+  it('restores the full recovery guidance after an app restart with CHERRY_PICK_HEAD still present', async () => {
+    await renderHistory({
+      getState: async () => repositoryState({ files: [], operation: 'cherry-pick' }),
+      getConflicts: async () => cleanConflicts({ operation: 'cherry-pick' }),
+    })
+
+    // 重启后渲染层没有上一次的 outcome 缓存，指引必须来自真实 state / 通用状态横幅。
+    const banner = await waitFor(() => {
+      const node = document.querySelector('.app-notice')
+      expect(node?.textContent).toContain('git cherry-pick --continue')
+      return node
+    })
+    expect(banner.textContent).toContain('git cherry-pick --abort')
+    expect(banner.textContent).toContain('git cherry-pick --skip')
   })
 
   it('reports an empty pick with the --skip recovery instead of a success', async () => {

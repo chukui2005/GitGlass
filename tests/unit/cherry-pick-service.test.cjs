@@ -11,6 +11,7 @@ const SHA_A = 'a'.repeat(40)
 const SHA_B = 'b'.repeat(40)
 const SHA_C = 'c'.repeat(40)
 const SHA256 = 'd'.repeat(64)
+const TREE_OID = 'e'.repeat(40)
 
 describe('cherry-pick request validation', () => {
   it('accepts exactly one full commit id and lowercases it', () => {
@@ -219,6 +220,21 @@ function fakeService(options = {}) {
     ignored: options.ignored ?? '',
     resolveTarget: options.resolveTarget !== false,
     mergeBase: options.mergeBase ?? SHA_A,
+    mergeTreeOk: options.mergeTreeOk !== false,
+    mergeTreeTruncated: options.mergeTreeTruncated === true,
+    targetTree: options.targetTree ?? TREE_OID,
+    targetDiffTruncated: options.targetDiffTruncated === true,
+    branchOk: options.branchOk !== false,
+    branchTruncated: options.branchTruncated === true,
+    statusOk: options.statusOk !== false,
+    statusTruncated: options.statusTruncated === true,
+    headOk: options.headOk !== false,
+    headTruncated: options.headTruncated === true,
+    unmergedOk: options.unmergedOk !== false,
+    unmergedTruncated: options.unmergedTruncated === true,
+    changedTruncated: options.changedTruncated === true,
+    parentsOk: options.parentsOk !== false,
+    parentsTruncated: options.parentsTruncated === true,
     executionOk: options.executionOk !== false,
     movesHead: options.movesHead !== false,
     nextHead: options.nextHead ?? SHA_C,
@@ -228,19 +244,46 @@ function fakeService(options = {}) {
   const reply = (fields = {}) => ({ stdout: '', stderr: '', ok: true, exitCode: 0, outputTruncated: false, timedOut: false, ...fields })
   const respond = ({ argv }) => {
     const [command, ...args] = argv
-    if (command === 'branch') return reply({ stdout: world.branch === 'DETACHED HEAD' ? '' : `${world.branch}\n` })
-    if (command === 'status') return reply({ stdout: world.status })
+    if (command === 'branch') {
+      return world.branchOk === false
+        ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture branch' })
+        : reply({ stdout: world.branch === 'DETACHED HEAD' ? '' : `${world.branch}\n`, outputTruncated: world.branchTruncated === true })
+    }
+    if (command === 'status') {
+      return world.statusOk === false
+        ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture status' })
+        : reply({ stdout: world.status, outputTruncated: world.statusTruncated === true })
+    }
     if (command === 'rev-parse') {
-      if (args.at(-1) === 'HEAD') return reply({ stdout: `${world.head}\n` })
+      if (args.at(-1) === 'HEAD') {
+        return world.headOk === false
+          ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture HEAD' })
+          : reply({ stdout: `${world.head}\n`, outputTruncated: world.headTruncated === true })
+      }
       if (!world.resolveTarget) return reply({ ok: false, exitCode: 1, stderr: 'fatal: bad revision' })
       return reply({ stdout: `${world.target}\n` })
     }
     if (command === 'show') return reply({ stdout: `${world.target}\n${world.parents.join(' ')}\nFixture Author\n2026-01-02T03:04:05+00:00\n${world.subject}\n` })
-    if (command === 'diff-tree') return reply({ stdout: world.changed })
+    if (command === 'diff-tree') {
+      const targetDiff = args.includes(world.targetTree)
+      return reply({ stdout: world.changed, outputTruncated: targetDiff ? world.targetDiffTruncated === true : world.changedTruncated === true })
+    }
+    if (command === 'merge-tree') {
+      if (world.mergeTreeOk === false) return reply({ ok: false, exitCode: 128, stderr: 'fatal: fixture merge-tree' })
+      return reply({ stdout: `${world.targetTree}\0`, outputTruncated: world.mergeTreeTruncated === true })
+    }
     if (command === 'check-ignore') return world.ignored ? reply({ stdout: world.ignored }) : reply({ ok: false, exitCode: 1 })
     if (command === 'merge-base') return reply({ stdout: `${world.mergeBase ?? SHA_A}\n` })
-    if (command === 'ls-files') return reply({ stdout: world.unmerged })
-    if (command === 'rev-list') return reply({ stdout: `${world.head} ${world.before}\n` })
+    if (command === 'ls-files') {
+      return world.unmergedOk === false
+        ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture ls-files' })
+        : reply({ stdout: world.unmerged, outputTruncated: world.unmergedTruncated === true })
+    }
+    if (command === 'rev-list') {
+      return world.parentsOk === false
+        ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture rev-list' })
+        : reply({ stdout: `${world.head} ${world.before}\n`, outputTruncated: world.parentsTruncated === true })
+    }
     if (command === 'cherry-pick') {
       // 真实的 cherry-pick 会在执行过程中自己写下 CHERRY_PICK_HEAD 或未合并索引，
       // 所以「执行后状态」只能在这个时刻注入，而不是执行前。
@@ -423,6 +466,27 @@ describe('preview lifecycle in the service', () => {
     expect(userCherryPickRecords(fake.records)).toHaveLength(0)
   })
 
+  it('refuses to plan when the actual cherry-pick target tree cannot be computed safely', async () => {
+    for (const options of [{ mergeTreeOk: false }, { mergeTreeTruncated: true }, { targetDiffTruncated: true }, { targetTree: 'not-a-tree' }]) {
+      const fake = fakeService(options)
+      const prepared = await fake.service.prepareCherryPick({ commit: SHA_B })
+      expect(prepared, JSON.stringify(options)).toMatchObject({ ok: false, blocked: true, plan: null, preview: null })
+      expect(prepared.reason).toContain('目标路径')
+      expect(userCherryPickRecords(fake.records)).toHaveLength(0)
+    }
+  })
+
+  it('blocks conservatively when the state of an ignored path cannot be read', async () => {
+    // blocker 是文件，blocker/child 无法 lstat（ENOTDIR）。这不能当成「不存在」，
+    // 因为无法证明执行是安全的。
+    const fake = fakeService({ changed: 'blocker/child\0', ignored: 'blocker/child\0' })
+    fs.writeFileSync(path.join(fake.root, 'blocker'), 'not a directory\n')
+    const prepared = await fake.service.prepareCherryPick({ commit: SHA_B })
+    expect(prepared).toMatchObject({ ok: false, blocked: true, plan: null, preview: null })
+    expect(prepared.reason).toContain('无法可靠读取')
+    expect(userCherryPickRecords(fake.records)).toHaveLength(0)
+  })
+
   it('expires the plan when the target, the worktree or the repository changed after the preview', async () => {
     const target = fakeService()
     const targetPlan = await target.service.prepareCherryPick({ commit: SHA_B })
@@ -454,8 +518,7 @@ describe('preview lifecycle in the service', () => {
     expect(unknown).toMatchObject({ ok: false, blocked: true, reason: PREVIEW_EXPIRED, execution: null })
   })
 
-  it('reports an empty pick as a failure state instead of success', async () => {
-    // Git 对空提交退出 1、留下 CHERRY_PICK_HEAD，但索引与工作区都干净。
+  it('reports an empty pick as a failure state instead of success', async () => {    // Git 对空提交退出 1、留下 CHERRY_PICK_HEAD，但索引与工作区都干净。
     const emptyPick = (state, root) => {
       fs.writeFileSync(path.join(root, '.git', 'CHERRY_PICK_HEAD'), `${SHA_B}\n`)
       state.executionOk = false
@@ -486,4 +549,40 @@ describe('preview lifecycle in the service', () => {
     expect(executed.conflicts).toMatchObject({ unmergedCount: 1, files: [{ path: 'shared.txt', code: 'UU' }] })
     expect(userCherryPickRecords(records)).toHaveLength(1)
   })
+})
+
+describe('unconfirmed post-execution reads', () => {
+  // Git 退出 0 之后，只要任一决定性读取失败或被截断，就不能把结局说成成功。
+  const cases = [
+    ['status read failure', (world) => { world.statusOk = false }],
+    ['branch read failure', (world) => { world.branchOk = false }],
+    ['status output truncated', (world) => { world.statusTruncated = true }],
+    ['branch output truncated', (world) => { world.branchTruncated = true }],
+    ['unmerged index read failure', (world) => { world.unmergedOk = false }],
+    ['unmerged index truncated', (world) => { world.unmergedTruncated = true }],
+    ['HEAD read failure', (world) => { world.headOk = false }],
+    ['HEAD read truncated', (world) => { world.headTruncated = true }],
+  ]
+  for (const [label, mutate] of cases) {
+    it(`does not report success when ${label}`, async () => {
+      const { service } = fakeService({ onExecute: (world) => mutate(world) })
+      const prepared = await service.prepareCherryPick({ commit: SHA_B })
+      expect(prepared.ok, prepared.reason).toBe(true)
+      const executed = await service.executeCherryPick({ commit: SHA_B }, prepared.plan.operationId)
+      expect(executed, label).toMatchObject({ ok: false, blocked: false, outcome: 'failed' })
+      expect(executed.reason, label).toContain('无法完整读取当前状态')
+    })
+  }
+
+  for (const [label, mutate] of [
+    ['parent read failure', (world) => { world.parentsOk = false }],
+    ['parent read truncated', (world) => { world.parentsTruncated = true }],
+  ]) {
+    it(`does not report success when ${label}`, async () => {
+      const { service } = fakeService({ onExecute: (world) => mutate(world) })
+      const prepared = await service.prepareCherryPick({ commit: SHA_B })
+      const executed = await service.executeCherryPick({ commit: SHA_B }, prepared.plan.operationId)
+      expect(executed, label).toMatchObject({ ok: false, blocked: false, outcome: 'failed' })
+    })
+  }
 })
