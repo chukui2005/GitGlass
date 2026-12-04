@@ -37,7 +37,8 @@ import { displayGitCommand } from "./command-display.js";
 import { BrandMark } from "./brand-mark.jsx";
 import { RecentRepositoriesMenu } from "./recent-repositories-menu.jsx";
 import { GENERIC_GIT_FAILURE, editorOpenNotice, hunkOperationNotice, operationFinishedNotice, operationInProgressNotice, operationNotice } from "./user-notices.js";
-import { AUTO_DISMISS_MS, createNoticeTimer, syncNoticeTimer } from "./notice-lifecycle.js";
+import { AUTO_DISMISS_MS, createNoticeTimer, isUnconfirmedNotice, syncNoticeTimer } from "./notice-lifecycle.js";
+import { cherryPickReasonText } from "./cherry-pick-reason.js";
 import { canStartRepositoryContextOperation, resolveRepositoryRefresh } from "./repository-refresh.js";
 import { shouldRefreshOnChange } from "./auto-refresh.js";
 import { isBlockingContextOpen, resolveShortcut, shortcutLabel } from "./shortcut-policy.js";
@@ -974,6 +975,13 @@ export function App() {
       ? cherry.cherryOutcomeNotice
       : null;
   const workspaceBanner = cherryOperationBanner || operationBanner || notice;
+  // 动态原因必须在渲染时按当前界面语言生成，不能把主进程返回的中文兜底文案
+  // 直接塞进通知；路径、祖先路径和错误码由 cherryPickReasonText() 原样保留。
+  const workspaceBannerText = workspaceBanner
+    ? workspaceBanner.reasonCode
+      ? cherryPickReasonText(workspaceBanner)
+      : t(workspaceBanner.text)
+    : "";
   const clearCherryOutcome = cherry.clearCherryOutcome;
   const noticeWaiting = noticeHovered || noticeFocused;
   // 瞬时通知出现（或被新内容替换）就开始计时；文案变化会重新计满整段时间。
@@ -998,7 +1006,10 @@ export function App() {
     setNoticeFocused(false);
   }, [notice]);
   useEffect(() => () => noticeTimerRef.current.cancel(), []);
-  // Announce the end of a merge/rebase once, after the banner disappears.
+  // Announce the end of a merge/rebase/cherry-pick once, after the banner disappears.
+  // 未确认的遴选结果优先于这条普通结束提示：用户完成 / 跳过 / 中止后 operation
+  // 会变空，但提醒必须留到用户核对后主动点 ×，不能被「仓库已回到正常状态」
+  // 静默覆盖。其他 merge / rebase / revert 的结束提示仍按原逻辑出现。
   useEffect(() => {
     const operation = state?.operation ?? null;
     if (operation) {
@@ -1008,7 +1019,7 @@ export function App() {
     clearCherryOutcome();
     if (operationNoticeRef.current) {
       operationNoticeRef.current = null;
-      setNotice(operationFinishedNotice());
+      setNotice((current) => (isUnconfirmedNotice(current) ? current : operationFinishedNotice()));
     }
   }, [state?.operation, clearCherryOutcome]);
   // 关闭提交后，模态已卸载，顶栏按钮也已恢复可用。
@@ -1473,7 +1484,7 @@ export function App() {
           ) : (
             <WarningCircle size={15} weight="fill" />
           )}
-          <span>{t(workspaceBanner.text)}</span>
+          <span>{workspaceBannerText}</span>
           {!operationBanner && (
             <>
               <button

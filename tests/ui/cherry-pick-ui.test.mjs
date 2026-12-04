@@ -9,11 +9,11 @@
 // plan + preview，execute 回传 operationId 并给出 picked / conflict / empty 结局。
 // 停在遴选状态时 `getState()` 会像真服务一样报告 `operation: 'cherry-pick'`
 // （CHERRY_PICK_HEAD 还在），界面据此把恢复说明常驻显示。
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { renderApp } from '../support/render-app.mjs'
-import { I18nProvider, setActiveLanguage } from '../../src/i18n.js'
+import { I18nProvider, hasChinese, setActiveLanguage } from '../../src/i18n.js'
 import { CherryPickContext } from '../../src/cherry-pick-panel.jsx'
 import {
   commitDetailFixture,
@@ -50,6 +50,27 @@ const EMPTY_REASON =
   '这个提交没有可应用的变更；Git 已停在遴选状态，请运行 git cherry-pick --skip 结束这次遴选，或 git cherry-pick --abort 放弃。'
 const CONFLICT_REASON =
   '遴选产生了冲突；请在冲突面板解决并暂存冲突文件，然后在终端运行 git cherry-pick --continue 继续，或运行 git cherry-pick --abort 放弃。'
+const UNCONFIRMED_REASON =
+  '遴选已执行，但无法读取新提交的父关系，结果无法确认。请刷新后检查当前分支、HEAD、工作区与冲突状态。'
+
+// 主进程在预览后的执行前复核里返回的结构化路径原因；英文通知与计划面
+// 必须用同一份翻译，路径 / 祖先路径 / 错误码保持原样。
+const STRUCTURED_REASON_CASES = [
+  {
+    label: 'target path',
+    reasonCode: 'target-path-unreadable',
+    issue: { cause: 'unreadable', path: 'locked dir/file.txt', code: 'EACCES' },
+    wrapper: 'Unable to reliably read the state of target paths',
+    detail: 'Unable to read locked dir/file.txt (error code EACCES)',
+  },
+  {
+    label: 'ignored path',
+    reasonCode: 'ignored-path-unreadable',
+    issue: { cause: 'symlink-parent', path: 'dir with space/file.txt', ancestor: 'dir with space' },
+    wrapper: 'Unable to reliably read the state of ignored files or symbolic links',
+    detail: 'The parent path dir with space of dir with space/file.txt is a symbolic link',
+  },
+]
 
 const cleanConflicts = (overrides = {}) => ({
   ok: true,
@@ -115,9 +136,29 @@ const pickedResult = () => ({
   headShort: 'bbbbbbb',
 })
 
-// 挂载 → 等首屏 → 切到历史审查模式。
-async function renderHistory(overrides = {}) {
+const unconfirmedResult = (reason) => ({
+  ok: false,
+  blocked: false,
+  outcome: 'unconfirmed',
+  reason,
+  execution: { ok: true, operationId: 'op-cherry' },
+  state: repositoryState({ files: [] }),
+  conflicts: cleanConflicts(),
+  head: 'b'.repeat(40),
+  headShort: 'bbbbbbb',
+})
+
+// 挂载 → 等首屏 → 切到历史审查模式。语言由真实 useLanguage 读取，英文用例
+// 从首屏开始就是英文，避免只在组件单测里手工切换而漏掉通知链路。
+async function renderHistory(overrides = {}, locale = 'zh-CN') {
+  const english = locale === 'en-US'
   const view = renderApp({
+    getLanguage: async () => ({
+      ok: true,
+      language: { locale },
+      effectiveLanguage: locale,
+      systemLanguage: locale,
+    }),
     getState: async () => repositoryState({ files: [] }),
     getLedger: async () => [],
     getBranches: async () => ({ branches: [{ name: 'main', current: true }] }),
@@ -131,19 +172,22 @@ async function renderHistory(overrides = {}) {
   })
   const user = userEvent.setup()
   await waitFor(() => {
-    expect(screen.getByRole('button', { name: '历史审查' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: english ? 'History' : '历史审查' })).toBeInTheDocument()
   })
-  await user.click(screen.getByRole('button', { name: '历史审查' }))
+  await user.click(screen.getByRole('button', { name: english ? 'History' : '历史审查' }))
   await waitFor(() => {
-    expect(screen.getByRole('textbox', { name: '搜索提交历史' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: english ? 'Search commit history' : '搜索提交历史' })).toBeInTheDocument()
   })
   return { ...view, user, stub: view.gitglass }
 }
 
 // 选中提交 → 等详情读完（入口可用）→ 点「遴选此提交…」。
-async function openCherryPick(user, commit = SOURCE_COMMIT) {
-  await user.click(await screen.findByRole('button', { name: `查看提交 ${commit.subject}` }))
-  const entry = await screen.findByRole('button', { name: '遴选此提交…' })
+async function openCherryPick(user, commit = SOURCE_COMMIT, locale = 'zh-CN') {
+  const english = locale === 'en-US'
+  await user.click(await screen.findByRole('button', {
+    name: english ? `View commit ${commit.subject}` : `查看提交 ${commit.subject}`,
+  }))
+  const entry = await screen.findByRole('button', { name: english ? 'Cherry-pick this commit…' : '遴选此提交…' })
   await waitFor(() => expect(entry).toBeEnabled())
   await user.click(entry)
 }
@@ -153,6 +197,8 @@ async function openCherryPick(user, commit = SOURCE_COMMIT) {
 async function findPlanPanel(name = '将提交遴选到 main') {
   return within(await screen.findByRole('region', { name }))
 }
+
+afterEach(() => setActiveLanguage('zh-CN'))
 
 describe('cherry-pick from history review (rendered)', () => {
   it('previews the fixed command for the selected commit and runs nothing yet', async () => {
@@ -391,6 +437,134 @@ describe('cherry-pick from history review (rendered)', () => {
 
     expect(await screen.findByText(reason)).toBeInTheDocument()
     expect(screen.queryByText(/已遴选提交/)).toBeNull()
+  })
+
+  it.each(STRUCTURED_REASON_CASES)(
+    'shows the $label recheck reason in the English notice and panel without a write',
+    async ({ reasonCode, issue, wrapper, detail }) => {
+      const executeCherryPick = vi.fn(async () => ({
+        ok: false,
+        blocked: true,
+        outcome: 'failed',
+        // 主进程的中文兜底原因不应出现在英文界面；结构化字段才是通知/面板的来源。
+        reason: '中文兜底原因',
+        reasonCode,
+        reasonParams: { issues: [issue] },
+        execution: null,
+        state: repositoryState({ files: [] }),
+        conflicts: cleanConflicts(),
+        head: '',
+        headShort: '',
+      }))
+      const { stub, user } = await renderHistory({ executeCherryPick }, 'en-US')
+      await openCherryPick(user, SOURCE_COMMIT, 'en-US')
+      await user.click((await findPlanPanel('Cherry-pick commit into main')).getByRole('button', { name: 'Confirm cherry-pick' }))
+      await waitFor(() => expect(stub.executeCherryPick).toHaveBeenCalledTimes(1))
+
+      const banner = document.querySelector('.app-notice')
+      await waitFor(() => expect(banner?.textContent).toContain(wrapper))
+      expect(banner).toHaveTextContent(detail)
+      expect(banner).toHaveTextContent(issue.path)
+      expect(banner.textContent).not.toContain('中文兜底原因')
+      expect(hasChinese(banner.textContent)).toBe(false)
+
+      const panel = within(await screen.findByRole('region', { name: 'Cherry-pick into the current branch' }))
+      const alert = panel.getByRole('alert')
+      expect(alert).toHaveTextContent(wrapper)
+      expect(alert).toHaveTextContent(detail)
+      expect(alert).toHaveTextContent(issue.path)
+      expect(alert.textContent).not.toContain('中文兜底原因')
+      expect(panel.queryByRole('button', { name: 'Confirm cherry-pick' })).toBeNull()
+      expect(panel.getByRole('button', { name: 'Preview again' })).toBeEnabled()
+      // 执行前复核是本地拒绝：计划已失效、仍停留在计划面，没有任何成功提示。
+      expect(screen.queryByText(/Cherry-picked commit/)).toBeNull()
+    },
+  )
+
+  it('keeps an unconfirmed notice when operation is always empty', async () => {
+    let changed = null
+    const getState = vi.fn(async () => repositoryState({ files: [], operation: null }))
+    const { stub, user } = await renderHistory({
+      getState,
+      executeCherryPick: vi.fn(async () => unconfirmedResult(UNCONFIRMED_REASON)),
+      onRepositoryChanged: (callback) => {
+        changed = callback
+        return () => {}
+      },
+    })
+    await openCherryPick(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认遴选' }))
+    await waitFor(() => expect(stub.executeCherryPick).toHaveBeenCalledTimes(1))
+
+    const banner = await waitFor(() => {
+      const node = document.querySelector('.app-notice')
+      expect(node?.textContent).toContain(UNCONFIRMED_REASON)
+      return node
+    })
+    expect(screen.getByRole('button', { name: '已钉住' })).toBeInTheDocument()
+    const callsBefore = stub.getState.mock.calls.length
+
+    // watcher 只看到仓库正常（operation 从始至终为空）：不能再发一条
+    // 「仓库已回到正常状态」把未确认提醒顶掉。
+    await act(async () => { changed({ reason: 'refs' }) })
+    await waitFor(() => expect(stub.getState.mock.calls.length).toBeGreaterThan(callsBefore))
+    expect(banner).toHaveTextContent(UNCONFIRMED_REASON)
+    expect(screen.queryByText('仓库已回到正常状态。')).toBeNull()
+
+    // 只有用户主动关闭才清除这条提醒。
+    await user.click(screen.getByRole('button', { name: '关闭提示' }))
+    await waitFor(() => expect(document.querySelector('.app-notice')).toBeNull())
+  })
+
+  it('does not replace an unconfirmed notice when a cherry-pick operation ends', async () => {
+    let changed = null
+    let operation = null
+    const { stub, user } = await renderHistory({
+      getState: async () => repositoryState({ files: [], operation }),
+      executeCherryPick: vi.fn(async () => unconfirmedResult(UNCONFIRMED_REASON)),
+      onRepositoryChanged: (callback) => {
+        changed = callback
+        return () => {}
+      },
+    })
+    await openCherryPick(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认遴选' }))
+    await waitFor(() => expect(stub.executeCherryPick).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText(UNCONFIRMED_REASON)).toBeInTheDocument()
+
+    // 执行后刷新先看到 Git 仍停在遴选状态（终端里继续 / --skip / --abort 都会
+    // 最终让它变空，这里模拟同一条状态流转）。
+    operation = 'cherry-pick'
+    await act(async () => { changed({ reason: 'head' }) })
+    await waitFor(() => expect(document.querySelector('.app-notice')).toHaveTextContent(UNCONFIRMED_REASON))
+    expect(document.querySelector('.app-notice')).not.toHaveTextContent('仓库已回到正常状态。')
+
+    // 用户在终端完成 / 跳过 / 中止后 operation 变空；未确认提醒必须保留。
+    operation = null
+    await act(async () => { changed({ reason: 'head' }) })
+    await waitFor(() => expect(document.querySelector('.app-notice')).toHaveTextContent(UNCONFIRMED_REASON))
+    expect(document.querySelector('.app-notice')).not.toHaveTextContent('仓库已回到正常状态。')
+    expect(screen.getByRole('button', { name: '已钉住' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '关闭提示' }))
+    await waitFor(() => expect(document.querySelector('.app-notice')).toBeNull())
+  })
+
+  it('still announces the end of a non-cherry-pick operation', async () => {
+    let changed = null
+    let operation = 'rebase'
+    await renderHistory({
+      getState: async () => repositoryState({ files: [], operation }),
+      onRepositoryChanged: (callback) => {
+        changed = callback
+        return () => {}
+      },
+    })
+    await waitFor(() => expect(document.querySelector('.app-notice')).toHaveTextContent('git rebase --abort'))
+
+    operation = null
+    await act(async () => { changed({ reason: 'head' }) })
+    expect(await screen.findByText('仓库已回到正常状态。')).toBeInTheDocument()
   })
 
   it('closes the panel with 返回 without executing anything', async () => {

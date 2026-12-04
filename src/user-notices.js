@@ -120,6 +120,19 @@ export function mergetoolNotice(result) {
 }
 
 /**
+ * 带结构化原因的通知把 reasonCode / reasonParams 一起留住。顶部横幅渲染时和
+ * 计划面共用 cherryPickReasonText()，因此路径、祖先路径和错误码原样保留，
+ * 应用生成的原因则跟随当前界面语言；本地拒绝和账本语义不变。
+ *
+ * @param {{ type: string, text: string }} notice
+ * @param {any} result
+ */
+function withCherryPickReason(notice, result) {
+  if (!result?.reasonCode) return notice;
+  return { ...notice, reasonCode: result.reasonCode, reasonParams: result.reasonParams || null };
+}
+
+/**
  * 遴选的反馈按 Git 的真实结局分开：成功（真的创建了新提交）、冲突（索引里有
  * 未合并项）、空提交（Git 停在遴选状态，需要 --skip）与普通失败。
  * 任何结局都不把 Git 的原始 stderr 透传到通知里，诊断只留在命令账本。
@@ -127,10 +140,10 @@ export function mergetoolNotice(result) {
 export function cherryPickNotice(result) {
   const execution = result?.execution;
   if (execution?.rejected) {
-    return {
+    return withCherryPickReason({
       type: "error",
       text: `${REJECTION_PREFIX}${execution.userMessage || "请重新预览后重试。"}`,
-    };
+    }, result);
   }
   if (result?.outcome === "picked") {
     return {
@@ -159,7 +172,18 @@ export function cherryPickNotice(result) {
   if (result?.outcome === "no-change") {
     return { type: "error", text: "没有可应用的变更。" };
   }
-  return { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE };
+  if (result?.outcome === "unconfirmed") {
+    return {
+      type: "error",
+      text: String(result?.reason || "").trim() || "遴选已执行，但无法完整读取当前状态，请刷新后检查当前分支、HEAD、工作区与冲突状态。",
+      // 结果不可确认是一个需要用户核对的持久提醒，不能被普通的操作结束提示替换。
+      unconfirmed: true,
+    };
+  }
+  return withCherryPickReason(
+    { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE },
+    result,
+  );
 }
 
 /** 「标记已处理」复用暂存逻辑，所以反馈也按暂存结果说。 */
