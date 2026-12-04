@@ -17,6 +17,8 @@ const PREPARE_ERROR = "无法预览这次遴选，请查看命令账本。";
  * @property {any} plan
  * @property {boolean} blocked
  * @property {string} reason
+ * @property {string} [reasonCode]
+ * @property {any} [reasonParams]
  * @property {any} preview
  */
 
@@ -28,7 +30,7 @@ const PREPARE_ERROR = "无法预览这次遴选，请查看命令账本。";
  * @property {(value: boolean) => void} setLoading
  * @property {(cycle?: string) => Promise<void>} refreshLedger
  * @property {() => Promise<unknown>} refreshAll
- * @property {(notice: { type: string, text: string }) => void} setNotice
+ * @property {(notice: { type: string, text: string, pinned?: boolean }) => void} setNotice
  * @property {(tab?: "user" | "background") => void} presetLedger
  * @property {(operationId: string | null) => void} setFocusedOperationId
  * @property {() => void} [onNeedsWorkspace] 冲突或停在遴选状态时切回工作区，
@@ -91,6 +93,8 @@ export function useCherryPick({
           plan: result?.plan || null,
           blocked: !result?.ok,
           reason: result?.ok ? "" : result?.reason || PREPARE_ERROR,
+          reasonCode: result?.ok ? "" : result?.reasonCode || "",
+          reasonParams: result?.ok ? null : result?.reasonParams || null,
           preview: result?.ok ? result.preview || null : null,
         };
       });
@@ -98,7 +102,7 @@ export function useCherryPick({
       if (token !== sequence.current) return;
       setTask((current) =>
         current && current.commit === commit
-          ? { ...current, plan: null, blocked: true, reason: PREPARE_ERROR, preview: null }
+          ? { ...current, plan: null, blocked: true, reason: PREPARE_ERROR, reasonCode: "", reasonParams: null, preview: null }
           : current,
       );
     } finally {
@@ -127,6 +131,8 @@ export function useCherryPick({
         plan: result?.plan || null,
         blocked: !result?.ok,
         reason: result?.ok ? "" : result?.reason || PREPARE_ERROR,
+        reasonCode: result?.ok ? "" : result?.reasonCode || "",
+        reasonParams: result?.ok ? null : result?.reasonParams || null,
         preview: result?.ok ? result.preview || null : null,
       });
     } catch {
@@ -138,6 +144,8 @@ export function useCherryPick({
         plan: null,
         blocked: true,
         reason: PREPARE_ERROR,
+        reasonCode: "",
+        reasonParams: null,
         preview: null,
       });
     } finally {
@@ -155,18 +163,21 @@ export function useCherryPick({
       const result = await gitglass.executeCherryPick({ commit: current.commit }, current.plan.operationId);
       setFocusedOperationId(result?.execution?.operationId || current.plan.operationId || null);
       const notice = cherryPickNotice(result);
-      const stoppedInGit = result?.outcome === "conflict" || result?.outcome === "empty" || result?.outcome === "stopped";
-      // 冲突与「停在遴选状态」是仓库状态：通知会被状态横幅盖住，因此同时放进
-      // 常驻说明。state.operation 尚未刷新或读取失败时，瞬时通知仍然可见。
+      const stoppedInGit = ["conflict", "empty", "stopped", "unconfirmed"].includes(result?.outcome);
+      // 冲突、空提交与「已执行但结果无法确认」都是仓库状态：通知会被状态横幅盖住，
+      // 因此同时放进常驻说明；state.operation 尚未刷新或读取失败时瞬时通知仍可见。
       if (stoppedInGit) setOutcomeNotice(notice);
-      setNotice(notice);
+      // 「已执行但结果无法确认」需要用户核对仓库；即使 state.operation 已消失，
+      // 也把通知钉住，避免 6 秒后只剩一条普通成功/失败印象。
+      if (result?.outcome === "unconfirmed") setNotice({ ...notice, pinned: true });
+      else setNotice(notice);
       // 这些结局都需要用户在 GitGlass 里继续处理：切回工作区，冲突文件来自真实索引。
       if (stoppedInGit) {
         onNeedsWorkspace?.();
       }
       // Git 已经运行过（或预览已被消费）时计划不能复用；本地拒绝则保留面板，
       // 用户清理工作区后可以重新预览。
-      if (result?.execution || result?.outcome === "conflict" || result?.outcome === "picked" || result?.outcome === "empty" || result?.outcome === "stopped" || result?.outcome === "no-change") {
+      if (result?.execution || result?.outcome === "conflict" || result?.outcome === "picked" || result?.outcome === "empty" || result?.outcome === "stopped" || result?.outcome === "unconfirmed" || result?.outcome === "no-change") {
         setTask(null);
       } else {
         setTask((value) =>
@@ -176,6 +187,8 @@ export function useCherryPick({
                 plan: null,
                 blocked: Boolean(result?.blocked),
                 reason: String(result?.reason || "").trim() || PREPARE_ERROR,
+                reasonCode: result?.reasonCode || "",
+                reasonParams: result?.reasonParams || null,
                 preview: null,
               }
             : value,

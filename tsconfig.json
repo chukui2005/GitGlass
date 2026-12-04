@@ -14,6 +14,7 @@
   },
   "include": [
     "electron/**/*.cjs",
+    "src/cherry-pick-reason.js",
     "src/workbench-ledger.js",
     "src/auto-refresh.js",
     "src/notice-lifecycle.js",

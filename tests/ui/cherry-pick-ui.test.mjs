@@ -9,9 +9,12 @@
 // plan + preview，execute 回传 operationId 并给出 picked / conflict / empty 结局。
 // 停在遴选状态时 `getState()` 会像真服务一样报告 `operation: 'cherry-pick'`
 // （CHERRY_PICK_HEAD 还在），界面据此把恢复说明常驻显示。
-import { screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createElement } from 'react'
 import { renderApp } from '../support/render-app.mjs'
+import { I18nProvider, setActiveLanguage } from '../../src/i18n.js'
+import { CherryPickContext } from '../../src/cherry-pick-panel.jsx'
 import {
   commitDetailFixture,
   commitFixture,
@@ -365,6 +368,31 @@ describe('cherry-pick from history review (rendered)', () => {
     expect(screen.queryByText(/已遴选提交/)).toBeNull()
   })
 
+  it('reports an executed-but-unconfirmed result as an error instead of success', async () => {
+    const reason =
+      '遴选已执行，但无法读取新提交的父关系，结果无法确认。请刷新后检查当前分支、HEAD、工作区与冲突状态。'
+    const executeCherryPick = vi.fn(async () => ({
+      ok: false,
+      blocked: false,
+      outcome: 'unconfirmed',
+      reason,
+      execution: { ok: true, operationId: 'op-cherry' },
+      state: repositoryState({ files: [] }),
+      conflicts: cleanConflicts(),
+      head: 'b'.repeat(40),
+      headShort: 'bbbbbbb',
+    }))
+    const { user } = await renderHistory({
+      getState: async () => repositoryState({ files: [], operation: 'cherry-pick' }),
+      executeCherryPick,
+    })
+    await openCherryPick(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认遴选' }))
+
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(screen.queryByText(/已遴选提交/)).toBeNull()
+  })
+
   it('closes the panel with 返回 without executing anything', async () => {
     const { stub, user } = await renderHistory()
     await openCherryPick(user)
@@ -423,5 +451,47 @@ describe('cherry-pick from history review (rendered)', () => {
     expect(stub.executeCherryPick).not.toHaveBeenCalled()
     // 重新预览后仍然是同一份计划：确认按钮的 operationId 来自这一次预览。
     expect((await findPlanPanel()).getByRole('button', { name: '确认遴选' })).toBeEnabled()
+  })
+
+  it('renders application-generated path causes fully in English and keeps paths verbatim', () => {
+    setActiveLanguage('en-US')
+    const view = render(
+      createElement(
+        I18nProvider,
+        { language: 'en-US' },
+        createElement(CherryPickContext, {
+          task: {
+            commit: 'c'.repeat(40),
+            shortHash: 'ccccccc',
+            subject: 'path error fixture',
+            plan: null,
+            blocked: true,
+            reason: '中文兜底原因',
+            reasonCode: 'ignored-path-unreadable',
+            reasonParams: {
+              issues: [
+                { cause: 'symlink-parent', path: 'dir with space/file.txt', ancestor: 'dir with space' },
+                { cause: 'not-directory', path: 'blocker/child.txt', ancestor: 'blocker' },
+                { cause: 'unreadable', path: 'locked/file.txt', code: 'EACCES' },
+              ],
+            },
+            preview: null,
+          },
+          loading: false,
+          onPrepare: vi.fn(),
+          onConfirm: vi.fn(),
+          onCancel: vi.fn(),
+        }),
+      ),
+    )
+    const alert = view.getByRole('alert')
+    expect(alert).toHaveTextContent('is a symbolic link')
+    expect(alert).toHaveTextContent('is not a directory')
+    expect(alert).toHaveTextContent('error code EACCES')
+    expect(alert).toHaveTextContent('dir with space/file.txt')
+    expect(alert).toHaveTextContent('blocker/child.txt')
+    expect(alert).toHaveTextContent('locked/file.txt')
+    expect(alert.textContent).not.toMatch(/[上级路径是符号链接不是目录无法读取]/)
+    setActiveLanguage('zh-CN')
   })
 })
