@@ -4,7 +4,7 @@ const path = require('node:path')
 const { GitCommandService } = require('../../electron/git-command-service.cjs')
 const { RepositoryService } = require('../../electron/repository-service.cjs')
 const { MergeService } = require('../../electron/merge-service.cjs')
-const { RevertService, PREVIEW_EXPIRED, REVERT_INTENT } = require('../../electron/revert-service.cjs')
+const { RevertService, PREVIEW_EXPIRED, REVERT_INTENT, isConfirmedEmptyRevert } = require('../../electron/revert-service.cjs')
 
 // v0.6.12「撤销单个提交」的真实 Git 验收：成功、根提交、空结果、冲突、文件目录
 // 冲突、被忽略文件、计划过期与各种进行中的操作，全部以临时仓库里实际发生的
@@ -298,17 +298,30 @@ describe('v0.6.12 revert plans (real Git)', () => {
 
     expect(executed).toMatchObject({ ok: false, blocked: false, outcome: 'failed' })
     expect(executed.outcome).not.toBe('empty')
-    expect(executed.execution.exitCode).toBe(128)
-    expect(`${executed.execution.stderr}`).toMatch(/gpg|sign/i)
+    expect(executed.reason).toContain('实际退出码')
+    // Git 2.45 以 128 报告签名失败，Git 2.56 以 1 报告；两者都伴随同一条
+    // 签名诊断。只接受这两个已核实的真实失败码，并把实际值原样交给账本，
+    // 不能用“任意非零”替代诊断核对。
+    expect([1, 128]).toContain(executed.execution.exitCode)
+    expect(executed.execution.ok).toBe(false)
+    expect(`${executed.execution.stderr}`).toMatch(/gpg failed to sign the data/i)
+    expect(`${executed.execution.stderr}`).toMatch(/failed to write commit object/i)
+    expect(`${executed.execution.stdout}\n${executed.execution.stderr}`).not.toContain('nothing to commit, working tree clean')
+    expect(isConfirmedEmptyRevert(executed.execution)).toBe(false)
     // 反向变更已经写入索引/工作区，但这个错误不是空结果，也没有停在回滚状态。
     expect(await rev(work)).toBe(headBefore)
     expect(await status(work)).toBe('M  a.txt')
     expect(read(work, 'a.txt')).toBe('base\n')
     expect(await git(work, ['ls-files', '-s'])).not.toBe(indexBefore)
     expect(marker(work, 'REVERT_HEAD')).toBe(false)
-    const failedRecord = executedReverts(commands).find((record) => record.exitCode === 128)
-    expect(failedRecord).toMatchObject({ ok: false })
-    expect(`${failedRecord.stderr}`).toMatch(/gpg|sign/i)
+    const failedRecord = executedReverts(commands).find((record) => record.id === executed.execution.id)
+    expect(failedRecord).toMatchObject({
+      ok: false,
+      exitCode: executed.execution.exitCode,
+      argv: ['git', 'revert', '--no-edit', '--', target],
+    })
+    expect(failedRecord.stderr).toBe(executed.execution.stderr)
+    expect(failedRecord.stderr).toMatch(/gpg failed to sign the data/i)
   })
 
   it('refuses merge commits, missing commits and malformed requests without running Git', async () => {

@@ -106,7 +106,7 @@ describe('fixed argv and outcome wording', () => {
       outputTruncated: false,
     }
     expect(isConfirmedEmptyRevert(empty)).toBe(true)
-    // 索引锁/签名等失败会退出 128；即使看起来干净也不能当成空结果。
+    // 索引锁等真实失败可能退出 128；即使看起来干净也不能当成空结果。
     expect(isConfirmedEmptyRevert({ ...empty, exitCode: 128 })).toBe(false)
     // 退出 1 但没有 Git 的明确空输出，仍无法确认。
     expect(isConfirmedEmptyRevert({ ...empty, stdout: '', stderr: 'error: fixture' })).toBe(false)
