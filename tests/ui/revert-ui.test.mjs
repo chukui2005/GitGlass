@@ -409,6 +409,27 @@ describe('revert from history review (rendered)', () => {
     expect(screen.queryByText(/已创建撤销提交/)).toBeNull()
   })
 
+  it('reports a failed Git execution with the ledger reason instead of empty', async () => {
+    const reason = '撤销没有完成，请查看命令账本中的实际退出码与诊断信息。'
+    const executeRevert = vi.fn(async () => ({
+      ok: false,
+      blocked: false,
+      outcome: 'failed',
+      reason,
+      execution: { ok: false, exitCode: 128, stderr: "fatal: Unable to create '.git/index.lock': File exists." },
+      state: repositoryState({ files: [] }),
+      conflicts: cleanConflicts(),
+      head: 'a'.repeat(40),
+      headShort: 'aaaaaaa',
+    }))
+    const { user } = await renderHistory({ executeRevert })
+    await openRevert(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认撤销' }))
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(screen.queryByText(/无需运行 git revert --skip/)).toBeNull()
+    expect(screen.queryByText(/已创建撤销提交/)).toBeNull()
+  })
+
   it('reports an executed-but-unconfirmed result as an error instead of success', async () => {
     const executeRevert = vi.fn(async () => unconfirmedResult(UNCONFIRMED_REASON))
     const { user } = await renderHistory({
@@ -437,12 +458,17 @@ describe('revert from history review (rendered)', () => {
     await waitFor(() => expect(document.querySelector('.app-notice')).toHaveTextContent(UNCONFIRMED_REASON))
     expect(screen.getByRole('button', { name: '已钉住' })).toBeInTheDocument()
 
+    // 取消钉住后，界面明确承诺恢复自动收起；按钮状态与计时都由同一份
+    // pinned/unconfirmed 状态驱动。
+    await user.click(screen.getByRole('button', { name: '已钉住' }))
+    expect(screen.getByRole('button', { name: '钉住' })).toBeInTheDocument()
+
     // 用户在终端完成 / 中止后 operation 变空；未确认提醒必须保留。
     operation = null
     await act(async () => { changed({ reason: 'head' }) })
     await waitFor(() => expect(document.querySelector('.app-notice')).toHaveTextContent(UNCONFIRMED_REASON))
     expect(document.querySelector('.app-notice')).not.toHaveTextContent('仓库已回到正常状态。')
-    expect(screen.getByRole('button', { name: '已钉住' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '钉住' })).toBeInTheDocument()
   })
 
   it('shows a structured recheck reason in the English notice and panel without a write', async () => {

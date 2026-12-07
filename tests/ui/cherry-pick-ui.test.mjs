@@ -545,6 +545,8 @@ describe('cherry-pick from history review (rendered)', () => {
     await waitFor(() => expect(document.querySelector('.app-notice')).toHaveTextContent(UNCONFIRMED_REASON))
     expect(document.querySelector('.app-notice')).not.toHaveTextContent('仓库已回到正常状态。')
     expect(screen.getByRole('button', { name: '已钉住' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '已钉住' }))
+    expect(screen.getByRole('button', { name: '钉住' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '关闭提示' }))
     await waitFor(() => expect(document.querySelector('.app-notice')).toBeNull())

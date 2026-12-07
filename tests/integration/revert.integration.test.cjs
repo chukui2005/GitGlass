@@ -232,6 +232,8 @@ describe('v0.6.12 revert plans (real Git)', () => {
     expect(executed.reason).toContain('没有产生变更')
     expect(executed.execution.ok).toBe(false)
     expect(executed.execution.exitCode).toBe(1)
+    // 真实空结果有 Git 自己的明确输出，不能只看“干净、HEAD 未动”。
+    expect(executed.execution.stdout).toContain('nothing to commit, working tree clean')
     // 这是 revert 与 cherry-pick 的关键差异：空撤销不留下 REVERT_HEAD。
     expect(await rev(work)).toBe(main)
     expect(marker(work, 'REVERT_HEAD')).toBe(false)
@@ -240,6 +242,73 @@ describe('v0.6.12 revert plans (real Git)', () => {
     const records = executedReverts(commands)
     expect(records).toHaveLength(1)
     expect(records[0]).toMatchObject({ ok: false, exitCode: 1, intent: REVERT_INTENT })
+  })
+
+  it('reports index.lock failure as failed even when the preview expected an empty revert', async () => {
+    const { work, target, revert, commands } = await setupRevert()
+    const first = await revert.prepareRevert({ commit: target })
+    expect(first.ok, first.reason).toBe(true)
+    const firstExecuted = await revert.executeRevert({ commit: target }, first.plan.operationId)
+    expect(firstExecuted).toMatchObject({ outcome: 'reverted' })
+
+    const second = await revert.prepareRevert({ commit: target })
+    expect(second.ok, second.reason).toBe(true)
+    expect(second.preview.expectedEmpty).toBe(true)
+    const headBefore = await rev(work)
+    const indexBefore = await git(work, ['ls-files', '-s'])
+    const contentBefore = read(work, 'a.txt')
+    const lock = path.join(work, '.git', 'index.lock')
+    fs.writeFileSync(lock, 'locked\n', 'utf8')
+    try {
+      const failed = await revert.executeRevert({ commit: target }, second.plan.operationId)
+      expect(failed).toMatchObject({ ok: false, blocked: false, outcome: 'failed' })
+      expect(failed.outcome).not.toBe('empty')
+      expect(failed.reason).toContain('实际退出码')
+      expect(failed.execution).toMatchObject({ ok: false, exitCode: 128 })
+      expect(failed.execution.stderr).toContain('index.lock')
+      // 失败没有制造新提交，也没有改动真实索引/工作区。
+      expect(await rev(work)).toBe(headBefore)
+      expect(await git(work, ['ls-files', '-s'])).toBe(indexBefore)
+      expect(read(work, 'a.txt')).toBe(contentBefore)
+      expect(await status(work)).toBe('')
+      expect(marker(work, 'REVERT_HEAD')).toBe(false)
+      expect(marker(work, 'MERGE_MSG')).toBe(false)
+      const records = executedReverts(commands)
+      const failedRecord = records.find((record) => record.ok === false && record.exitCode === 128)
+      expect(failedRecord).toMatchObject({ intent: REVERT_INTENT, argv: ['git', 'revert', '--no-edit', '--', target] })
+      expect(failedRecord.stderr).toContain('index.lock')
+    } finally {
+      fs.rmSync(lock, { force: true })
+    }
+  })
+
+  it('reports a non-empty Git execution failure without misclassifying it as empty', async () => {
+    const { work, target, revert, commands } = await setupRevert()
+    const prepared = await revert.prepareRevert({ commit: target })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    expect(prepared.preview.expectedEmpty).toBe(false)
+    const headBefore = await rev(work)
+    const indexBefore = await git(work, ['ls-files', '-s'])
+
+    // 让 Git 在应用反向变更后无法创建签名提交：这是非空结果的真实执行失败。
+    await git(work, ['config', 'commit.gpgsign', 'true'])
+    await git(work, ['config', 'gpg.program', path.join(path.dirname(work), 'missing-gpg.exe').replace(/\\/g, '/')])
+    await git(work, ['config', 'user.signingkey', '0123456789ABCDEF'])
+    const executed = await revert.executeRevert({ commit: target }, prepared.plan.operationId)
+
+    expect(executed).toMatchObject({ ok: false, blocked: false, outcome: 'failed' })
+    expect(executed.outcome).not.toBe('empty')
+    expect(executed.execution.exitCode).toBe(128)
+    expect(`${executed.execution.stderr}`).toMatch(/gpg|sign/i)
+    // 反向变更已经写入索引/工作区，但这个错误不是空结果，也没有停在回滚状态。
+    expect(await rev(work)).toBe(headBefore)
+    expect(await status(work)).toBe('M  a.txt')
+    expect(read(work, 'a.txt')).toBe('base\n')
+    expect(await git(work, ['ls-files', '-s'])).not.toBe(indexBefore)
+    expect(marker(work, 'REVERT_HEAD')).toBe(false)
+    const failedRecord = executedReverts(commands).find((record) => record.exitCode === 128)
+    expect(failedRecord).toMatchObject({ ok: false })
+    expect(`${failedRecord.stderr}`).toMatch(/gpg|sign/i)
   })
 
   it('refuses merge commits, missing commits and malformed requests without running Git', async () => {
