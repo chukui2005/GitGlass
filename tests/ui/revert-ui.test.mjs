@@ -4,7 +4,7 @@
 // 「撤销此提交…」→ 计划面（源提交 / 当前分支 / 固定命令 / 风险）→「确认撤销」才执行，
 // 执行后按 Git 的真实结局（成功 / 冲突 / 空结果）收尾。
 // 断言只看角色 / 可访问名称 / 可见文案，不读源码文本，也不用固定延时。
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { renderApp } from '../support/render-app.mjs'
@@ -166,7 +166,10 @@ async function findPlanPanel(name = '在 main 上撤销此提交') {
   return within(await screen.findByRole('region', { name }))
 }
 
-afterEach(() => setActiveLanguage('zh-CN'))
+afterEach(() => {
+  vi.useRealTimers()
+  setActiveLanguage('zh-CN')
+})
 
 describe('revert from history review (rendered)', () => {
   it('previews the fixed command for the selected commit and runs nothing yet', async () => {
@@ -469,6 +472,155 @@ describe('revert from history review (rendered)', () => {
     await waitFor(() => expect(document.querySelector('.app-notice')).toHaveTextContent(UNCONFIRMED_REASON))
     expect(document.querySelector('.app-notice')).not.toHaveTextContent('仓库已回到正常状态。')
     expect(screen.getByRole('button', { name: '钉住' })).toBeInTheDocument()
+  })
+
+  it('keeps an unpinned unconfirmed notice paused while the mouse stays over it', async () => {
+    const { user } = await renderHistory({
+      getState: async () => repositoryState({ files: [], operation: 'revert' }),
+      executeRevert: vi.fn(async () => unconfirmedResult(UNCONFIRMED_REASON)),
+    })
+    await openRevert(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认撤销' }))
+    const banner = await waitFor(() => {
+      const node = document.querySelector('.app-notice')
+      expect(node).toHaveTextContent(UNCONFIRMED_REASON)
+      return node
+    })
+    const pin = screen.getByRole('button', { name: '已钉住' })
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.mouseEnter(banner)
+      fireEvent.click(pin)
+      expect(screen.getByRole('button', { name: '钉住' })).toBeInTheDocument()
+
+      // 光标仍在横幅内：取消钉住后不能开始倒计时。
+      await act(async () => { vi.advanceTimersByTime(6000) })
+      expect(document.querySelector('.app-notice')).toHaveTextContent(UNCONFIRMED_REASON)
+
+      fireEvent.mouseLeave(banner)
+      await act(async () => { vi.advanceTimersByTime(6000) })
+      expect(document.querySelector('.app-notice')).not.toHaveTextContent(UNCONFIRMED_REASON)
+      // 通知收起后，操作横幅仍按原规则常驻。
+      expect(document.querySelector('.app-notice')).toHaveTextContent('仓库正在进行回滚提交操作')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps an unpinned unconfirmed notice paused while keyboard focus stays inside it', async () => {
+    const { user } = await renderHistory({
+      getState: async () => repositoryState({ files: [], operation: 'revert' }),
+      executeRevert: vi.fn(async () => unconfirmedResult(UNCONFIRMED_REASON)),
+    })
+    await openRevert(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认撤销' }))
+    await waitFor(() => expect(document.querySelector('.app-notice')).toHaveTextContent(UNCONFIRMED_REASON))
+    const pin = screen.getByRole('button', { name: '已钉住' })
+
+    vi.useFakeTimers()
+    try {
+      act(() => pin.focus())
+      expect(pin).toHaveFocus()
+      fireEvent.click(pin)
+      expect(screen.getByRole('button', { name: '钉住' })).toBeInTheDocument()
+
+      await act(async () => { vi.advanceTimersByTime(6000) })
+      expect(document.querySelector('.app-notice')).toHaveTextContent(UNCONFIRMED_REASON)
+
+      act(() => pin.blur())
+      await act(async () => { vi.advanceTimersByTime(6000) })
+      expect(document.querySelector('.app-notice')).not.toHaveTextContent(UNCONFIRMED_REASON)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears the pause on manual close and on replacement by a new notice', async () => {
+    let fail = false
+    let operation = 'revert'
+    let changed = null
+    const { user } = await renderHistory({
+      getState: async () => (fail
+        ? { ok: false, path: 'C:/work/demo-repo', error: '无法读取工作区状态。' }
+        : repositoryState({ files: [], operation })),
+      onRepositoryChanged: (callback) => {
+        changed = callback
+        return () => {}
+      },
+      executeRevert: vi.fn(async () => unconfirmedResult(UNCONFIRMED_REASON)),
+    })
+    await openRevert(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认撤销' }))
+    const banner = await waitFor(() => {
+      const node = document.querySelector('.app-notice')
+      expect(node).toHaveTextContent(UNCONFIRMED_REASON)
+      return node
+    })
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.mouseEnter(banner)
+      fireEvent.click(screen.getByRole('button', { name: '关闭提示' }))
+      expect(document.querySelector('.app-notice')).not.toHaveTextContent(UNCONFIRMED_REASON)
+      expect(document.querySelector('.app-notice')).toHaveTextContent('仓库正在进行回滚提交操作')
+
+      // 手动关闭后出现的新通知不能继承旧的悬停暂停。先让 Git 操作真实结束，
+      // 避免“仓库已回到正常状态”按既有规则覆盖下一步的读取失败通知。
+      operation = null
+      await act(async () => { changed({ reason: 'head' }) })
+      fail = true
+      await act(async () => { changed({ reason: 'head' }) })
+      const replacement = document.querySelector('.app-notice')
+      expect(replacement).toHaveTextContent('无法读取工作区状态。')
+      await act(async () => { vi.advanceTimersByTime(6000) })
+      expect(document.querySelector('.app-notice')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears the pause when a new notice replaces the unpinned banner while hovered', async () => {
+    let fail = false
+    let operation = 'revert'
+    let changed = null
+    const { user } = await renderHistory({
+      getState: async () => (fail
+        ? { ok: false, path: 'C:/work/demo-repo', error: '无法读取工作区状态。' }
+        : repositoryState({ files: [], operation })),
+      onRepositoryChanged: (callback) => {
+        changed = callback
+        return () => {}
+      },
+      executeRevert: vi.fn(async () => unconfirmedResult(UNCONFIRMED_REASON)),
+    })
+    await openRevert(user)
+    await user.click((await findPlanPanel()).getByRole('button', { name: '确认撤销' }))
+    const banner = await waitFor(() => {
+      const node = document.querySelector('.app-notice')
+      expect(node).toHaveTextContent(UNCONFIRMED_REASON)
+      return node
+    })
+    const pin = screen.getByRole('button', { name: '已钉住' })
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.mouseEnter(banner)
+      act(() => pin.focus())
+      fireEvent.click(pin)
+
+      // 先让回滚操作结束（未确认提醒保留），再让一次新的读取失败替换它。
+      operation = null
+      await act(async () => { changed({ reason: 'head' }) })
+      fail = true
+      await act(async () => { changed({ reason: 'head' }) })
+      const replacement = document.querySelector('.app-notice')
+      expect(replacement).toHaveTextContent('无法读取工作区状态。')
+      await act(async () => { vi.advanceTimersByTime(6000) })
+      expect(document.querySelector('.app-notice')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('shows a structured recheck reason in the English notice and panel without a write', async () => {

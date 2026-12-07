@@ -37,7 +37,7 @@ import { displayGitCommand } from "./command-display.js";
 import { BrandMark } from "./brand-mark.jsx";
 import { RecentRepositoriesMenu } from "./recent-repositories-menu.jsx";
 import { GENERIC_GIT_FAILURE, editorOpenNotice, hunkOperationNotice, operationFinishedNotice, operationInProgressNotice, operationNotice } from "./user-notices.js";
-import { AUTO_DISMISS_MS, createNoticeTimer, isUnconfirmedNotice, syncNoticeTimer } from "./notice-lifecycle.js";
+import { AUTO_DISMISS_MS, createNoticeTimer, isUnconfirmedNotice, noticeTimerKey, syncNoticeTimer } from "./notice-lifecycle.js";
 import { cherryPickReasonText } from "./cherry-pick-reason.js";
 import { revertReasonText } from "./revert-reason.js";
 import { canStartRepositoryContextOperation, resolveRepositoryRefresh } from "./repository-refresh.js";
@@ -217,6 +217,9 @@ export function App() {
   // 瞬时通知（成功/失败）的自动收起计时器。只创建一次，onExpire 里再把通知置空；
   // 「仓库处于合并/变基中」的状态横幅永远不进入这个计时器（见 notice-lifecycle.js）。
   const noticeTimerRef = useRef(null);
+  // 当前横幅的通知身份（类型 + 文案）。切换钉住状态会创建新对象，但横幅
+  // 内容没变，必须保留指针/焦点暂停；只有关闭或换成另一条通知才清掉。
+  const noticeIdentityRef = useRef(null);
   if (!noticeTimerRef.current) {
     noticeTimerRef.current = createNoticeTimer({
       onExpire: () => setNotice((current) => (current && !current.pinned ? null : current)),
@@ -1016,6 +1019,16 @@ export function App() {
   const clearCherryOutcome = cherry.clearCherryOutcome;
   const clearRevertOutcome = revert.clearRevertOutcome;
   const noticeWaiting = noticeHovered || noticeFocused;
+  // 横幅被 ×、自动收起或被另一条通知替换时不会有对应的 mouseleave，暂停标志
+  // 必须归零；但“钉住/取消钉住”只是同一个横幅换了 pinned 属性，不能清掉
+  // 指针/焦点暂停，否则用户还在横幅里就会开始倒计时。
+  useEffect(() => {
+    const identity = noticeTimerKey(notice);
+    if (identity === noticeIdentityRef.current) return;
+    noticeIdentityRef.current = identity;
+    setNoticeHovered(false);
+    setNoticeFocused(false);
+  }, [notice]);
   // 瞬时通知出现（或被新内容替换）就开始计时；文案变化会重新计满整段时间。
   // 依赖只放 notice 对象和 state.operation 原始值，并在 effect 里就地推出
   // operationBanner：`workspaceBanner` 那个对象每次渲染都是新的，放进依赖会
@@ -1031,12 +1044,6 @@ export function App() {
     if (noticeWaiting) noticeTimerRef.current.pause();
     else noticeTimerRef.current.resume();
   }, [noticeWaiting, notice, state?.operation]);
-  // 横幅被 × 或自动收起时不会有 mouseleave，暂停标志必须在新通知出现时归零，
-  // 否则下一条通知会一出现就处于暂停状态，再也不自动收起。
-  useEffect(() => {
-    setNoticeHovered(false);
-    setNoticeFocused(false);
-  }, [notice]);
   useEffect(() => () => noticeTimerRef.current.cancel(), []);
   // Announce the end of a merge/rebase/cherry-pick once, after the banner disappears.
   // 未确认的遴选结果优先于这条普通结束提示：用户完成 / 跳过 / 中止后 operation
