@@ -56,6 +56,14 @@ describe('shouldAutoDismiss', () => {
     expect(shouldAutoDismiss({ ...stagedNotice, pinned: true }, null)).toBe(false)
     expect(shouldAutoDismiss(null, null)).toBe(false)
   })
+
+  it('未确认通知在取消钉住后可以越过操作横幅自动收起', () => {
+    const unconfirmed = { ...failureNotice, unconfirmed: true }
+    expect(shouldAutoDismiss(unconfirmed, operationBanner)).toBe(true)
+    expect(shouldAutoDismiss({ ...unconfirmed, pinned: true }, operationBanner)).toBe(false)
+    // 普通通知仍然不能越过操作横幅。
+    expect(shouldAutoDismiss(failureNotice, operationBanner)).toBe(false)
+  })
 })
 
 describe('isUnconfirmedNotice', () => {
@@ -219,6 +227,20 @@ describe('syncNoticeTimer（React 接线只调这一步）', () => {
     expect(onExpire).not.toHaveBeenCalled()
 
     expect(syncNoticeTimer(timer, { notice: stagedNotice, operationBanner: null })).toBe(true)
+    vi.advanceTimersByTime(AUTO_DISMISS_MS)
+    expect(onExpire).toHaveBeenCalledTimes(1)
+  })
+
+  it('未确认通知盖住进行中的操作：钉住时不计时，取消钉住后计时并收起', () => {
+    const onExpire = vi.fn()
+    const timer = createNoticeTimer({ onExpire })
+    const unconfirmed = { ...failureNotice, unconfirmed: true }
+
+    expect(syncNoticeTimer(timer, { notice: { ...unconfirmed, pinned: true }, operationBanner })).toBe(false)
+    vi.advanceTimersByTime(AUTO_DISMISS_MS * 2)
+    expect(onExpire).not.toHaveBeenCalled()
+
+    expect(syncNoticeTimer(timer, { notice: unconfirmed, operationBanner })).toBe(true)
     vi.advanceTimersByTime(AUTO_DISMISS_MS)
     expect(onExpire).toHaveBeenCalledTimes(1)
   })

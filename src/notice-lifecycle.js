@@ -25,8 +25,11 @@ export function noticeTimerKey(notice) {
 // pinned 是用户手动钉住的通知，按需求"钉住后不再自动收起"。
 export function shouldAutoDismiss(notice, operationBanner) {
   if (!notice || typeof notice !== "object") return false;
-  if (operationBanner) return false;
   if (notice.pinned) return false;
+  // 未确认结果会盖住“仓库正在进行操作”的状态横幅。用户取消钉住后，界面已
+  // 明确承诺恢复自动收起，因此这条通知不能继续被 operationBanner 拦下；
+  // 普通瞬时通知仍不能越过操作横幅，操作横幅本身也始终常驻。
+  if (operationBanner && notice.unconfirmed !== true) return false;
   return noticeTimerKey(notice) !== null;
 }
 

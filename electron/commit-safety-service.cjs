@@ -114,8 +114,8 @@ class CommitSafetyService {
   get cwd() { return this.repository.cwd }
   get commands() { return this.repository.commands }
 
-  run(argv, intent, source = 'background', operationId, cwd = this.cwd) {
-    return this.commands.run({ argv, intent, source, operationId, cwd })
+  run(argv, intent, source = 'background', operationId, cwd = this.cwd, env = null) {
+    return this.commands.run({ argv, intent, source, operationId, cwd, env })
   }
 
   plan(argv, intent, operationId) {

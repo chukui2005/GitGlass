@@ -20,6 +20,10 @@ const { CommitSafetyService, CONTROL_CHARACTERS, MAX_AFFECTED_PATHS, COMMIT_READ
 
 const REVERT_INTENT = 'Revert commit'
 const PREVIEW_EXPIRED = '这份预览已过期，请重新预览后再执行。'
+// 空撤销的唯一稳定输出由 Git 打印；固定 C locale 后把「真实空结果」与其他
+// 退出 1 的干净失败区分开。执行记录仍保留 Git 的真实退出码和诊断。
+const EMPTY_OUTPUT_ENV = { LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' }
+const EMPTY_REVERT_OUTPUT = /(?:^|\r?\n)nothing to commit, working tree clean(?:\r?\n|$)/
 
 /**
  * 固定 argv：不启动编辑器，且用 `--` 把提交 ID 与选项分开。
@@ -75,17 +79,34 @@ function describeStaleRevert(snapshot, current) {
 }
 
 /**
- * 由执行后的真实状态判断结局。只有 HEAD 真的落到“预览前 HEAD 的直接子提交”
- * 才算成功；空结果不留下 REVERT_HEAD，必须有预览时算出的结果树作为证据。
+ * 真实空撤销需要同时满足 Git 自己的退出结果与输出：退出 1、未超时、输出
+ * 未截断，且 Git 明确打印 “nothing to commit, working tree clean”。仅凭
+ * expectedEmpty（预览计算）或任意非零退出都不够：索引锁、签名失败等也会
+ * 让 HEAD 不动、工作区看起来干净，但它们不是空结果。
  *
- * @param {{ ok?: boolean, before?: string, after?: string, parents?: string[], conflicted?: boolean, operation?: string | null, files?: number, expectedEmpty?: boolean }} facts
+ * @param {{ ok?: boolean, exitCode?: number | null, timedOut?: boolean, outputTruncated?: boolean, stdout?: string, stderr?: string } | null | undefined} execution
+ * @returns {boolean}
+ */
+function isConfirmedEmptyRevert(execution) {
+  if (!execution || execution.ok === true || execution.exitCode !== 1 || execution.timedOut === true || execution.outputTruncated === true) {
+    return false
+  }
+  return EMPTY_REVERT_OUTPUT.test(`${execution.stdout ?? ''}\n${execution.stderr ?? ''}`)
+}
+
+/**
+ * 由执行后的真实状态判断结局。只有 HEAD 真的落到“预览前 HEAD 的直接子提交”
+ * 才算成功；空结果不留下 REVERT_HEAD，必须同时有预览结果树与 Git 明确空输出
+ * 两项证据，不能把任意非零退出当成空结果。
+ *
+ * @param {{ ok?: boolean, before?: string, after?: string, parents?: string[], conflicted?: boolean, operation?: string | null, files?: number, expectedEmpty?: boolean, emptyConfirmed?: boolean }} facts
  * @returns {'reverted' | 'conflict' | 'empty' | 'stopped' | 'no-change' | 'failed'}
  */
 function classifyRevertOutcome(facts = {}) {
   if (facts.conflicted) return 'conflict'
   if (facts.operation === 'revert') return 'stopped'
   if (facts.ok !== true) {
-    if (facts.after === facts.before && facts.files === 0 && facts.expectedEmpty === true) return 'empty'
+    if (facts.expectedEmpty === true && facts.emptyConfirmed === true && facts.after === facts.before && facts.files === 0) return 'empty'
     return 'failed'
   }
   if (!facts.after || facts.after === facts.before) return 'no-change'
@@ -99,7 +120,7 @@ const OUTCOME_REASONS = {
   empty: '这次撤销没有产生变更，Git 没有创建提交，也没有停在回滚状态。请刷新后检查当前分支、HEAD 与工作区；无需运行 git revert --skip。',
   stopped: 'Git 停在回滚提交状态；请在终端运行 git revert --continue 完成，或运行 git revert --abort 放弃。',
   'no-change': '没有创建新的撤销提交。',
-  failed: '撤销没有完成，请查看命令账本中的诊断信息。',
+  failed: '撤销没有完成，请查看命令账本中的实际退出码与诊断信息。',
 }
 
 /**
@@ -555,7 +576,16 @@ class RevertService extends CommitSafetyService {
     if (stale) {
       return { ok: false, blocked: true, reason: stale, outcome: 'failed', execution: null, record: this.rejectRevert(preview.argv, stale), state: current.state || null, conflicts: null, head: '', headShort: '' }
     }
-    const execution = await this.run(preview.argv, preview.intent, 'user', operationId, repo)
+    // 只有预计为空的这次执行需要固定 C locale 来稳定 Git 的空结果输出；
+    // 普通非空撤销保持用户环境的本地化输出与钩子环境。
+    const execution = await this.run(
+      preview.argv,
+      preview.intent,
+      'user',
+      operationId,
+      repo,
+      preview.snapshot.expectedEmpty ? EMPTY_OUTPUT_ENV : null,
+    )
     return this.finishOutcome({
       execution,
       before: preview.snapshot.head,
@@ -617,6 +647,7 @@ class RevertService extends CommitSafetyService {
           operation: conflicts.operation,
           files: state.ok ? state.files.length : -1,
           expectedEmpty,
+          emptyConfirmed: isConfirmedEmptyRevert(execution),
         })
     const reason = unconfirmed || OUTCOME_REASONS[outcome] || ''
     return {
@@ -650,6 +681,7 @@ module.exports = {
   normalizeRevertRequest,
   describeStaleRevert,
   classifyRevertOutcome,
+  isConfirmedEmptyRevert,
   revertArgv,
   operationBlockReason,
   REVERT_INTENT,

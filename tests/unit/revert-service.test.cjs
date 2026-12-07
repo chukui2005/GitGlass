@@ -6,6 +6,7 @@ const {
   normalizeRevertRequest,
   describeStaleRevert,
   classifyRevertOutcome,
+  isConfirmedEmptyRevert,
   revertArgv,
   REVERT_INTENT,
   PREVIEW_EXPIRED,
@@ -91,7 +92,28 @@ describe('fixed argv and outcome wording', () => {
     expect(OUTCOME_REASONS.empty).toContain('无需运行 git revert --skip')
     expect(OUTCOME_REASONS.stopped).toContain('git revert --continue')
     expect(OUTCOME_REASONS.failed).toContain('命令账本')
+    expect(OUTCOME_REASONS.failed).toContain('实际退出码')
     expect(OUTCOME_REASONS['no-change']).toContain('没有创建新的撤销提交')
+  })
+
+  it('only confirms a true empty revert from exit 1 plus Git’s explicit clean message', () => {
+    const empty = {
+      ok: false,
+      exitCode: 1,
+      stdout: 'On branch main\nnothing to commit, working tree clean\n',
+      stderr: '',
+      timedOut: false,
+      outputTruncated: false,
+    }
+    expect(isConfirmedEmptyRevert(empty)).toBe(true)
+    // 索引锁/签名等失败会退出 128；即使看起来干净也不能当成空结果。
+    expect(isConfirmedEmptyRevert({ ...empty, exitCode: 128 })).toBe(false)
+    // 退出 1 但没有 Git 的明确空输出，仍无法确认。
+    expect(isConfirmedEmptyRevert({ ...empty, stdout: '', stderr: 'error: fixture' })).toBe(false)
+    expect(isConfirmedEmptyRevert({ ...empty, timedOut: true })).toBe(false)
+    expect(isConfirmedEmptyRevert({ ...empty, outputTruncated: true })).toBe(false)
+    expect(isConfirmedEmptyRevert({ ...empty, ok: true })).toBe(false)
+    expect(isConfirmedEmptyRevert(null)).toBe(false)
   })
 })
 
@@ -129,7 +151,10 @@ describe('plan expiry and outcome classification', () => {
     expect(classifyRevertOutcome({ ok: true, before: SHA_A, after: SHA_B, parents: [SHA_A], operation: null })).toBe('reverted')
     expect(classifyRevertOutcome({ conflicted: true })).toBe('conflict')
     expect(classifyRevertOutcome({ conflicted: true, ok: true, before: SHA_A, after: SHA_B, parents: [SHA_A] })).toBe('conflict')
-    expect(classifyRevertOutcome({ ok: false, before: SHA_A, after: SHA_A, files: 0, expectedEmpty: true })).toBe('empty')
+    expect(classifyRevertOutcome({ ok: false, before: SHA_A, after: SHA_A, files: 0, expectedEmpty: true, emptyConfirmed: true })).toBe('empty')
+    // 预览算出空结果只是证据之一；没有 Git 明确空输出时不能把失败说成空结果。
+    expect(classifyRevertOutcome({ ok: false, before: SHA_A, after: SHA_A, files: 0, expectedEmpty: true })).toBe('failed')
+    expect(classifyRevertOutcome({ ok: false, before: SHA_A, after: SHA_A, files: 0, expectedEmpty: true, emptyConfirmed: false })).toBe('failed')
     expect(classifyRevertOutcome({ ok: false, before: SHA_A, after: SHA_A, files: 0, expectedEmpty: false })).toBe('failed')
     expect(classifyRevertOutcome({ ok: false, before: SHA_A, after: SHA_A, files: 0, operation: 'revert' })).toBe('stopped')
     expect(classifyRevertOutcome({ ok: true, before: SHA_A, after: SHA_A })).toBe('no-change')
@@ -197,6 +222,11 @@ function fakeService(options = {}) {
     executionOk: options.executionOk !== false,
     movesHead: options.movesHead !== false,
     nextHead: options.nextHead ?? SHA_C,
+    revertExitCode: options.revertExitCode ?? 1,
+    revertStdout: options.revertStdout ?? '',
+    revertStderr: options.revertStderr ?? 'error: fixture revert',
+    revertTimedOut: options.revertTimedOut === true,
+    revertOutputTruncated: options.revertOutputTruncated === true,
   }
   const records = []
   let planned = 0
@@ -261,7 +291,16 @@ function fakeService(options = {}) {
     }
     if (command === 'revert') {
       if (typeof options.onExecute === 'function') options.onExecute(world, root)
-      if (!world.executionOk) return reply({ ok: false, exitCode: 1, stderr: 'error: fixture revert' })
+      if (!world.executionOk) {
+        return reply({
+          ok: false,
+          exitCode: world.revertExitCode,
+          stdout: world.revertStdout,
+          stderr: world.revertStderr,
+          timedOut: world.revertTimedOut,
+          outputTruncated: world.revertOutputTruncated,
+        })
+      }
       if (world.movesHead) world.head = world.nextHead
       return reply()
     }
@@ -493,7 +532,15 @@ describe('preview lifecycle in the service', () => {
   })
 
   it('reports empty, conflict, stopped and failed outcomes without claiming success', async () => {
-    const empty = fakeService({ targetTree: TREE_A, headTree: TREE_A, executionOk: false, movesHead: false })
+    const empty = fakeService({
+      targetTree: TREE_A,
+      headTree: TREE_A,
+      executionOk: false,
+      movesHead: false,
+      revertExitCode: 1,
+      revertStdout: 'On branch main\nnothing to commit, working tree clean\n',
+      revertStderr: '',
+    })
     const emptyPlan = await empty.service.prepareRevert({ commit: SHA_B })
     expect(emptyPlan.ok, emptyPlan.reason).toBe(true)
     expect(emptyPlan.preview.expectedEmpty).toBe(true)
@@ -535,6 +582,21 @@ describe('preview lifecycle in the service', () => {
     const failedPlan = await failed.service.prepareRevert({ commit: SHA_B })
     const failedResult = await failed.service.executeRevert({ commit: SHA_B }, failedPlan.plan.operationId)
     expect(failedResult).toMatchObject({ ok: false, outcome: 'failed' })
+
+    // 预览预计为空，但 Git 因索引锁退出 128：不能沿用空结果。
+    const locked = fakeService({
+      targetTree: TREE_A,
+      headTree: TREE_A,
+      executionOk: false,
+      movesHead: false,
+      revertExitCode: 128,
+      revertStderr: "fatal: Unable to create '.git/index.lock': File exists.",
+    })
+    const lockedPlan = await locked.service.prepareRevert({ commit: SHA_B })
+    expect(lockedPlan.preview.expectedEmpty).toBe(true)
+    const lockedResult = await locked.service.executeRevert({ commit: SHA_B }, lockedPlan.plan.operationId)
+    expect(lockedResult).toMatchObject({ ok: false, outcome: 'failed', execution: { exitCode: 128 } })
+    expect(lockedResult.reason).toContain('实际退出码')
   })
 })
 

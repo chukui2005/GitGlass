@@ -746,7 +746,7 @@ const MESSAGES = {
   "撤销涉及的目标路径过多，无法逐项确认是否覆盖被忽略的本地文件；请改用命令行完成这次撤销。": "This revert touches too many target paths to check every ignored local file; complete it in the terminal instead.",
   "读取当前分支的文件树时输出被截断，无法确认撤销是否会生成空结果。": "Reading the current branch tree was truncated, so whether the revert produces an empty result cannot be confirmed.",
   "无法读取当前分支的文件树，无法确认撤销是否会生成空结果。请刷新后重试。": "Unable to read the current branch tree, so whether the revert produces an empty result cannot be confirmed. Refresh and try again.",
-  "撤销没有完成，请查看命令账本中的诊断信息。": "The revert did not finish. Check the diagnostics in the command ledger.",
+  "撤销没有完成，请查看命令账本中的实际退出码与诊断信息。": "The revert did not finish. Check the actual exit code and diagnostics in the command ledger.",
   "撤销已执行，但无法完整读取当前状态，结果无法确认。请刷新后检查当前分支、HEAD、工作区与冲突状态。": "The revert ran, but the current state could not be fully read, so the result cannot be confirmed. Refresh and check the current branch, HEAD, working tree and conflict state.",
   "撤销已执行，但 Git 返回了失败状态且当前分支的提交已经变化，结果无法确认。请刷新后检查当前分支、HEAD、工作区与冲突状态。": "The revert ran, but Git returned a failure status while the current branch commit changed, so the result cannot be confirmed. Refresh and check the current branch, HEAD, working tree and conflict state.",
   "撤销已执行，但无法读取新提交的父关系，结果无法确认。请刷新后检查当前分支、HEAD、工作区与冲突状态。": "The revert ran, but the new commit's parent relationship could not be read, so the result cannot be confirmed. Refresh and check the current branch, HEAD, working tree and conflict state.",
