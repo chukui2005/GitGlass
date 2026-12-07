@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.13-beta.1](https://github.com/chukui2005/GitGlass/compare/v0.6.12...v0.6.13-beta.1) (2026-12-07)
+
+### Features
+
+* revert a single commit from history ([2a02bc3](https://github.com/chukui2005/GitGlass/commit/2a02bc3bce5a64b58457ca36c70ae1a29e0ecded))
+* cherry-pick a single commit from history ([4719108](https://github.com/chukui2005/GitGlass/commit/4719108701c76cbd453cc6c1209a19941d9afa49))
+
+### Bug Fixes
+
+* keep notice pause when unpinning inside banner ([f7d7e2e](https://github.com/chukui2005/GitGlass/commit/f7d7e2ef6780c50ce539039daf0f8fc8c52a8c51))
+* harden revert failure classification and notice timing ([228668e](https://github.com/chukui2005/GitGlass/commit/228668e05059b56addc8bedbb85eb32c09535e1a))
+* localize cherry-pick recheck errors and retain unconfirmed notices ([6b04a0b](https://github.com/chukui2005/GitGlass/commit/6b04a0b38d9138fd55209a3cf1697e341c98715a))
+* protect cherry-pick directories and conflict targets ([1da8cc1](https://github.com/chukui2005/GitGlass/commit/1da8cc12694a27b28aa30666a4342ff0a80d6641))
+* harden cherry-pick target and recovery checks ([c9a9037](https://github.com/chukui2005/GitGlass/commit/c9a9037c893fb11b638b16ab9aa31473b4c0524c))
+* prevent top bar controls from overlapping ([162d505](https://github.com/chukui2005/GitGlass/commit/162d505f97d64951108205137dc7010ed8c903fa))
+
 ## [0.6.12](https://github.com/chukui2005/GitGlass/compare/v0.6.11...v0.6.12) (2026-12-03)
 
 ### Features
