@@ -667,8 +667,23 @@ describe('line staging (real Git)', () => {
   }, 30_000)
 
   it('refuses an actual sparse index even when index.sparse is false', async () => {
-    const commands = new GitCommandService()
     cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-line-stage-real-sparse-'))
+    // 在第一次 status 读取之后抓取真实索引字节：此后事务只允许读，不允许写。
+    class IndexSnapshotCommands extends GitCommandService {
+      constructor(indexPath) {
+        super()
+        this.indexPath = indexPath
+        this.snapshot = null
+      }
+      async execute(request) {
+        const result = await super.execute(request)
+        if (request.intent === 'Read working tree status' && !this.snapshot) {
+          this.snapshot = fs.readFileSync(this.indexPath)
+        }
+        return result
+      }
+    }
+    const commands = new IndexSnapshotCommands(path.join(cwd, '.git', 'index'))
     const { run } = await initRepository(cwd, commands)
     const repository = new RepositoryService(commands, () => cwd)
     writeFile('dir1/a.txt', 'one\n')
@@ -698,6 +713,9 @@ describe('line staging (real Git)', () => {
     // 在临时 apply 之前就拒绝：没有临时索引命令，也没有改索引。
     expect(commands.history().some((record) => record.intent === 'Apply line patch to temporary index')).toBe(false)
     expect(await git(run, ['rev-parse', ':root.txt'])).toBe(indexOidBefore)
+    // 索引文件字节也没有被事务改写（快照取自本次操作的状态读取之后）。
+    expect(commands.snapshot).not.toBeNull()
+    expect(Buffer.compare(commands.snapshot, fs.readFileSync(path.join(cwd, '.git', 'index')))).toBe(0)
     const sparseAfter = await git(run, ['-c', 'index.sparse=true', 'ls-files', '--sparse', '-s'])
     expect(sparseAfter).toContain('040000')
     expect(sparseAfter).toContain('dir2/')
