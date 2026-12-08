@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto')
 const {
   indexEntryKey,
   inspectIndexBytes,
-  invalidateIndexStat,
+  clearIndexStat,
   parseIndexEntries,
   sameIndexEntries,
   onlyTargetChanged,
@@ -151,15 +151,15 @@ describe('index extension detection', () => {
     expect(inspectIndexBytes(Buffer.from('nope'), hashLength).reason).toContain('无法可靠解析')
   })
 
-  it('zeroes stat cache fields only, keeps mode/object/flags/extensions and fixes the checksum', () => {
-    const original = buildIndex({ extensions: [{ signature: 'TREE' }] })
-    // 模拟 git apply 刷新 stat：ctime、mtime、size 都指向工作区新文件。
+  it('clears stat cache fields only and keeps mode/object/flags/extensions with a valid checksum', () => {
+    const original = buildIndex({ entries: 2, extensions: [{ signature: 'TREE' }] })
+    // 模拟 git apply 刷新 stat：ctime、mtime、size 都指向工作区文件。
     original.writeUInt32BE(123, 12)
     original.writeUInt32BE(456, 12 + 8)
     original.writeUInt32BE(14, 12 + 36)
-    const neutralized = invalidateIndexStat(original, hashLength)
-    expect(neutralized.ok, neutralized.reason).toBe(true)
-    const bytes = neutralized.bytes
+    const cleared = clearIndexStat(original, hashLength)
+    expect(cleared.ok, cleared.reason).toBe(true)
+    const bytes = cleared.bytes
     // ctime/mtime/dev/ino 与 uid/gid/size 清零；mode 位于 24..27，不能被清掉。
     for (const offset of [0, 4, 8, 12, 16, 20, 28, 32, 36]) expect(bytes.readUInt32BE(12 + offset)).toBe(0)
     expect(bytes.readUInt32BE(12 + 24)).toBe(0o100644)
@@ -169,6 +169,7 @@ describe('index extension detection', () => {
     expect(inspected).toMatchObject({ ok: true, extensions: ['TREE'] })
     // 原缓冲区不被就地修改。
     expect(original.readUInt32BE(12)).toBe(123)
+    expect(clearIndexStat(Buffer.from('bad'), hashLength).ok).toBe(false)
   })
 })
 

@@ -2,7 +2,7 @@ const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog
 const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs')
 const { NETWORK_TIMEOUT_MS } = require('./git-command-service.cjs')
 const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, REASON_LINE_SELECTION_EMPTY, REASON_LINE_SELECTION_INVALID, REASON_LINE_SELECTION_LIMIT, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
-const { indexEntryKey, inspectIndexBytes, invalidateIndexStat, onlyTargetChanged, readIndexEntries, readIndexBlob, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
+const { indexEntryKey, inspectIndexBytes, clearIndexStat, sameIndexEntries, onlyTargetChanged, readIndexEntries, readIndexBlob, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
 // 地址策略与占位符脱敏只有一份实现：远程 URL 与克隆地址用同一条白名单和同一套拦截。
 const { classifyCloneSource, redactCloneSource, redactCloneOutput } = require('./repository-cloner.cjs')
 const fs = require('node:fs')
@@ -481,12 +481,46 @@ class RepositoryService {
         return this.hunkLineOutcomeFailure({ reason: REASON_INDEX_LOCATION, path: filePath, hunk: normalized.hunk })
       }
       // git apply 会刷新临时索引里无关条目的 stat 缓存；如果原样写回，旧对象 ID +
-      // 新 size/mtime 可能让 git diff 误以为文件未修改。写回前清空 stat 字段并重算
-      // 校验和，内容、模式、对象 ID、暂存号与扩展不变，Git 下次会按内容重新比较。
-      const neutralized = invalidateIndexStat(tempBytes, hashLength)
-      if (!neutralized.ok || !neutralized.bytes) return this.hunkLineOutcomeFailure({ reason: neutralized.reason, path: filePath, hunk: normalized.hunk })
-      const neutralizedInspection = inspectIndexBytes(neutralized.bytes, hashLength)
-      if (!neutralizedInspection.ok) return this.hunkLineOutcomeFailure({ reason: neutralizedInspection.reason, path: filePath, hunk: normalized.hunk })
+      // 新 size/mtime 可能让 git diff 误以为文件未修改。先清零临时索引的 stat，
+      // 再让 Git 在临时索引上刷新：干净文件重新写入有效缓存，已修改文件保持失效。
+      // 只多一次扫描，之后只读 status 不再全量重扫；真实索引始终未被写入。
+      const cleared = clearIndexStat(tempBytes, hashLength)
+      if (!cleared.ok || !cleared.bytes) return this.hunkLineOutcomeFailure({ reason: cleared.reason, path: filePath, hunk: normalized.hunk })
+      try {
+        fs.writeFileSync(tempPath, cleared.bytes)
+      } catch {
+        return this.hunkLineOutcomeFailure({ reason: '无法准备临时索引缓存，真实索引未改动。请重试。', path: filePath, hunk: normalized.hunk })
+      }
+      const cacheRecord = await this.run(
+        ['update-index', '--refresh'],
+        'Rebuild temporary index cache',
+        'background',
+        undefined, undefined, undefined, undefined,
+        { env: { GIT_INDEX_FILE: tempPath }, target: filePath, hunk: range },
+      )
+      // refresh 对“有未暂存改动”的文件返回 1 并写入临时索引；其他退出码按失败处理。
+      if (cacheRecord.exitCode !== 0 && cacheRecord.exitCode !== 1) {
+        return this.hunkLineOutcomeFailure({
+          reason: '无法重建临时索引缓存，真实索引未改动。请刷新后重试。',
+          path: filePath,
+          hunk: normalized.hunk,
+          exitCode: cacheRecord.exitCode,
+          stderr: cacheRecord.stderr,
+        })
+      }
+      let refreshedBytes
+      try {
+        refreshedBytes = fs.readFileSync(tempPath)
+      } catch {
+        return this.hunkLineOutcomeFailure({ reason: '无法读取临时索引，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
+      }
+      const refreshedInspection = inspectIndexBytes(refreshedBytes, hashLength)
+      if (!refreshedInspection.ok) return this.hunkLineOutcomeFailure({ reason: refreshedInspection.reason, path: filePath, hunk: normalized.hunk })
+      const refreshedEntries = await readIndexEntries(this.commands, { cwd: this.cwd, indexFile: tempPath })
+      if (!refreshedEntries.ok) return this.hunkLineOutcomeFailure({ reason: refreshedEntries.reason, path: filePath, hunk: normalized.hunk })
+      if (!sameIndexEntries(appliedEntries.entries, refreshedEntries.entries)) {
+        return this.hunkLineOutcomeFailure({ reason: '临时索引缓存刷新改变了索引条目，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
+      }
 
       // 3) 取得 Git 的 index.lock，在锁内再次确认索引条目与基线一致，再原子替换。
       // 外部 Git 写入在锁被持有期间会失败；在锁之前完成的写入会被条目比较发现。
@@ -511,7 +545,7 @@ class RepositoryService {
       if (!currentBytes.equals(indexBytes)) {
         return this.hunkLineOutcomeFailure({ reason: REASON_INDEX_CHANGED, path: filePath, hunk: normalized.hunk })
       }
-      const committed = writeCommittedIndex({ indexPath, tempPath, lock, bytes: neutralized.bytes })
+      const committed = writeCommittedIndex({ indexPath, tempPath, lock, bytes: refreshedBytes })
       if (!committed.ok) return this.hunkLineOutcomeFailure({ reason: committed.reason, path: filePath, hunk: normalized.hunk })
       const outcome = this.commands.recordOutcome({
         // 成功的用户结果描述的是索引事务；真实执行过的 git apply 是上面的后台临时索引记录，
