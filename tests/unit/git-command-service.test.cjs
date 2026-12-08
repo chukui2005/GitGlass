@@ -232,6 +232,47 @@ describe('patch input on stdin', () => {
     expect(record).toMatchObject({ rejected: true, exitCode: null, target: 'a.txt', hunk: '@@ -1 +1 @@', stderr: 'Diff 已过期' })
     expect(record.displayCommand).toContain('本地校验拒绝，未执行 Git 命令')
   })
+
+  it('records a completed index transaction without spawning a second command', () => {
+    const service = serviceWith(() => { throw new Error('outcomes must not spawn') }, { idFactory: () => 'op-outcome', now: () => '2026-01-01T00:00:00.000Z' })
+    const record = service.recordOutcome({
+      argv: ['apply', '--cached', '--whitespace=nowarn', '--no-ignore-whitespace', '-'],
+      intent: 'Stage diff lines',
+      source: 'user',
+      cwd: 'D:/repo',
+      target: 'a.txt',
+      hunk: '@@ -1 +1 @@',
+      ok: true,
+      exitCode: 0,
+    })
+    expect(record).toMatchObject({
+      operationId: 'op-outcome',
+      source: 'user',
+      intent: 'Stage diff lines',
+      argv: ['git', 'apply', '--cached', '--whitespace=nowarn', '--no-ignore-whitespace', '-'],
+      displayCommand: 'git apply --cached --whitespace=nowarn --no-ignore-whitespace -',
+      target: 'a.txt',
+      hunk: '@@ -1 +1 @@',
+      exitCode: 0,
+      ok: true,
+    })
+    expect(record.rejected).toBeUndefined()
+
+    const failed = service.recordOutcome({
+      argv: ['apply', '--cached', '--whitespace=nowarn', '--no-ignore-whitespace', '-'],
+      intent: 'Stage diff lines',
+      cwd: 'D:/repo',
+      target: 'a.txt',
+      ok: false,
+      stderr: 'index.lock',
+      userMessage: '索引正被另一个 Git 进程使用',
+      displayCommand: '索引事务未完成，真实索引未改动',
+    })
+    // 这是一次真实执行过的操作：不能用 rejected 伪装成「未执行 Git 命令」。
+    expect(failed).toMatchObject({ ok: false, failed: true, exitCode: null, stderr: 'index.lock' })
+    expect(failed.rejected).toBeUndefined()
+    expect(failed.displayCommand).toContain('真实索引未改动')
+  })
 })
 
 describe('unredacted output capture', () => {

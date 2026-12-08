@@ -1,5 +1,5 @@
-const { PATCH_ARGV, REASON_STALE_SNAPSHOT, MAX_SELECTED_LINES, hunkDiffArgs, hunkApplyArgs, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, locateHunk, describeHunks } = require('../../electron/patch-hunks.cjs')
-const { normalizeHunkLocator, normalizeHunkLineLocator, isRepositoryRelativePath } = require('../../electron/repository-service.cjs')
+const { PATCH_ARGV, REASON_STALE_SNAPSHOT, MAX_SELECTED_LINES, hunkDiffArgs, hunkApplyArgs, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks } = require('../../electron/patch-hunks.cjs')
+const { normalizeHunkLocator, normalizeHunkLineLocator, diffIndexOldHash, isRepositoryRelativePath } = require('../../electron/repository-service.cjs')
 
 // 两处相距足够远的改动 → 两个独立的 Diff 块（与真实 git diff 的输出形状一致）。
 const twoHunkDiff = [
@@ -323,6 +323,15 @@ describe('hunk locator validation', () => {
   })
 })
 
+describe('diff index old hash', () => {
+  it('extracts the abbreviated old object ID from the standard index header', () => {
+    expect(diffIndexOldHash(['diff --git a/f b/f', 'index abc1234..def5678 100644', '--- a/f', '+++ b/f'])).toBe('abc1234')
+    expect(diffIndexOldHash(['index 1111111..2222222 100644', 'x'])).toBe('1111111')
+    expect(diffIndexOldHash(['diff --git a/f b/f'])).toBe('')
+    expect(diffIndexOldHash(null)).toBe('')
+  })
+})
+
 describe('stale snapshot reason', () => {
   it('asks the user to refresh instead of silently retrying', () => {
     expect(REASON_STALE_SNAPSHOT).toContain('刷新')
@@ -491,6 +500,116 @@ describe('buildPartialHunkPatch', () => {
     const parsed = parsePatchHunks(replaceDiff)
     const selected = Array.from({ length: MAX_SELECTED_LINES + 1 }, (_, index) => index)
     expect(buildPartialHunkPatch(parsed, 0, selected).reason).toContain(`最多按行暂存 ${MAX_SELECTED_LINES} 行`)
+  })
+})
+
+describe('expectedIndexContent', () => {
+  // replaceDiff 的块：@@ -10,5 +10,6 @@，旧侧 a b c d e。
+  const oldContent = [...Array.from({ length: 9 }, (_, index) => `x${index + 1}`), 'a', 'b', 'c', 'd', 'e'].join('\n') + '\n'
+
+  it('replaces the declared old range with the partial new side at exact line numbers', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    // 只选 +D：旧侧 a b c d e -> 新侧 a b c D d e。
+    const partial = buildPartialHunkPatch(parsed, 0, [4])
+    const expected = expectedIndexContent(oldContent, partial)
+    expect(expected.ok, expected.reason).toBe(true)
+    expect(expected.content).toBe([...Array.from({ length: 9 }, (_, index) => `x${index + 1}`), 'a', 'b', 'c', 'D', 'd', 'e'].join('\n') + '\n')
+  })
+
+  it('refuses to compute a target when the index content does not match the diff hunk', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const partial = buildPartialHunkPatch(parsed, 0, [4])
+    const changedIndex = oldContent.replace('\nc\n', '\nCHANGED\n')
+    expect(expectedIndexContent(changedIndex, partial)).toMatchObject({ ok: false, content: '' })
+    expect(expectedIndexContent(changedIndex, partial).reason).toContain('索引内容与 Diff 不一致')
+    // 旧侧内容正确但行数/位置不对：同样拒绝，而不是按上下文猜。
+    expect(expectedIndexContent(oldContent.replace(/\n$/, ''), partial).ok).toBe(false)
+  })
+
+  it('preserves CRLF and the missing final newline in the expected target', () => {
+    const crlf = parsePatchHunks([
+      'diff --git a/crlf.txt b/crlf.txt',
+      'index 1..2 100644',
+      '--- a/crlf.txt',
+      '+++ b/crlf.txt',
+      '@@ -1,3 +1,4 @@',
+      ' one\r',
+      '-two\r',
+      '+two changed\r',
+      ' three\r',
+      '+four\r',
+      '',
+    ].join('\n'))
+    const crlfOld = 'one\r\ntwo\r\nthree\r\n'
+    const crlfPartial = buildPartialHunkPatch(crlf, 0, [4])
+    expect(expectedIndexContent(crlfOld, crlfPartial).content).toBe('one\r\ntwo\r\nthree\r\nfour\r\n')
+
+    const noEol = parsePatchHunks([
+      'diff --git a/no-eol.txt b/no-eol.txt',
+      'index 1..2 100644',
+      '--- a/no-eol.txt',
+      '+++ b/no-eol.txt',
+      '@@ -1,2 +1,2 @@',
+      ' gamma',
+      '-delta',
+      '\\ No newline at end of file',
+      '+DELTA',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n'))
+    const noEolPartial = buildPartialHunkPatch(noEol, 0, [1, 3])
+    expect(expectedIndexContent('gamma\ndelta', noEolPartial).content).toBe('gamma\nDELTA')
+    // 只删最后一行：新内容恢复结尾换行。
+    const deleteOnly = buildPartialHunkPatch(noEol, 0, [1])
+    expect(expectedIndexContent('gamma\ndelta', deleteOnly).content).toBe('gamma\n')
+  })
+
+  it('refuses a new-side no-newline marker that is not at the end of the file', () => {
+    const parsed = parsePatchHunks([
+      'diff --git a/f.txt b/f.txt',
+      'index 1..2 100644',
+      '--- a/f.txt',
+      '+++ b/f.txt',
+      '@@ -1,2 +1,3 @@',
+      ' a',
+      ' b',
+      '+c',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n'))
+    const partial = buildPartialHunkPatch(parsed, 0, [2])
+    expect(partial.ok).toBe(true)
+    const expected = expectedIndexContent('a\nb\nd\n', partial)
+    expect(expected.ok).toBe(false)
+    expect(expected.reason).toContain('索引内容与 Diff 不一致')
+  })
+
+  it('handles an empty old file and deleting every line', () => {
+    const added = parsePatchHunks([
+      'diff --git a/empty.txt b/empty.txt',
+      'index e69de29..1111111 100644',
+      '--- a/empty.txt',
+      '+++ b/empty.txt',
+      '@@ -0,0 +1,2 @@',
+      '+a',
+      '+b',
+      '',
+    ].join('\n'))
+    const addedPartial = buildPartialHunkPatch(added, 0, [1])
+    expect(expectedIndexContent('', addedPartial).content).toBe('b\n')
+
+    const deleted = parsePatchHunks([
+      'diff --git a/gone.txt b/gone.txt',
+      'index 1111111..e69de29 100644',
+      '--- a/gone.txt',
+      '+++ b/gone.txt',
+      '@@ -1,2 +0,0 @@',
+      '-a',
+      '-b',
+      '',
+    ].join('\n'))
+    const deletedPartial = buildPartialHunkPatch(deleted, 0, [0, 1])
+    expect(expectedIndexContent('a\nb\n', deletedPartial).content).toBe('')
   })
 })
 
