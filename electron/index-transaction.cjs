@@ -91,17 +91,21 @@ function onlyTargetChanged(before, after, filePath) {
  */
 async function readIndexEntries(commands, { cwd, indexFile = '' }) {
   const { record, stdout } = await commands.runCapturingOutput({
-    argv: ['ls-files', '-s', '-z'],
+    // --sparse 与强制 index.sparse=true 一起使用，才能看到索引里真实存在的稀疏目录条目；
+    // 仅读 index.sparse 配置在配置被改回 false 后会漏掉仍然稀疏的索引。
+    argv: ['-c', 'index.sparse=true', 'ls-files', '--sparse', '-s', '-z'],
     intent: 'Read index entries',
     source: 'background',
     cwd,
     env: indexFile ? { GIT_INDEX_FILE: indexFile } : null,
     maxOutputBytes: INDEX_VERIFY_MAX_BYTES,
   })
-  if (!record.ok) return { ok: false, reason: '无法读取 Git 索引条目，请刷新后重试。', entries: new Map(), record }
-  if (record.outputTruncated) return { ok: false, reason: 'Git 索引条目超出可验证上限，无法安全按行暂存。', entries: new Map(), record }
+  if (!record.ok) return { ok: false, reason: '无法读取 Git 索引条目，请刷新后重试。', entries: new Map(), sparseDirectories: [], record }
+  if (record.outputTruncated) return { ok: false, reason: 'Git 索引条目超出可验证上限，无法安全按行暂存。', entries: new Map(), sparseDirectories: [], record }
   const parsed = parseIndexEntries(stdout)
-  return { ...parsed, record }
+  if (!parsed.ok) return { ...parsed, sparseDirectories: [], record }
+  const sparseDirectories = [...parsed.entries.values()].filter((entry) => entry.mode === '040000')
+  return { ...parsed, sparseDirectories, record }
 }
 
 /**

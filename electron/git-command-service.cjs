@@ -132,12 +132,14 @@ class GitCommandService {
   /**
    * Records a completed user operation that did not map to one spawned Git
    * command (for example staging through a verified temporary index and then an
-   * atomic index replacement). The argv is kept for correlation; an optional
-   * displayCommand states what actually happened. This is deliberately separate
-   * from recordRejection(), which may only claim that no Git command ran.
+   * atomic index replacement). The argv is kept for correlation; `displayNote`
+   * is an application-generated, translatable explanation, while
+   * `displayCommand` is reserved for real command text and must stay verbatim.
+   * This is deliberately separate from recordRejection(), which may only claim
+   * that no Git command ran.
    */
-  recordOutcome({ argv = [], intent, source = 'user', cwd, target = '', hunk = '', ok = false, exitCode = null, stdout = '', stderr = '', userMessage = '', displayCommand = '' }) {
-    const command = displayCommand || displayGitCommand(Array.isArray(argv) ? argv : [])
+  recordOutcome({ argv = [], intent, source = 'user', cwd, target = '', hunk = '', ok = false, exitCode = null, stdout = '', stderr = '', userMessage = '', displayCommand = '', displayNote = '' }) {
+    const command = displayCommand || (displayNote ? '' : displayGitCommand(Array.isArray(argv) ? argv : []))
     const succeeded = ok === true
     const record = {
       id: this.idFactory(), operationId: this.createOperationId(), intent, source,
@@ -145,6 +147,7 @@ class GitCommandService {
       cwd: cwd || '', ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: this.now(),
       stdout: redactCredentials(stdout), stderr: redactCredentials(stderr), userMessage,
       exitCode, ok: succeeded, outputTruncated: false, timedOut: false,
+      ...(displayNote ? { displayNote } : {}),
       ...(succeeded ? {} : { failed: true }),
     }
     this.records.unshift(Object.freeze({ ...record }))
