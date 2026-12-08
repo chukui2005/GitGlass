@@ -2,7 +2,7 @@ const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog
 const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs')
 const { NETWORK_TIMEOUT_MS } = require('./git-command-service.cjs')
 const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, REASON_LINE_SELECTION_EMPTY, REASON_LINE_SELECTION_INVALID, REASON_LINE_SELECTION_LIMIT, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
-const { indexEntryKey, indexFormatReason, onlyTargetChanged, readIndexEntries, readIndexBlob, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
+const { indexEntryKey, inspectIndexBytes, invalidateIndexStat, onlyTargetChanged, readIndexEntries, readIndexBlob, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
 // 地址策略与占位符脱敏只有一份实现：远程 URL 与克隆地址用同一条白名单和同一套拦截。
 const { classifyCloneSource, redactCloneSource, redactCloneOutput } = require('./repository-cloner.cjs')
 const fs = require('node:fs')
@@ -164,8 +164,6 @@ function diffIndexOldHash(header) {
 
 const REASON_INDEX_CHANGED = '索引在操作期间发生了变化，已取消这次按行暂存；外部改动保持不变。请刷新后重试。'
 const REASON_INDEX_LOCATION = '所选行未命中预期位置，已取消这次按行暂存；真实索引未改动。请刷新后重试。'
-const REASON_SPLIT_INDEX = '仓库启用了 split index，按行暂存无法可靠保留该索引格式；请使用整文件操作。'
-const REASON_SPARSE_INDEX = '仓库启用了 sparse index，按行暂存无法可靠保留该索引格式；请使用整文件操作。'
 const REASON_INDEX_FORMAT = '无法确认 Git 索引格式，请刷新后重试；如仍失败请使用整文件操作。'
 const INDEX_TRANSACTION_NOTE = '索引事务未完成，真实索引未改动'
 const INDEX_TRANSACTION_SUCCESS_NOTE = '索引事务完成：临时索引校验通过，真实索引已原子替换'
@@ -237,7 +235,10 @@ class RepositoryService {
       this.commands.run({ argv: ['branch', '--show-current'], intent: 'Read current branch', source: 'background', cwd }),
       // -uall：未跟踪文件逐个列出，不折叠成目录条目；批量暂存的白名单
       // 依赖“每个未暂存条目都是精确文件路径”。
-      this.commands.run({ argv: ['status', '--porcelain=v1', '-z', '--untracked-files=all'], intent: 'Read working tree status', source: 'background', cwd }),
+      // --no-optional-locks：状态读取只允许读，不能为了刷新 stat 缓存而改写索引。
+      // 否则真实 sparse index 在 index.sparse=false 时会先被这次前置 status 展开，
+      // 既破坏磁盘索引，也让后续格式判断看到错误状态。
+      this.commands.run({ argv: ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], intent: 'Read working tree status', source: 'background', cwd }),
     ])
     const operation = this.operationInProgress(cwd)
     if (!statusRecord.ok) return { ok: false, error: '无法读取工作区状态。请确认仓库仍可访问后刷新。', path: cwd, branch: '', files: [], operation, records: [branchRecord, statusRecord] }
@@ -401,14 +402,13 @@ class RepositoryService {
     const indexRecord = await this.run(['rev-parse', '--git-path', 'index'], 'Resolve Git index path')
     if (!indexRecord.ok) return this.rejectedHunkLines({ reason: '无法定位 Git 索引，请刷新后重试。', path: filePath, hunk: normalized.hunk })
     const indexPath = path.resolve(this.cwd, indexRecord.stdout.trim())
-    // 索引格式必须先确认：split index 有独立的 shared index 文件，sparse index 会折叠目录条目。
-    // 这两类格式无法只靠复制单个 index 文件可靠保留，首版直接拒绝，交给整文件流程。
-    const sharedIndex = await this.run(['rev-parse', '--shared-index-path'], 'Check split index')
-    if (!sharedIndex.ok) return this.rejectedHunkLines({ reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
-    if (sharedIndex.stdout.trim()) return this.rejectedHunkLines({ reason: REASON_SPLIT_INDEX, path: filePath, hunk: normalized.hunk })
-    const sparseIndex = await this.run(['config', '--bool', '--get', '--default', 'false', 'index.sparse'], 'Check sparse index')
-    if (!sparseIndex.ok) return this.rejectedHunkLines({ reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
-    if (sparseIndex.stdout.trim() === 'true') return this.rejectedHunkLines({ reason: REASON_SPARSE_INDEX, path: filePath, hunk: normalized.hunk })
+    // 索引格式只以事务实际复制的磁盘字节为准：sdir/link 扩展分别表示 sparse/split index。
+    // 不使用 `-c index.sparse=true --sparse` 的内存折叠结果，也不只看配置。
+    const objectFormat = await this.run(['rev-parse', '--show-object-format'], 'Read object format')
+    if (!objectFormat.ok) return this.rejectedHunkLines({ reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
+    const format = objectFormat.stdout.trim()
+    const hashLength = format === 'sha1' ? 20 : format === 'sha256' ? 32 : 0
+    if (!hashLength) return this.rejectedHunkLines({ reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
     let tempPath = ''
     let lock = null
     try {
@@ -420,8 +420,8 @@ class RepositoryService {
       } catch {
         return this.rejectedHunkLines({ reason: '无法读取 Git 索引，请刷新后重试。', path: filePath, hunk: normalized.hunk })
       }
-      const formatReason = indexFormatReason(indexBytes)
-      if (formatReason) return this.rejectedHunkLines({ reason: formatReason, path: filePath, hunk: normalized.hunk })
+      const inspection = inspectIndexBytes(indexBytes, hashLength)
+      if (!inspection.ok) return this.rejectedHunkLines({ reason: inspection.reason, path: filePath, hunk: normalized.hunk })
       try {
         tempPath = writeTemporaryIndex(indexPath, indexBytes)
       } catch {
@@ -429,8 +429,6 @@ class RepositoryService {
       }
       const baseline = await readIndexEntries(this.commands, { cwd: this.cwd, indexFile: tempPath })
       if (!baseline.ok) return this.rejectedHunkLines({ reason: baseline.reason, path: filePath, hunk: normalized.hunk })
-      // 实际索引里的 040000 目录条目才是 sparse index 的可靠证据；index.sparse 配置可能已被改回 false。
-      if (baseline.sparseDirectories.length) return this.rejectedHunkLines({ reason: REASON_SPARSE_INDEX, path: filePath, hunk: normalized.hunk })
       const targetEntry = baseline.entries.get(indexEntryKey(filePath, '0'))
       if (!targetEntry) return this.rejectedHunkLines({ reason: '所选文件不在 Git 索引中，请刷新后重试。', path: filePath, hunk: normalized.hunk })
       // Diff 的旧侧与当前索引条目必须指向同一个对象，否则这份选择已经不是针对当前索引。
@@ -461,9 +459,17 @@ class RepositoryService {
       }
       // 2) 临时索引必须只改动目标文件，且内容与独立计算的预期逐字一致。
       // 即使 Git 因重复上下文把补丁偏移到另一段，这里也会拒绝，真实索引不受影响。
+      // 临时索引自己也不能变成 sparse/split 或带未知扩展；否则不写真实索引。
+      let tempBytes
+      try {
+        tempBytes = fs.readFileSync(tempPath)
+      } catch {
+        return this.hunkLineOutcomeFailure({ reason: '无法读取临时索引，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
+      }
+      const tempInspection = inspectIndexBytes(tempBytes, hashLength)
+      if (!tempInspection.ok) return this.hunkLineOutcomeFailure({ reason: tempInspection.reason, path: filePath, hunk: normalized.hunk })
       const appliedEntries = await readIndexEntries(this.commands, { cwd: this.cwd, indexFile: tempPath })
       if (!appliedEntries.ok) return this.hunkLineOutcomeFailure({ reason: appliedEntries.reason, path: filePath, hunk: normalized.hunk })
-      if (appliedEntries.sparseDirectories.length) return this.hunkLineOutcomeFailure({ reason: REASON_SPARSE_INDEX, path: filePath, hunk: normalized.hunk })
       if (!onlyTargetChanged(baseline.entries, appliedEntries.entries, filePath)) {
         return this.hunkLineOutcomeFailure({ reason: '按行暂存只应改动所选文件；已取消这次写入，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
       }
@@ -474,6 +480,13 @@ class RepositoryService {
       if (appliedBlob.content !== expected.content) {
         return this.hunkLineOutcomeFailure({ reason: REASON_INDEX_LOCATION, path: filePath, hunk: normalized.hunk })
       }
+      // git apply 会刷新临时索引里无关条目的 stat 缓存；如果原样写回，旧对象 ID +
+      // 新 size/mtime 可能让 git diff 误以为文件未修改。写回前清空 stat 字段并重算
+      // 校验和，内容、模式、对象 ID、暂存号与扩展不变，Git 下次会按内容重新比较。
+      const neutralized = invalidateIndexStat(tempBytes, hashLength)
+      if (!neutralized.ok || !neutralized.bytes) return this.hunkLineOutcomeFailure({ reason: neutralized.reason, path: filePath, hunk: normalized.hunk })
+      const neutralizedInspection = inspectIndexBytes(neutralized.bytes, hashLength)
+      if (!neutralizedInspection.ok) return this.hunkLineOutcomeFailure({ reason: neutralizedInspection.reason, path: filePath, hunk: normalized.hunk })
 
       // 3) 取得 Git 的 index.lock，在锁内再次确认索引条目与基线一致，再原子替换。
       // 外部 Git 写入在锁被持有期间会失败；在锁之前完成的写入会被条目比较发现。
@@ -498,7 +511,7 @@ class RepositoryService {
       if (!currentBytes.equals(indexBytes)) {
         return this.hunkLineOutcomeFailure({ reason: REASON_INDEX_CHANGED, path: filePath, hunk: normalized.hunk })
       }
-      const committed = writeCommittedIndex({ indexPath, tempPath, lock })
+      const committed = writeCommittedIndex({ indexPath, tempPath, lock, bytes: neutralized.bytes })
       if (!committed.ok) return this.hunkLineOutcomeFailure({ reason: committed.reason, path: filePath, hunk: normalized.hunk })
       const outcome = this.commands.recordOutcome({
         // 成功的用户结果描述的是索引事务；真实执行过的 git apply 是上面的后台临时索引记录，

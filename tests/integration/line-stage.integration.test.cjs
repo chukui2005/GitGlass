@@ -96,6 +96,24 @@ async function setupTwoFiles(commands = new GitCommandService()) {
   return { commands, run, repository, base }
 }
 
+async function setupSparseRepository(commands = new GitCommandService(), { sparseIndex = true, indexSparse = true } = {}) {
+  cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-line-stage-sparse-'))
+  const { run } = await initRepository(cwd, commands)
+  const repository = new RepositoryService(commands, () => cwd)
+  writeFile('dir1/a.txt', 'one\n')
+  writeFile('dir2/b.txt', 'two\n')
+  writeFile('root.txt', 'root\n')
+  await git(run, ['add', '--', 'dir1/a.txt', 'dir2/b.txt', 'root.txt'])
+  await git(run, ['commit', '-m', 'chore: seed sparse files'])
+  const init = sparseIndex
+    ? ['sparse-checkout', 'init', '--cone', '--sparse-index']
+    : ['sparse-checkout', 'init', '--cone']
+  await git(run, init)
+  await git(run, ['sparse-checkout', 'set', 'dir1'])
+  if (sparseIndex && !indexSparse) await git(run, ['config', '--worktree', 'index.sparse', 'false'])
+  return { commands, run, repository }
+}
+
 function stagedCalls(commands) {
   return commands.history().filter((record) => record.intent === 'Stage diff lines' && record.source === 'user' && record.ok)
 }
@@ -635,6 +653,8 @@ describe('line staging (real Git)', () => {
     edited[30] = 'line 31 selected'
     writeFile('app.txt', `${edited.join('\n')}\n`)
     const before = readBytes('app.txt')
+    const indexPath = path.join(cwd, '.git', 'index')
+    const indexBytesBefore = fs.readFileSync(indexPath)
     const read = await readDiff(repository)
     const selected = bodyIndexes(read.stdout, 0, (line) => line === '+line 31 selected')
     const failed = await repository.stageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
@@ -643,87 +663,75 @@ describe('line staging (real Git)', () => {
     expect(failed.record).toMatchObject({ rejected: true, intent: 'Stage diff lines' })
     expect(commands.history().some((record) => record.intent === 'Apply line patch to temporary index')).toBe(false)
     expect((await git(run, ['rev-parse', '--shared-index-path'])).trim()).not.toBe('')
+    // 拒绝后界面触发的状态刷新也不能改写真实索引。
+    await repository.state()
+    expect(Buffer.compare(indexBytesBefore, fs.readFileSync(indexPath))).toBe(0)
     expect(Buffer.compare(before, readBytes('app.txt'))).toBe(0)
     expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe('')
   }, 30_000)
 
-  it('refuses a sparse index configuration and leaves the index untouched', async () => {
-    const { commands, run, repository, base } = await setupTwoFiles()
-    await git(run, ['config', 'index.sparse', 'true'])
-    const edited = [...base]
-    edited[30] = 'line 31 selected'
-    writeFile('app.txt', `${edited.join('\n')}\n`)
-    const before = readBytes('app.txt')
-    const read = await readDiff(repository)
-    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+line 31 selected')
-    const failed = await repository.stageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
-    expect(failed.ok).toBe(false)
-    expect(failed.reason).toContain('sparse index')
-    expect(failed.record).toMatchObject({ rejected: true, intent: 'Stage diff lines' })
-    expect(commands.history().some((record) => record.intent === 'Apply line patch to temporary index')).toBe(false)
-    expect(await git(run, ['config', '--bool', 'index.sparse'])).toBe('true\n')
-    expect(Buffer.compare(before, readBytes('app.txt'))).toBe(0)
-    expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe('')
-  }, 30_000)
-
-  it('refuses an actual sparse index even when index.sparse is false', async () => {
-    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-line-stage-real-sparse-'))
-    // 在第一次 status 读取之后抓取真实索引字节：此后事务只允许读，不允许写。
-    class IndexSnapshotCommands extends GitCommandService {
-      constructor(indexPath) {
-        super()
-        this.indexPath = indexPath
-        this.snapshot = null
-      }
-      async execute(request) {
-        const result = await super.execute(request)
-        if (request.intent === 'Read working tree status' && !this.snapshot) {
-          this.snapshot = fs.readFileSync(this.indexPath)
-        }
-        return result
-      }
-    }
-    const commands = new IndexSnapshotCommands(path.join(cwd, '.git', 'index'))
-    const { run } = await initRepository(cwd, commands)
-    const repository = new RepositoryService(commands, () => cwd)
-    writeFile('dir1/a.txt', 'one\n')
-    writeFile('dir2/b.txt', 'two\n')
-    writeFile('root.txt', 'root\n')
-    await git(run, ['add', '--', 'dir1/a.txt', 'dir2/b.txt', 'root.txt'])
-    await git(run, ['commit', '-m', 'chore: seed sparse files'])
-    await git(run, ['sparse-checkout', 'init', '--cone', '--sparse-index'])
-    await git(run, ['sparse-checkout', 'set', 'dir1'])
-    // 配置被改回 false，但索引里仍保留 dir2/ 的 040000 树条目。
-    await git(run, ['config', '--worktree', 'index.sparse', 'false'])
-    expect(await git(run, ['config', '--bool', '--get', 'index.sparse'])).toBe('false\n')
-    const sparseListing = await git(run, ['-c', 'index.sparse=true', 'ls-files', '--sparse', '-s'])
-    expect(sparseListing).toContain('040000')
-    expect(sparseListing).toContain('dir2/')
+  it('stages a line change with a cone sparse-checkout that uses a full index', async () => {
+    const { commands, run, repository } = await setupSparseRepository(new GitCommandService(), { sparseIndex: false })
+    expect(await git(run, ['config', '--bool', '--get', '--default', 'false', 'index.sparse'])).toBe('false\n')
+    // 完整索引仍列出未检出目录的条目；之前用内存折叠判断会把它误判为 sparse index。
+    expect(await git(run, ['ls-files', '-s', '--', 'dir2/b.txt'])).toContain('dir2/b.txt')
+    expect(await git(run, ['ls-files', '-v', '--', 'dir2/b.txt'])).toMatch(/^S /)
+    expect(fs.existsSync(path.join(cwd, 'dir2'))).toBe(false)
 
     writeFile('root.txt', 'root changed\n')
     const rootBefore = readBytes('root.txt')
-    const indexOidBefore = await git(run, ['rev-parse', ':root.txt'])
+    const dir2OidBefore = (await git(run, ['rev-parse', ':dir2/b.txt'])).trim()
     const read = await readDiff(repository, 'root.txt')
     const selected = bodyIndexes(read.stdout, 0, (line) => line === '+root changed')
     expect(selected).toHaveLength(1)
-    const failed = await repository.stageHunkLines({ path: 'root.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
-    expect(failed.ok).toBe(false)
-    expect(failed.reason).toContain('sparse index')
-    expect(failed.record).toMatchObject({ rejected: true, intent: 'Stage diff lines', target: 'root.txt' })
-    // 在临时 apply 之前就拒绝：没有临时索引命令，也没有改索引。
-    expect(commands.history().some((record) => record.intent === 'Apply line patch to temporary index')).toBe(false)
-    expect(await git(run, ['rev-parse', ':root.txt'])).toBe(indexOidBefore)
-    // 索引文件字节也没有被事务改写（快照取自本次操作的状态读取之后）。
-    expect(commands.snapshot).not.toBeNull()
-    expect(Buffer.compare(commands.snapshot, fs.readFileSync(path.join(cwd, '.git', 'index')))).toBe(0)
-    const sparseAfter = await git(run, ['-c', 'index.sparse=true', 'ls-files', '--sparse', '-s'])
-    expect(sparseAfter).toContain('040000')
-    expect(sparseAfter).toContain('dir2/')
-    expect(await statusPaths(run)).toContain('root.txt')
-    expect(Buffer.compare(rootBefore, readBytes('root.txt'))).toBe(0)
-    // 稀疏目录仍不在工作区，工作区目录结构没有被展开。
+    const staged = await repository.stageHunkLines({ path: 'root.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(staged.ok, staged.reason).toBe(true)
+    // 索引只增加所选变更；未检出目录条目与 skip-worktree 标志保持原样。
+    expect(await git(run, ['show', ':root.txt'])).toBe('root\nroot changed\n')
+    expect((await git(run, ['rev-parse', ':dir2/b.txt'])).trim()).toBe(dir2OidBefore)
+    expect(await git(run, ['ls-files', '-v', '--', 'dir2/b.txt'])).toMatch(/^S /)
     expect(fs.existsSync(path.join(cwd, 'dir2'))).toBe(false)
+    expect(Buffer.compare(rootBefore, readBytes('root.txt'))).toBe(0)
+    expect(await git(run, ['diff', '--cached', '--', 'root.txt'])).toContain('+root changed')
+    expect(stagedCalls(commands)).toHaveLength(1)
   }, 30_000)
+
+  for (const indexSparse of [true, false]) {
+    it(`refuses an actual sparse index with index.sparse=${indexSparse}`, async () => {
+      const commands = new GitCommandService()
+      const { run, repository } = await setupSparseRepository(commands, { sparseIndex: true, indexSparse })
+      expect(await git(run, ['config', '--bool', '--get', 'index.sparse'])).toBe(`${indexSparse}\n`)
+      const sparseListing = await git(run, ['-c', 'index.sparse=true', 'ls-files', '--sparse', '-s'])
+      expect(sparseListing).toContain('040000')
+      expect(sparseListing).toContain('dir2/')
+
+      writeFile('root.txt', 'root changed\n')
+      const rootBefore = readBytes('root.txt')
+      const indexPath = path.join(cwd, '.git', 'index')
+      const indexBytesBefore = fs.readFileSync(indexPath)
+      const indexOidBefore = (await git(run, ['rev-parse', ':root.txt'])).trim()
+      const read = await readDiff(repository, 'root.txt')
+      const selected = bodyIndexes(read.stdout, 0, (line) => line === '+root changed')
+      expect(selected).toHaveLength(1)
+
+      // 从「调用整个按行暂存请求之前」取样；请求内部的 state() 与拒绝后的界面刷新都只能读。
+      const failed = await repository.stageHunkLines({ path: 'root.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+      expect(failed.ok).toBe(false)
+      expect(failed.reason).toContain('sparse index')
+      expect(failed.record).toMatchObject({ rejected: true, intent: 'Stage diff lines', target: 'root.txt' })
+      expect(commands.history().some((record) => record.intent === 'Apply line patch to temporary index')).toBe(false)
+      await repository.state()
+      expect(Buffer.compare(indexBytesBefore, fs.readFileSync(indexPath))).toBe(0)
+      expect((await git(run, ['rev-parse', ':root.txt'])).trim()).toBe(indexOidBefore)
+      const sparseAfter = await git(run, ['-c', 'index.sparse=true', 'ls-files', '--sparse', '-s'])
+      expect(sparseAfter).toContain('040000')
+      expect(sparseAfter).toContain('dir2/')
+      expect(await statusPaths(run)).toContain('root.txt')
+      expect(Buffer.compare(rootBefore, readBytes('root.txt'))).toBe(0)
+      expect(fs.existsSync(path.join(cwd, 'dir2'))).toBe(false)
+      expect(commands.history().filter((record) => record.intent === 'Stage diff lines' && record.ok)).toHaveLength(0)
+    }, 30_000)
+  }
 
   it('handles Chinese and space paths, a real a/ directory, CRLF, a missing final newline and similar context', async () => {
     const { run, repository } = await setup()

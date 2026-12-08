@@ -1,9 +1,11 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { createHash } = require('node:crypto')
 const {
   indexEntryKey,
-  indexFormatReason,
+  inspectIndexBytes,
+  invalidateIndexStat,
   parseIndexEntries,
   sameIndexEntries,
   onlyTargetChanged,
@@ -86,21 +88,87 @@ describe('index entry comparison', () => {
   })
 })
 
-describe('index format detection', () => {
-  const header = (magic, version) => {
-    const bytes = Buffer.alloc(12)
-    bytes.write(magic, 0, 'ascii')
-    bytes.writeUInt32BE(version, 4)
-    return bytes
+describe('index extension detection', () => {
+  const hashLength = 20
+
+  function entryBytes(version, name = 'a.txt') {
+    const fixed = Buffer.alloc(40 + hashLength + 2)
+    fixed.writeUInt32BE(0o100644, 24)
+    fixed.fill(0x11, 40, 40 + hashLength)
+    fixed.writeUInt16BE(0, 40 + hashLength)
+    if (version === 4) {
+      // 前缀剥离长度 0 的单字节 varint，随后是完整路径。
+      return Buffer.concat([fixed, Buffer.from([0]), Buffer.from(name), Buffer.from([0])])
+    }
+    const unpadded = Buffer.concat([fixed, Buffer.from(name), Buffer.from([0])])
+    const padding = (8 - (unpadded.length % 8)) % 8
+    return Buffer.concat([unpadded, Buffer.alloc(padding)])
   }
 
-  it('accepts DIRC v2, v3 and v4 and rejects unknown headers or versions', () => {
-    for (const version of [2, 3, 4]) expect(indexFormatReason(header('DIRC', version))).toBe('')
-    expect(indexFormatReason(header('XXXX', 2))).toContain('无法识别')
-    expect(indexFormatReason(header('DIRC', 1))).toContain('版本')
-    expect(indexFormatReason(header('DIRC', 5))).toContain('版本')
-    expect(indexFormatReason(Buffer.alloc(3))).toContain('无法识别')
-    expect(indexFormatReason(null)).toContain('无法识别')
+  function buildIndex({ version = 2, entries = 1, extensions = [], corruptChecksum = false }) {
+    const header = Buffer.alloc(12)
+    header.write('DIRC', 0, 'ascii')
+    header.writeUInt32BE(version, 4)
+    header.writeUInt32BE(entries, 8)
+    const body = [header]
+    for (let index = 0; index < entries; index += 1) body.push(entryBytes(version, `file-${index}.txt`))
+    for (const extension of extensions) {
+      const head = Buffer.alloc(8)
+      head.write(extension.signature, 0, 'ascii')
+      head.writeUInt32BE(extension.data ? extension.data.length : 0, 4)
+      body.push(head, extension.data || Buffer.alloc(0))
+    }
+    const content = Buffer.concat(body)
+    const checksum = createHash('sha1').update(content).digest()
+    if (corruptChecksum) checksum[0] ^= 0xff
+    return Buffer.concat([content, checksum])
+  }
+
+  it('reads DIRC v2/v4 and known extension headers without parsing their contents', () => {
+    for (const version of [2, 4]) {
+      const result = inspectIndexBytes(buildIndex({ version, extensions: [{ signature: 'TREE' }, { signature: 'UNTR' }, { signature: 'FSMN', data: Buffer.from([1, 2, 3]) }] }), hashLength)
+      expect(result.ok, `${version}: ${result.reason}`).toBe(true)
+      expect(result.extensions).toEqual(['TREE', 'UNTR', 'FSMN'])
+    }
+  })
+
+  it('detects split and sparse index extensions from the actual bytes', () => {
+    const split = inspectIndexBytes(buildIndex({ extensions: [{ signature: 'link' }] }), hashLength)
+    expect(split.ok).toBe(false)
+    expect(split.reason).toContain('split index')
+    const sparse = inspectIndexBytes(buildIndex({ extensions: [{ signature: 'sdir' }] }), hashLength)
+    expect(sparse.ok).toBe(false)
+    expect(sparse.reason).toContain('sparse index')
+  })
+
+  it('rejects unknown extensions, malformed extension lengths and checksum mismatches', () => {
+    expect(inspectIndexBytes(buildIndex({ extensions: [{ signature: 'ZZZZ' }] }), hashLength).reason).toContain('无法识别')
+    const malformed = buildIndex({ extensions: [{ signature: 'TREE' }] })
+    const extensionStart = 12 + entryBytes(2).length
+    malformed.writeUInt32BE(0xffff, extensionStart + 4)
+    expect(inspectIndexBytes(malformed, hashLength).reason).toContain('无法可靠解析')
+    expect(inspectIndexBytes(buildIndex({ corruptChecksum: true }), hashLength).reason).toContain('无法可靠解析')
+    expect(inspectIndexBytes(Buffer.from('nope'), hashLength).reason).toContain('无法可靠解析')
+  })
+
+  it('zeroes stat cache fields only, keeps mode/object/flags/extensions and fixes the checksum', () => {
+    const original = buildIndex({ extensions: [{ signature: 'TREE' }] })
+    // 模拟 git apply 刷新 stat：ctime、mtime、size 都指向工作区新文件。
+    original.writeUInt32BE(123, 12)
+    original.writeUInt32BE(456, 12 + 8)
+    original.writeUInt32BE(14, 12 + 36)
+    const neutralized = invalidateIndexStat(original, hashLength)
+    expect(neutralized.ok, neutralized.reason).toBe(true)
+    const bytes = neutralized.bytes
+    // ctime/mtime/dev/ino 与 uid/gid/size 清零；mode 位于 24..27，不能被清掉。
+    for (const offset of [0, 4, 8, 12, 16, 20, 28, 32, 36]) expect(bytes.readUInt32BE(12 + offset)).toBe(0)
+    expect(bytes.readUInt32BE(12 + 24)).toBe(0o100644)
+    // 对象 ID 与扩展保持不变，校验和重新计算后仍可通过完整解析。
+    expect(bytes.subarray(12 + 40, 12 + 60)).toEqual(original.subarray(12 + 40, 12 + 60))
+    const inspected = inspectIndexBytes(bytes, hashLength)
+    expect(inspected).toMatchObject({ ok: true, extensions: ['TREE'] })
+    // 原缓冲区不被就地修改。
+    expect(original.readUInt32BE(12)).toBe(123)
   })
 })
 
