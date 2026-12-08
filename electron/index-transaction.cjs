@@ -1,28 +1,133 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { randomUUID } = require('node:crypto')
+const { createHash, randomUUID } = require('node:crypto')
 
 // 校验临时索引时允许读取的上限。超大文件会先被拒绝，而不是把整份内容读进内存。
 const INDEX_VERIFY_MAX_BYTES = 16 * 1024 * 1024
 // Git 对象 ID 可能是 SHA-1（40 位）或 SHA-256（64 位）。
 const INDEX_OID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+// 已知的 index 扩展。link/sdir 表示首版无法可靠保留的索引格式；其余是 Git
+// 自带的缓存或解析信息，可以随索引字节原样复制。未知签名一律拒绝。
+const KNOWN_INDEX_EXTENSIONS = new Set(['TREE', 'REUC', 'UNTR', 'FSMN', 'EOIE', 'IEOT', 'link', 'sdir'])
+const REASON_SPLIT_INDEX = '仓库启用了 split index，按行暂存无法可靠保留该索引格式；请使用整文件操作。'
+const REASON_SPARSE_INDEX = '仓库启用了 sparse index，按行暂存无法可靠保留该索引格式；请使用整文件操作。'
+const REASON_INDEX_FORMAT = '无法可靠解析 Git 索引格式，请刷新后重试；如仍失败请使用整文件操作。'
 
 function indexEntryKey(filePath, stage) {
   return `${filePath}\u0000${stage}`
 }
 
 /**
- * 只接受 Git 已定义且能原样保留的索引格式（DIRC v2/v3/v4）。
- * 未知头、未知版本或损坏的索引一律拒绝；调用方不得尝试猜测格式。
+ * 跳过索引条目，返回每个条目的字节范围和扩展区起点。只读结构，不解析路径内容。
  * @param {Buffer} bytes
- * @returns {string} 空串表示支持，否则是可直接展示的中文原因
+ * @param {number} hashLength
+ * @returns {{ version: number, entries: Array<{ start: number, end: number }>, extensionsOffset: number, checksumOffset: number } | null}
  */
-function indexFormatReason(bytes) {
-  if (!Buffer.isBuffer(bytes) || bytes.length < 12) return '无法识别 Git 索引格式，请刷新后重试；如仍失败请使用整文件操作。'
-  if (bytes.subarray(0, 4).toString('ascii') !== 'DIRC') return '无法识别 Git 索引格式，请刷新后重试；如仍失败请使用整文件操作。'
+function indexLayout(bytes, hashLength) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 12 + hashLength) return null
+  if (![20, 32].includes(hashLength)) return null
+  if (bytes.subarray(0, 4).toString('ascii') !== 'DIRC') return null
   const version = bytes.readUInt32BE(4)
-  if (![2, 3, 4].includes(version)) return '这个 Git 索引版本暂不支持按行暂存，请使用整文件操作。'
-  return ''
+  if (![2, 3, 4].includes(version)) return null
+  const entryCount = bytes.readUInt32BE(8)
+  const checksumOffset = bytes.length - hashLength
+  const entries = []
+  let offset = 12
+  const fixedLength = 40 + hashLength + 2
+  for (let index = 0; index < entryCount; index += 1) {
+    if (offset + fixedLength > checksumOffset) return null
+    const start = offset
+    const flags = bytes.readUInt16BE(offset + 40 + hashLength)
+    let position = offset + fixedLength
+    if (version >= 3 && (flags & 0x4000)) position += 2
+    if (position > checksumOffset) return null
+    if (version === 4) {
+      // v4 路径是「前缀剥离长度 varint + 后缀」，没有 8 字节对齐填充。
+      let byte
+      let encoded = 0
+      do {
+        if (position >= checksumOffset || encoded > 5) return null
+        byte = bytes[position]
+        position += 1
+        encoded += 1
+      } while (byte & 0x80)
+      const terminator = bytes.indexOf(0, position)
+      if (terminator < 0 || terminator >= checksumOffset) return null
+      offset = terminator + 1
+    } else {
+      const terminator = bytes.indexOf(0, position)
+      if (terminator < 0 || terminator >= checksumOffset) return null
+      const entryLength = terminator + 1 - offset
+      offset += Math.ceil(entryLength / 8) * 8
+    }
+    if (offset > checksumOffset) return null
+    entries.push({ start, end: offset })
+  }
+  return { version, entries, extensionsOffset: offset, checksumOffset }
+}
+
+/**
+ * 从真实索引字节中定位条目之后的扩展头，不解析扩展内容，也不做全文搜索。
+ * 扩展区由 4 字节签名、4 字节网络序长度和内容组成，最后是索引校验和。
+ * @param {Buffer} bytes
+ * @param {number} hashLength 20（SHA-1）或 32（SHA-256）
+ * @returns {{ ok: boolean, reason: string, extensions: string[] }}
+ */
+function inspectIndexBytes(bytes, hashLength) {
+  const malformed = { ok: false, reason: REASON_INDEX_FORMAT, extensions: [] }
+  if (!Buffer.isBuffer(bytes) || bytes.length < 12 + hashLength) return malformed
+  if (![20, 32].includes(hashLength)) return malformed
+  if (bytes.subarray(0, 4).toString('ascii') !== 'DIRC') return malformed
+  const version = bytes.readUInt32BE(4)
+  if (![2, 3, 4].includes(version)) return { ok: false, reason: '这个 Git 索引版本暂不支持按行暂存，请使用整文件操作。', extensions: [] }
+  const layout = indexLayout(bytes, hashLength)
+  if (!layout) return malformed
+  const extensions = []
+  let offset = layout.extensionsOffset
+  while (offset < layout.checksumOffset) {
+    if (offset + 8 > layout.checksumOffset) return malformed
+    const signature = bytes.toString('ascii', offset, offset + 4)
+    const length = bytes.readUInt32BE(offset + 4)
+    if (!/^[A-Za-z]{4}$/.test(signature)) return malformed
+    if (length > layout.checksumOffset - offset - 8) return malformed
+    extensions.push(signature)
+    offset += 8 + length
+  }
+  if (offset !== layout.checksumOffset) return malformed
+  // 校验和覆盖扩展区（含 offset 字节），确保快照本身完整。
+  const actual = createHash(hashLength === 32 ? 'sha256' : 'sha1')
+    .update(bytes.subarray(0, layout.checksumOffset))
+    .digest('hex')
+  if (actual !== bytes.subarray(layout.checksumOffset).toString('hex')) return malformed
+  if (extensions.includes('link')) return { ok: false, reason: REASON_SPLIT_INDEX, extensions }
+  if (extensions.includes('sdir')) return { ok: false, reason: REASON_SPARSE_INDEX, extensions }
+  const unknown = extensions.find((signature) => !KNOWN_INDEX_EXTENSIONS.has(signature))
+  if (unknown) return { ok: false, reason: 'Git 索引包含无法识别的扩展，按行暂存无法可靠保留；请使用整文件操作。', extensions }
+  return { ok: true, reason: '', extensions }
+}
+
+/**
+ * Git apply 写临时索引时可能刷新无关条目的 stat 缓存，使“旧对象 ID + 新 size/mtime”
+ * 看起来像是未修改。把 stat 字段清零并重算校验和，强制 Git 下次按内容重新比较；
+ * 条目内容、模式、对象 ID、暂存号和扩展保持原样。
+ * @param {Buffer} bytes
+ * @param {number} hashLength
+ * @returns {{ ok: boolean, reason: string, bytes: Buffer | null }}
+ */
+function invalidateIndexStat(bytes, hashLength) {
+  const layout = indexLayout(bytes, hashLength)
+  if (!layout) return { ok: false, reason: REASON_INDEX_FORMAT, bytes: null }
+  const next = Buffer.from(bytes)
+  for (const entry of layout.entries) {
+    // ctime/mtime/dev/ino（前 24 字节）与 uid/gid/size（mode 之后的 12 字节）清零；
+    // mode 位于 24..27，必须保留。
+    next.fill(0, entry.start, entry.start + 24)
+    next.fill(0, entry.start + 28, entry.start + 40)
+  }
+  next.fill(0, layout.checksumOffset)
+  const digest = createHash(hashLength === 32 ? 'sha256' : 'sha1').update(next.subarray(0, layout.checksumOffset)).digest()
+  digest.copy(next, layout.checksumOffset)
+  return { ok: true, reason: '', bytes: next }
 }
 
 /**
@@ -91,21 +196,17 @@ function onlyTargetChanged(before, after, filePath) {
  */
 async function readIndexEntries(commands, { cwd, indexFile = '' }) {
   const { record, stdout } = await commands.runCapturingOutput({
-    // --sparse 与强制 index.sparse=true 一起使用，才能看到索引里真实存在的稀疏目录条目；
-    // 仅读 index.sparse 配置在配置被改回 false 后会漏掉仍然稀疏的索引。
-    argv: ['-c', 'index.sparse=true', 'ls-files', '--sparse', '-s', '-z'],
+    argv: ['ls-files', '-s', '-z'],
     intent: 'Read index entries',
     source: 'background',
     cwd,
     env: indexFile ? { GIT_INDEX_FILE: indexFile } : null,
     maxOutputBytes: INDEX_VERIFY_MAX_BYTES,
   })
-  if (!record.ok) return { ok: false, reason: '无法读取 Git 索引条目，请刷新后重试。', entries: new Map(), sparseDirectories: [], record }
-  if (record.outputTruncated) return { ok: false, reason: 'Git 索引条目超出可验证上限，无法安全按行暂存。', entries: new Map(), sparseDirectories: [], record }
+  if (!record.ok) return { ok: false, reason: '无法读取 Git 索引条目，请刷新后重试。', entries: new Map(), record }
+  if (record.outputTruncated) return { ok: false, reason: 'Git 索引条目超出可验证上限，无法安全按行暂存。', entries: new Map(), record }
   const parsed = parseIndexEntries(stdout)
-  if (!parsed.ok) return { ...parsed, sparseDirectories: [], record }
-  const sparseDirectories = [...parsed.entries.values()].filter((entry) => entry.mode === '040000')
-  return { ...parsed, sparseDirectories, record }
+  return { ...parsed, record }
 }
 
 /**
@@ -168,15 +269,15 @@ function acquireIndexLock(indexPath) {
  * 把已验证的临时索引写进当前持有的 index.lock，再原子重命名到真实索引。
  * 这复用了 Git 自己的锁协议：外部 Git 写入在锁被持有期间会失败，不会与这次
  * 写入交错；重命名前真实索引保持原样。
- * @param {{ indexPath: string, tempPath: string, lock: ReturnType<typeof acquireIndexLock> }} input
+ * @param {{ indexPath: string, tempPath: string, lock: ReturnType<typeof acquireIndexLock>, bytes?: Buffer | null }} input
  */
-function writeCommittedIndex({ indexPath, tempPath, lock }) {
+function writeCommittedIndex({ indexPath, tempPath, lock, bytes = null }) {
   if (!lock?.ok || typeof lock.fd !== 'number') return { ok: false, reason: '索引锁状态无效，真实索引未改动。' }
   try {
-    const bytes = fs.readFileSync(tempPath)
+    const data = Buffer.isBuffer(bytes) ? bytes : fs.readFileSync(tempPath)
     fs.ftruncateSync(lock.fd, 0)
     let offset = 0
-    while (offset < bytes.length) offset += fs.writeSync(lock.fd, bytes, offset, bytes.length - offset, offset)
+    while (offset < data.length) offset += fs.writeSync(lock.fd, data, offset, data.length - offset, offset)
     fs.fsyncSync(lock.fd)
     fs.closeSync(lock.fd)
     lock.fd = null
@@ -202,7 +303,8 @@ function releaseIndexLock(lock) {
 module.exports = {
   INDEX_VERIFY_MAX_BYTES,
   indexEntryKey,
-  indexFormatReason,
+  inspectIndexBytes,
+  invalidateIndexStat,
   parseIndexEntries,
   sameIndexEntries,
   onlyTargetChanged,
