@@ -230,10 +230,10 @@ function hunkRange(hunk) {
  * @param {ParsedPatch} parsed
  * @param {number} index
  * @param {number[]} selectedLines 块体内的行下标（不含块头；标记行可占下标但不可选）
- * @returns {{ ok: boolean, reason: string, patch: string, oldStart: number, oldLines: number, newStart: number, newLines: number }}
+ * @returns {{ ok: boolean, reason: string, patch: string, oldStart: number, oldLines: number, newStart: number, newLines: number, oldSideLines: string[], newSideLines: string[], oldSideNoNewline: boolean, newSideNoNewline: boolean }}
  */
 function buildPartialHunkPatch(parsed, index, selectedLines) {
-  const rejected = (reason) => ({ ok: false, reason, patch: '', oldStart: 0, oldLines: 0, newStart: 0, newLines: 0 })
+  const rejected = (reason) => ({ ok: false, reason, patch: '', oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, oldSideLines: [], newSideLines: [], oldSideNoNewline: false, newSideNoNewline: false })
   const hunk = parsed?.hunks?.[index]
   if (!hunk) return rejected('所选 Diff 块已不存在，请刷新后重试。')
   if (!Array.isArray(selectedLines) || !selectedLines.length) return rejected(REASON_LINE_SELECTION_EMPTY)
@@ -284,12 +284,92 @@ function buildPartialHunkPatch(parsed, index, selectedLines) {
   const newLines = entries.filter((entry) => entry.kind !== '-').length
   if (!oldLines && !newLines) return rejected(REASON_LINE_SELECTION_INVALID)
   const oldStart = hunk.oldStart
+  // -U3 下只有空文件会得到 0 行旧侧；其他「无上下文插入」无法与索引内容对照，拒绝。
+  if (oldLines === 0 && oldStart !== 0) return rejected(REASON_UNKNOWN_OUTPUT)
   // 只包含这一块时，这一块之前的索引内容与目标内容相同，新侧起始行号就是旧侧起始行号；
   // 空文件（旧侧起始为 0）和新侧为空（删掉整份内容）是两条需要单独归一化的边界。
   const newStart = newLines === 0 ? Math.max(0, oldStart - 1) : oldStart === 0 ? 1 : oldStart
   const header = `@@ -${rangeSpan(oldStart, oldLines)} +${rangeSpan(newStart, newLines)} @@`
   const patch = [...parsed.header, header, ...entries.flatMap((entry) => (entry.marker ? [entry.text, entry.marker] : [entry.text]))].join('\n') + '\n'
-  return { ok: true, reason: '', patch, oldStart, oldLines, newStart, newLines }
+  const oldSideEntries = entries.filter((entry) => entry.kind !== '+')
+  const newSideEntries = entries.filter((entry) => entry.kind !== '-')
+  return {
+    ok: true,
+    reason: '',
+    patch,
+    oldStart,
+    oldLines,
+    newStart,
+    newLines,
+    // 去掉统一的 + − 空格前缀后，旧/新两侧的内容与「文件末尾无换行」标记。
+    // 主进程用它们从当前索引 blob 独立算出预期结果，再与临时索引真正应用后的
+    // blob 对比：git apply 即使偏移匹配到另一段相同上下文，也无法通过这道校验。
+    oldSideLines: oldSideEntries.map((entry) => entry.text.slice(1)),
+    newSideLines: newSideEntries.map((entry) => entry.text.slice(1)),
+    oldSideNoNewline: Boolean(oldSideEntries.at(-1)?.marker),
+    newSideNoNewline: Boolean(newSideEntries.at(-1)?.marker),
+  }
+}
+
+/**
+ * 把文件内容拆成「行 + 是否以换行结束」。CRLF 的 `\r` 保留在行内容里。
+ * @param {string} content
+ * @returns {{ lines: string[], endsWithNewline: boolean }}
+ */
+function splitFileContent(content) {
+  const text = String(content ?? '')
+  const endsWithNewline = text.endsWith('\n')
+  if (!text) return { lines: [], endsWithNewline: false }
+  const body = endsWithNewline ? text.slice(0, -1) : text
+  if (!body) return { lines: [''], endsWithNewline }
+  return { lines: body.split('\n'), endsWithNewline }
+}
+
+/**
+ * 用当前索引的真实文件内容，独立计算「选中行暂存后」应有的完整索引内容。
+ * 这里只按块头声明的旧行号做确定性替换，不依赖 git apply 的上下文/偏移匹配：
+ * - 先核对旧行号范围内的内容与原始 Diff 的旧侧逐行一致；
+ * - 再把旧侧范围替换成部分补丁的新侧（上下文 + 选中的新增行）；
+ * - 文件末尾无换行标记决定最终内容是否带结尾换行。
+ * 任何一处对不上都返回中文原因，调用方必须放弃这次暂存。
+ *
+ * @param {string} oldContent 当前索引中的完整文件内容
+ * @param {ReturnType<typeof buildPartialHunkPatch>} partial
+ * @returns {{ ok: boolean, reason: string, content: string }}
+ */
+function expectedIndexContent(oldContent, partial) {
+  const mismatch = { ok: false, reason: '索引内容与 Diff 不一致，请刷新后重试。', content: '' }
+  if (!partial?.ok) return { ok: false, reason: partial?.reason || '所选行已不存在，请刷新后重试。', content: '' }
+  const { lines, endsWithNewline } = splitFileContent(oldContent)
+  const start = partial.oldLines === 0 ? 0 : partial.oldStart - 1
+  const end = start + partial.oldLines
+  if (start < 0 || end > lines.length) return mismatch
+  if (partial.oldLines === 0) {
+    // 只有空文件会走到这里（builder 已拒绝非 0 起始的零行旧侧）。
+    if (lines.length) return mismatch
+  } else {
+    const region = lines.slice(start, end)
+    if (region.length !== partial.oldSideLines.length) return mismatch
+    for (let offset = 0; offset < region.length; offset += 1) {
+      if (region[offset] !== partial.oldSideLines[offset]) return mismatch
+    }
+    // 旧侧最后一行若带「无换行」标记，它必须同时是文件末尾且文件确实没有结尾换行。
+    if (partial.oldSideNoNewline) {
+      if (end !== lines.length || endsWithNewline) return mismatch
+    } else if (end === lines.length && !endsWithNewline) {
+      return mismatch
+    }
+  }
+  // 新侧声明「无换行」时，替换区域必须是文件末尾；否则补丁会声明一个中间行没有换行。
+  if (partial.newSideNoNewline && end < lines.length) return mismatch
+  const prefix = lines.slice(0, start)
+  const suffix = lines.slice(end)
+  const nextLines = [...prefix, ...partial.newSideLines, ...suffix]
+  let nextEndsWithNewline
+  if (!nextLines.length) nextEndsWithNewline = false
+  else if (suffix.length) nextEndsWithNewline = endsWithNewline
+  else nextEndsWithNewline = !partial.newSideNoNewline
+  return { ok: true, reason: '', content: nextLines.join('\n') + (nextEndsWithNewline ? '\n' : '') }
 }
 
 /**
@@ -354,6 +434,7 @@ module.exports = {
   parsePatchHunks,
   buildHunkPatch,
   buildPartialHunkPatch,
+  expectedIndexContent,
   locateHunk,
   describeHunks,
 }

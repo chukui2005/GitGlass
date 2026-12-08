@@ -129,6 +129,29 @@ class GitCommandService {
     return this.records[0]
   }
 
+  /**
+   * Records a completed user operation that did not map to one spawned Git
+   * command (for example staging through a verified temporary index and then an
+   * atomic index replacement). The argv is kept for correlation; an optional
+   * displayCommand states what actually happened. This is deliberately separate
+   * from recordRejection(), which may only claim that no Git command ran.
+   */
+  recordOutcome({ argv = [], intent, source = 'user', cwd, target = '', hunk = '', ok = false, exitCode = null, stdout = '', stderr = '', userMessage = '', displayCommand = '' }) {
+    const command = displayCommand || displayGitCommand(argv)
+    const succeeded = ok === true
+    const record = {
+      id: this.idFactory(), operationId: this.createOperationId(), intent, source,
+      argv: ['git', ...argv], displayCommand: command, command,
+      cwd: cwd || '', ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: this.now(),
+      stdout: redactCredentials(stdout), stderr: redactCredentials(stderr), userMessage,
+      exitCode, ok: succeeded, outputTruncated: false, timedOut: false,
+      ...(succeeded ? {} : { failed: true }),
+    }
+    this.records.unshift(Object.freeze({ ...record }))
+    if (this.records.length > this.maxRecords) this.records.length = this.maxRecords
+    return this.records[0]
+  }
+
   async run(request) { return (await this.execute(request)).record }
 
   /**

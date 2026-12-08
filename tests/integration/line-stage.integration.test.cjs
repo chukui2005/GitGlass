@@ -85,7 +85,7 @@ async function readDiff(repository, filePath = 'app.txt', area = 'unstaged') {
 }
 
 function stagedCalls(commands) {
-  return commands.history().filter((record) => record.intent === 'Stage diff lines' && !record.rejected)
+  return commands.history().filter((record) => record.intent === 'Stage diff lines' && record.source === 'user' && record.ok)
 }
 
 describe('line staging (real Git)', () => {
@@ -137,9 +137,12 @@ describe('line staging (real Git)', () => {
     expect(unstaged).toContain('+line 31 edited')
     // 工作区文件字节没有被补丁改写。
     expect(Buffer.compare(before, readBytes('app.txt'))).toBe(0)
-    // 账本只有一条真实执行的 apply，没有整文件 add。
+    // 账本：临时索引上的 apply 是后台校验，用户操作只有一条成功的索引事务记录；没有整文件 add。
     expect(stagedCalls(commands)).toHaveLength(1)
     expect(stagedCalls(commands)[0].operationId).toBe(staged.execution.operationId)
+    const tempApplies = commands.history().filter((record) => record.intent === 'Apply line patch to temporary index')
+    expect(tempApplies).toHaveLength(1)
+    expect(tempApplies[0]).toMatchObject({ source: 'background', ok: true, target: 'app.txt', hunk: first.range })
     expect(commands.history().some((record) => record.argv[1] === 'add' && record.intent !== 'Fixture')).toBe(false)
     // 执行后返回的状态已经反映两个区域。
     expect(staged.state.files.filter((file) => file.path === 'app.txt').map((file) => file.area).sort()).toEqual(['staged', 'unstaged'])
@@ -356,11 +359,13 @@ describe('line staging (real Git)', () => {
     fs.writeFileSync(lock, '')
     const locked = await repository.stageHunkLines({ path: 'app.txt', snapshot: lockRead.snapshot, hunk: lockRead.hunkSupport.hunks[0], lines: lockSelected })
     expect(locked.ok).toBe(false)
-    expect(locked.reason).toContain('无法应用')
+    // 仍然使用 Git 的 index.lock 互斥：外部锁存在时不能写入真实索引。
+    expect(locked.reason).toContain('index.lock')
     expect(locked.execution).toMatchObject({ ok: false, intent: 'Stage diff lines', target: 'app.txt' })
+    // 这是执行过索引校验后的失败，不能伪装成「未执行 Git 命令」。
     expect(locked.execution.rejected).toBeFalsy()
-    expect(locked.execution.exitCode).not.toBe(0)
-    expect(locked.execution.stderr).toContain('index.lock')
+    expect(locked.execution.failed).toBe(true)
+    expect(locked.execution.displayCommand).toContain('真实索引未改动')
     expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe(cachedBeforeLocked)
     expect(Buffer.compare(beforeLocked, readBytes('app.txt'))).toBe(0)
     fs.rmSync(lock)
@@ -373,7 +378,7 @@ describe('line staging (real Git)', () => {
     expect(commands.history().some((record) => record.rejected && record.intent === 'Stage diff lines')).toBe(true)
   }, 40_000)
 
-  it('reports a real Git failure when the index changed between the read and the apply', async () => {
+  it('rejects an index change between the diff read and the index snapshot', async () => {
     // 在「读取块补丁」返回之后、apply 之前，让另一个 Git 命令改写索引：
     // 主进程必须报告真实失败，而不是把部分补丁应用到新索引上。
     class RacingCommands extends GitCommandService {
@@ -411,15 +416,79 @@ describe('line staging (real Git)', () => {
     }
     const failed = await repository.stageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
     expect(failed.ok).toBe(false)
-    expect(failed.reason).toContain('所选行无法应用到索引')
-    expect(failed.execution).toMatchObject({ ok: false, intent: 'Stage diff lines', target: 'app.txt' })
-    expect(failed.execution.rejected).toBeFalsy()
-    expect(failed.execution.exitCode).not.toBe(0)
+    // 临时索引快照与 Diff 旧侧不是同一个对象：在 apply 之前就拒绝。
+    expect(failed.reason).toContain('索引在操作期间发生了变化')
+    expect(failed.execution).toBeNull()
+    expect(failed.record).toMatchObject({ rejected: true, intent: 'Stage diff lines', target: 'app.txt' })
     // 外部进程留下的索引内容保持原样；工作区文件字节不变。
     expect(await git(run, ['show', ':app.txt'])).toBe(`${edited.join('\n')}\n`)
     expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toContain('+line 3 race')
     expect(Buffer.compare(before, readBytes('app.txt'))).toBe(0)
   }, 25_000)
+
+  it('refuses a late external index change with identical context instead of staging at the second block', async () => {
+    // 同一文件有两段完全相同的 a..g，工作区只在第一段 d 后加 SELECTED。
+    // 临时索引算好后、真实索引写入前，外部 Git 进程把第一段 d 改成 CHANGED：
+    // 旧实现会让 git apply 偏移匹配到第二段；现在必须在锁内发现条目变化并拒绝。
+    class LateRaceCommands extends GitCommandService {
+      constructor() {
+        super()
+        this.afterTemporaryApply = null
+      }
+      async execute(request) {
+        const result = await super.execute(request)
+        if (request.intent === 'Apply line patch to temporary index' && this.afterTemporaryApply) {
+          const hook = this.afterTemporaryApply
+          this.afterTemporaryApply = null
+          await hook()
+        }
+        return result
+      }
+    }
+    const commands = new LateRaceCommands()
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-line-stage-late-race-'))
+    const { run } = await initRepository(cwd, commands)
+    const repository = new RepositoryService(commands, () => cwd)
+    const block = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+    const middle = Array.from({ length: 15 }, (_, index) => `middle ${index + 1}`)
+    const base = [...block, ...middle, ...block]
+    writeFile('app.txt', `${base.join('\n')}\n`)
+    await git(run, ['add', '--', 'app.txt'])
+    await git(run, ['commit', '-m', 'chore: seed repeated context'])
+    const work = [...block.slice(0, 4), 'SELECTED', ...block.slice(4), ...middle, ...block]
+    writeFile('app.txt', `${work.join('\n')}\n`)
+    const before = readBytes('app.txt')
+    const read = await readDiff(repository)
+    expect(read.hunkSupport.hunks).toHaveLength(1)
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+SELECTED')
+    expect(selected).toHaveLength(1)
+
+    let externalIndex = ''
+    commands.afterTemporaryApply = async () => {
+      const external = [...block, ...middle, ...block]
+      external[3] = 'CHANGED'
+      externalIndex = `${external.join('\n')}\n`
+      const blob = await commands.run({ argv: ['hash-object', '-w', '--stdin'], intent: 'Fixture external blob', source: 'background', cwd, input: externalIndex })
+      expect(blob.ok, blob.stderr).toBe(true)
+      const updated = await commands.run({ argv: ['update-index', '--cacheinfo', '100644', blob.stdout.trim(), 'app.txt'], intent: 'Fixture external index change', source: 'background', cwd })
+      expect(updated.ok, updated.stderr).toBe(true)
+    }
+    const failed = await repository.stageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(failed.ok).toBe(false)
+    expect(failed.reason).toContain('索引在操作期间发生了变化')
+    // 临时索引已经真实执行过 apply；这是安全失败，不是「未执行 Git 命令」。
+    expect(failed.record).toMatchObject({ ok: false, failed: true, intent: 'Stage diff lines', target: 'app.txt' })
+    expect(failed.record.rejected).toBeUndefined()
+    expect(failed.execution).toMatchObject({ ok: false, failed: true })
+    // 外部索引改动保持原样，SELECTED 不得出现在第一段或第二段。
+    expect(await git(run, ['show', ':app.txt'])).toBe(externalIndex)
+    const cached = await git(run, ['diff', '--cached', '--', 'app.txt'])
+    expect(cached).toContain('+CHANGED')
+    expect(cached).not.toContain('SELECTED')
+    expect(Buffer.compare(before, readBytes('app.txt'))).toBe(0)
+    // 账本没有任何成功的按行暂存记录。
+    expect(commands.history().filter((record) => record.intent === 'Stage diff lines' && record.ok)).toHaveLength(0)
+  }, 30_000)
 
   it('handles Chinese and space paths, a real a/ directory, CRLF, a missing final newline and similar context', async () => {
     const { run, repository } = await setup()
@@ -572,7 +641,7 @@ describe('line staging (real Git)', () => {
       expect(result.execution).toBeNull()
     }
     expect(await indexBlobHash(run, 'context.txt')).toBe(beforeIndex)
-    expect(commands.history().filter((record) => record.intent === 'Stage diff lines' && !record.rejected)).toHaveLength(0)
+    expect(commands.history().filter((record) => record.intent === 'Stage diff lines' && record.ok)).toHaveLength(0)
   }, 30_000)
 
   it('rejects unmerged and truncated diffs while the whole-file flow keeps working', async () => {
