@@ -537,7 +537,11 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
   useI18n();
   const [expanded, setExpanded] = useState(record.source === "user");
   const [copied, setCopied] = useState(false);
-  const command = record.displayCommand || record.command || t("等待执行结果");
+  // displayNote 是应用生成的说明，必须随界面语言翻译；真实 Git 命令、路径和
+  // 原始诊断仍使用 displayCommand/command/stderr 原样显示。
+  const note = record.displayNote ? t(record.displayNote) : "";
+  const transactionNote = Boolean(note);
+  const command = note || record.displayCommand || record.command || t("等待执行结果");
   const failure = record.ok === false;
   const warning = !failure && Boolean(record.stderr);
   const duration = recordDurationLabel(record);
@@ -643,9 +647,9 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
             </div>
           </dl>
           <div className="command-copy">
-            <span>{t("实际执行命令")}</span>
+            <span>{transactionNote ? t("索引事务说明") : t("实际执行命令")}</span>
             <code>{command}</code>
-            <button type="button" onClick={copy} aria-label={t("复制完整命令")}>
+            <button type="button" onClick={copy} aria-label={transactionNote ? t("复制事务说明") : t("复制完整命令")}>
               <Copy size={13} />
               {copied ? t("已复制") : t("复制")}
             </button>
