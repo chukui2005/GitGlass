@@ -57,10 +57,11 @@ export function hunkLineOperationNotice(result) {
   if (result?.execution?.ok) {
     const count = result?.selectedLines
     if (count === 1) return { type: "success", text: "已暂存所选 1 行。" };
-    return {
-      type: "success",
-      text: Number.isSafeInteger(count) && count > 0 ? `已暂存所选 ${count} 行。` : "已暂存所选行。",
-    };
+    if (Number.isSafeInteger(count) && count > 1) {
+      // 保留模板与参数，渲染时按当前界面语言翻译；不要先把数量拼进中文再查表。
+      return { type: "success", text: "已暂存所选 {count} 行。", params: { count } };
+    }
+    return { type: "success", text: "已暂存所选行。" };
   }
   const reason = String(result?.reason || "").trim();
   if (result?.record?.rejected) {

@@ -4,7 +4,7 @@
 // aria-pressed、只回传「文件 + 快照 + 块 + 行号」的载荷、取消/刷新/切换文件后
 // 旧选择失效、中英文文案与键盘操作。真实 Git 语义由
 // tests/integration/line-stage.integration.test.cjs 覆盖。
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderApp } from '../support/render-app.mjs'
 import { fileFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
@@ -296,6 +296,93 @@ describe('line staging in the workbench (rendered)', () => {
     await waitFor(() => {
       expect(screen.getByText(/本地校验拒绝，未执行 Git 命令。Diff 已过期/)).toBeInTheDocument()
     })
+  })
+
+  it('shows the complete English notice for a single staged line', async () => {
+    const applyDiffHunkLines = vi.fn(async () => ({
+      ok: true,
+      execution: { ok: true, operationId: 'op-one' },
+      selectedLines: 1,
+      state: { files: [] },
+      reason: '',
+    }))
+    renderApp({
+      getState: async () => repositoryState({ files: [UNSTAGED, STAGED] }),
+      getLedger: async () => [],
+      getRecentRepositories: async () => [],
+      getDiff: async () => diffResult(),
+      applyDiffHunkLines,
+      getLanguage: async () => ({
+        ok: true,
+        language: { locale: 'en-US' },
+        effectiveLanguage: 'en-US',
+        systemLanguage: 'en-US',
+      }),
+    })
+    const user = userEvent.setup()
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /^Select lines in this hunk:/ })).toHaveLength(2)
+    })
+    await user.click(screen.getByRole('button', { name: 'Select lines in this hunk: @@ -28,7 +28,7 @@' }))
+    await user.click(screen.getByRole('button', { name: 'Select added line: new line 31' }))
+    await user.click(screen.getByRole('button', { name: 'Stage 1 selected line' }))
+    await waitFor(() => expect(screen.getByText('Staged the selected line.')).toBeInTheDocument())
+  })
+
+  it('shows the complete English notice for two or more staged lines', async () => {
+    const applyDiffHunkLines = vi.fn(async () => ({
+      ok: true,
+      execution: { ok: true, operationId: 'op-two' },
+      selectedLines: 2,
+      state: { files: [] },
+      reason: '',
+    }))
+    renderApp({
+      getState: async () => repositoryState({ files: [UNSTAGED, STAGED] }),
+      getLedger: async () => [],
+      getRecentRepositories: async () => [],
+      getDiff: async () => diffResult(),
+      applyDiffHunkLines,
+      getLanguage: async () => ({
+        ok: true,
+        language: { locale: 'en-US' },
+        effectiveLanguage: 'en-US',
+        systemLanguage: 'en-US',
+      }),
+    })
+    const user = userEvent.setup()
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /^Select lines in this hunk:/ })).toHaveLength(2)
+    })
+    await user.click(screen.getByRole('button', { name: 'Select lines in this hunk: @@ -28,7 +28,7 @@' }))
+    await user.click(screen.getByRole('button', { name: 'Select added line: new line 31' }))
+    await user.click(screen.getByRole('button', { name: 'Select deleted line: original line 31' }))
+    await user.click(screen.getByRole('button', { name: 'Stage 2 selected lines' }))
+    await waitFor(() => expect(screen.getByText('Staged the 2 selected lines.')).toBeInTheDocument())
+  })
+
+  it('re-renders a multi-line success notice in the new language after switching language', async () => {
+    const applyDiffHunkLines = vi.fn(async () => ({
+      ok: true,
+      execution: { ok: true, operationId: 'op-switch' },
+      selectedLines: 2,
+      state: { files: [] },
+      reason: '',
+    }))
+    const { user } = await renderWorkspace({ applyDiffHunkLines })
+    await user.click(lineEntry('@@ -28,7 +28,7 @@'))
+    await user.click(lineToggle('选择新增行：新文件第 31 行'))
+    await user.click(lineToggle('选择删除行：原文件第 31 行'))
+    await user.click(screen.getByRole('button', { name: '暂存所选 2 行' }))
+    await waitFor(() => expect(screen.getByText('已暂存所选 2 行。')).toBeInTheDocument())
+    // 钉住提示，避免切换语言期间自动收起影响断言。
+    await user.click(screen.getByRole('button', { name: '钉住' }))
+
+    await user.click(screen.getByRole('button', { name: '设置' }))
+    const dialog = await screen.findByRole('dialog', { name: '设置' })
+    await user.click(within(dialog).getByRole('radio', { name: 'English' }))
+    await waitFor(() => expect(screen.getByText('Staged the 2 selected lines.')).toBeInTheDocument())
+    expect(screen.queryByText('已暂存所选 2 行。')).toBeNull()
   })
 
   it('uses English accessible names and a singular count when the interface is English', async () => {
