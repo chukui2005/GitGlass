@@ -3,6 +3,7 @@ const os = require('node:os')
 const path = require('node:path')
 const {
   indexEntryKey,
+  indexFormatReason,
   parseIndexEntries,
   sameIndexEntries,
   onlyTargetChanged,
@@ -82,6 +83,24 @@ describe('index entry comparison', () => {
     expect(onlyTargetChanged(baseline, otherAdded, 'target.txt')).toBe(false)
 
     expect(onlyTargetChanged(baseline, after, 'missing.txt')).toBe(false)
+  })
+})
+
+describe('index format detection', () => {
+  const header = (magic, version) => {
+    const bytes = Buffer.alloc(12)
+    bytes.write(magic, 0, 'ascii')
+    bytes.writeUInt32BE(version, 4)
+    return bytes
+  }
+
+  it('accepts DIRC v2, v3 and v4 and rejects unknown headers or versions', () => {
+    for (const version of [2, 3, 4]) expect(indexFormatReason(header('DIRC', version))).toBe('')
+    expect(indexFormatReason(header('XXXX', 2))).toContain('无法识别')
+    expect(indexFormatReason(header('DIRC', 1))).toContain('版本')
+    expect(indexFormatReason(header('DIRC', 5))).toContain('版本')
+    expect(indexFormatReason(Buffer.alloc(3))).toContain('无法识别')
+    expect(indexFormatReason(null)).toContain('无法识别')
   })
 })
 

@@ -258,6 +258,23 @@ describe('patch input on stdin', () => {
     })
     expect(record.rejected).toBeUndefined()
 
+    const transaction = service.recordOutcome({
+      argv: null,
+      intent: 'Stage diff lines',
+      cwd: 'D:/repo',
+      target: 'a.txt',
+      hunk: '@@ -1 +1 @@',
+      ok: true,
+      displayCommand: '索引事务完成：临时索引校验通过，真实索引已原子替换',
+    })
+    // 索引事务不是一条 Git 命令：不伪造 argv，也不伪造退出码。
+    expect(transaction).toMatchObject({
+      argv: [],
+      exitCode: null,
+      ok: true,
+      displayCommand: '索引事务完成：临时索引校验通过，真实索引已原子替换',
+    })
+
     const failed = service.recordOutcome({
       argv: ['apply', '--cached', '--whitespace=nowarn', '--no-ignore-whitespace', '-'],
       intent: 'Stage diff lines',

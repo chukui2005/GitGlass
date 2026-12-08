@@ -12,6 +12,20 @@ function indexEntryKey(filePath, stage) {
 }
 
 /**
+ * 只接受 Git 已定义且能原样保留的索引格式（DIRC v2/v3/v4）。
+ * 未知头、未知版本或损坏的索引一律拒绝；调用方不得尝试猜测格式。
+ * @param {Buffer} bytes
+ * @returns {string} 空串表示支持，否则是可直接展示的中文原因
+ */
+function indexFormatReason(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 12) return '无法识别 Git 索引格式，请刷新后重试；如仍失败请使用整文件操作。'
+  if (bytes.subarray(0, 4).toString('ascii') !== 'DIRC') return '无法识别 Git 索引格式，请刷新后重试；如仍失败请使用整文件操作。'
+  const version = bytes.readUInt32BE(4)
+  if (![2, 3, 4].includes(version)) return '这个 Git 索引版本暂不支持按行暂存，请使用整文件操作。'
+  return ''
+}
+
+/**
  * 解析 `git ls-files -s -z` 的输出。每个条目的键同时包含路径与暂存号，
  * 未合并索引里的多个 stage 才能被完整比较，而不会被同名路径覆盖。
  * @param {string} raw
@@ -103,6 +117,8 @@ async function readIndexBlob(commands, { cwd, oid }) {
     source: 'background',
     cwd,
     maxOutputBytes: INDEX_VERIFY_MAX_BYTES,
+    // blob 内容只用于主进程内逐字校验：不写进 CommandRecord，不随 IPC 出去。
+    retainOutput: false,
   })
   if (!record.ok) return { ok: false, reason: '无法读取索引中的文件内容，请刷新后重试。', content: '', record }
   if (record.outputTruncated) return { ok: false, reason: '文件内容超出按行暂存校验上限，请使用整文件操作。', content: '', record }
@@ -182,6 +198,7 @@ function releaseIndexLock(lock) {
 module.exports = {
   INDEX_VERIFY_MAX_BYTES,
   indexEntryKey,
+  indexFormatReason,
   parseIndexEntries,
   sameIndexEntries,
   onlyTargetChanged,
