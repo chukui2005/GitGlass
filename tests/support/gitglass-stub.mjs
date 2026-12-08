@@ -128,6 +128,7 @@ export function createGitglassStub(overrides = {}) {
       reason: '',
     })),
     applyDiffHunk: vi.fn(async () => ({ ok: true, execution: { ok: true }, state: { files: [] }, reason: '' })),
+    applyDiffHunkLines: vi.fn(async () => ({ ok: true, execution: { ok: true }, selectedLines: 1, state: { files: [] }, reason: '' })),
     getRecentRepositories: vi.fn(async () => []),
     forgetRecentRepository: vi.fn(async () => []),
     chooseRepository: vi.fn(async () => ({ canceled: true })),

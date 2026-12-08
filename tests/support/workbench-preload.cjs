@@ -6,7 +6,7 @@ const { contextBridge } = require('electron')
 const { execFileSync } = require('node:child_process')
 const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat } = require('../../electron/git-parsers.cjs')
 const { REF_ARGV, parseRefs, buildHead } = require('../../electron/git-refs.cjs')
-const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, locateHunk } = require('../../electron/patch-hunks.cjs')
+const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, locateHunk } = require('../../electron/patch-hunks.cjs')
 
 const repository = process.env.GITGLASS_WORKBENCH_REPO || ''
 const records = []
@@ -114,6 +114,36 @@ function applyHunkLocator(direction, locator) {
     record: { ...applied.record, target: locator.path, hunk: range },
     state: repositoryState(),
     reason: applied.result.ok ? '' : direction === 'unstage' ? '这个 Diff 块无法取消暂存。请刷新后重试。' : '这个 Diff 块无法应用到索引。请刷新后重试。',
+  }
+}
+
+// 按行暂存：只表达「文件、快照、块、块内行号」，补丁仍由这里从真实 Diff 重建。
+function applyHunkLinesLocator(locator) {
+  const area = 'unstaged'
+  const intent = 'Stage diff lines'
+  const reject = (reason) => ({ ok: false, direction: 'stage', area, path: locator?.path || '', hunk: locator?.hunk || null, selectedLines: 0, execution: null, record: null, state: repositoryState(), reason })
+  const read = execute(hunkDiffArgs(area, locator?.path || ''), 'Read hunk patch')
+  if (!read.result.ok) return reject('无法读取此文件的差异，请刷新工作区后重试；诊断信息已保留在命令账本。')
+  if (diffSnapshot({ cwd: repository, area, filePath: locator.path, raw: read.result.stdout }) !== locator.snapshot) return reject('Diff 已过期：读取之后工作区或仓库发生了变化，请刷新后重试。')
+  const parsed = parsePatchHunks(read.result.stdout)
+  if (!parsed.ok) return reject(parsed.reason)
+  const located = locateHunk(parsed, locator.hunk)
+  if (!located.ok || !located.hunk) return reject(located.reason)
+  const partial = buildPartialHunkPatch(parsed, located.hunk.index, locator.lines)
+  if (!partial.ok) return reject(partial.reason)
+  const applied = execute(hunkApplyArgs('stage'), intent, 'user', partial.patch)
+  const range = hunkRange(located.hunk)
+  return {
+    ok: applied.result.ok,
+    direction: 'stage',
+    area,
+    path: locator.path,
+    hunk: { index: located.hunk.index, range, oldStart: located.hunk.oldStart, oldLines: located.hunk.oldLines, newStart: located.hunk.newStart, newLines: located.hunk.newLines },
+    selectedLines: Array.isArray(locator.lines) ? locator.lines.length : 0,
+    execution: { ...applied.execution, target: locator.path, hunk: range },
+    record: { ...applied.record, target: locator.path, hunk: range },
+    state: repositoryState(),
+    reason: applied.result.ok ? '' : '所选行无法应用到索引。请刷新后重试；Git 的原始输出已保留在命令账本。',
   }
 }
 
@@ -237,6 +267,7 @@ contextBridge.exposeInMainWorld('gitglass', {
   },
   getStagedOverview: async () => stagedOverview(),
   applyDiffHunk: async (direction, locator) => applyHunkLocator(direction, locator),
+  applyDiffHunkLines: async (locator) => applyHunkLinesLocator(locator),
 
   getCommits: async () => ({ commits: commits(), reason: '', limit: 80 }),
   queryHistory: async () => ({ commits: commits(), reason: '', limit: 200 }),

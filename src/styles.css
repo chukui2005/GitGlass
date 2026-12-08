@@ -248,6 +248,18 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .diff-hunk-action{align-self:center;margin-right:10px;padding:1px 8px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font-size:var(--font-secondary);line-height:1.6}
 .diff-hunk-action:not(:disabled):hover{border-color:var(--line-strong);background:var(--hover)}
 .diff-hunk-action:disabled{color:var(--faint)}
+/* 按行暂存：块头操作组仍是行网格的第四列；行标记本身是选择开关（aria-pressed），
+   选中行用整行底色和实心标记表达，删除/新增的语义色仍由行类型决定。 */
+.diff-hunk-actions{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
+.diff-line-selection{display:flex;align-items:center;gap:6px;min-width:0}
+.diff-line-selection-count{color:var(--muted);font-size:var(--font-secondary);white-space:nowrap}
+.diff-marker-toggle{display:grid;place-items:center;height:100%;min-width:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;line-height:inherit;cursor:pointer}
+.diff-marker-toggle:not(:disabled):hover{background:var(--hover)}
+.diff-marker-toggle[aria-pressed="true"]{background:var(--blue);color:#fff}
+.diff-marker-toggle:disabled{cursor:default;opacity:.45}
+.diff-marker-toggle:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
+.diff-line.selected-line{background:var(--blue-soft)}
+.diff-line.selected-line .diff-marker-toggle{color:#fff}
 
 /* 账本：两行结构保留，单行约 40 → 32px；展开后的技术详情与输出区行距收紧。 */
 .ledger-list{gap:2px;padding:0 14px 10px}
