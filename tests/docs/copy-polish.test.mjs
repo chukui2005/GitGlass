@@ -42,7 +42,13 @@ describe('V0.5.4 用户提示与技术诊断边界', () => {
       stderr: '所选文件已不在未暂存区，请刷新后重试。', userMessage: '所选文件已不在未暂存区，请刷新后重试。',
     })
     expect(record).toMatchObject({ rejected: true, exitCode: null, displayCommand: '本地校验拒绝，未执行 Git 命令' })
-    expect(operationNotice('stageSelected', { execution: record }).text).toBe('本地校验拒绝，未执行 Git 命令。所选文件已不在未暂存区，请刷新后重试。')
+    // 前缀与原因分开保留，渲染层按当前语言分别翻译后再组合。
+    expect(operationNotice('stageSelected', { execution: record })).toEqual({
+      type: 'error',
+      text: '本地校验拒绝，未执行 Git 命令。{reason}',
+      params: { reason: '所选文件已不在未暂存区，请刷新后重试。' },
+      translateParams: ['reason'],
+    })
     expect(commands.history()[0].stderr).toContain('所选文件已不在未暂存区')
   })
 
