@@ -1071,12 +1071,19 @@ export function App() {
     : cherryOperationBanner || revertOperationBanner || operationBanner || notice;
   // 动态原因必须在渲染时按当前界面语言生成，不能把主进程返回的中文兜底文案
   // 直接塞进通知；路径、祖先路径和错误码由对应的 reason 格式化器原样保留。
+  // 应用生成的参数（例如本地拒绝原因）先单独翻译，再交给前缀模板插值。
+  const workspaceBannerParams = workspaceBanner?.params ? { ...workspaceBanner.params } : {};
+  for (const key of workspaceBanner?.translateParams || []) {
+    if (typeof workspaceBannerParams[key] === "string") {
+      workspaceBannerParams[key] = t(workspaceBannerParams[key]);
+    }
+  }
   const workspaceBannerText = workspaceBanner
     ? workspaceBanner.reasonCode
       ? workspaceBanner.reasonFamily === "revert"
         ? revertReasonText(workspaceBanner)
         : cherryPickReasonText(workspaceBanner)
-      : t(workspaceBanner.text, workspaceBanner.params)
+      : t(workspaceBanner.text, workspaceBannerParams)
     : "";
   const clearCherryOutcome = cherry.clearCherryOutcome;
   const clearRevertOutcome = revert.clearRevertOutcome;

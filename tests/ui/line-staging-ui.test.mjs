@@ -7,7 +7,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderApp } from '../support/render-app.mjs'
-import { fileFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
+import { fileFixture, ledgerRecordFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
 import { setActiveLanguage } from '../../src/i18n.js'
 
 const TWO_HUNK_DIFF = [
@@ -412,4 +412,182 @@ describe('line staging in the workbench (rendered)', () => {
     expect(screen.getByText('Stage selected lines')).toBeInTheDocument()
     view.unmount()
   })
+})
+
+const SUCCESS_NOTE = '索引事务完成：临时索引校验通过，真实索引已原子替换'
+const FAILURE_NOTE = '索引事务未完成，真实索引未改动'
+const TEMP_COMMAND = 'git apply --cached --whitespace=nowarn --no-ignore-whitespace -'
+const SUCCESS_NOTE_EN = 'Index transaction complete: the temporary index passed verification and the real index was atomically replaced'
+const FAILURE_NOTE_EN = 'The index transaction did not finish; the real index is unchanged'
+
+function ledgerRecords() {
+  return [
+    ledgerRecordFixture({
+      id: 'tx-success',
+      operationId: 'tx-success',
+      source: 'user',
+      intent: 'Stage diff lines',
+      displayNote: SUCCESS_NOTE,
+      displayCommand: '',
+      command: '',
+      argv: [],
+      target: 'app.js',
+      hunk: '@@ -28,7 +28,7 @@',
+      ok: true,
+      exitCode: null,
+      stdout: '',
+      stderr: '',
+    }),
+    ledgerRecordFixture({
+      id: 'tx-failure',
+      operationId: 'tx-failure',
+      source: 'user',
+      intent: 'Stage diff lines',
+      displayNote: FAILURE_NOTE,
+      displayCommand: '',
+      command: '',
+      argv: [],
+      target: 'app.js',
+      hunk: '@@ -1,6 +1,6 @@',
+      ok: false,
+      exitCode: null,
+      failed: true,
+      stdout: '',
+      stderr: '',
+    }),
+    ledgerRecordFixture({
+      id: 'temp-apply',
+      operationId: 'temp-apply',
+      source: 'background',
+      intent: 'Apply line patch to temporary index',
+      displayCommand: TEMP_COMMAND,
+      command: TEMP_COMMAND,
+      argv: ['git', 'apply', '--cached', '--whitespace=nowarn', '--no-ignore-whitespace', '-'],
+      target: 'app.js',
+      hunk: '@@ -28,7 +28,7 @@',
+      ok: true,
+      exitCode: 0,
+      stdout: '',
+      stderr: '',
+    }),
+  ]
+}
+
+async function renderLedgerWorkspace() {
+  const records = ledgerRecords()
+  const view = renderApp({
+    getState: async () => repositoryState({ files: [UNSTAGED] }),
+    // 保持同一批记录对象，避免刷新把账本筛选重置回「用户操作」。
+    getLedger: async () => records,
+    getRecentRepositories: async () => [],
+    getDiff: async () => diffResult(),
+  })
+  const user = userEvent.setup()
+  await waitFor(() => expect(view.container.querySelector('.app-shell')).toBeInTheDocument())
+  await user.click(screen.getByRole('button', { name: '命令账本' }))
+  await waitFor(() => expect(screen.getAllByText(SUCCESS_NOTE).length).toBeGreaterThan(0))
+  return { ...view, user }
+}
+
+describe('line staging ledger transaction notes (rendered)', () => {
+  beforeEach(() => setActiveLanguage('zh-CN'))
+
+  it('translates transaction notes but keeps real Git commands verbatim', async () => {
+    const { user } = await renderLedgerWorkspace()
+    // 用户筛选：事务说明是应用文案，不是伪造的 Git 命令。
+    expect(screen.getAllByText(SUCCESS_NOTE).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(FAILURE_NOTE).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('索引事务说明').length).toBeGreaterThan(0)
+    expect(screen.queryByText(TEMP_COMMAND)).toBeNull()
+
+    // 系统读取筛选：真实临时索引 apply 命令原样显示（先展开该次刷新分组）。
+    await user.click(screen.getByRole('button', { name: /^系统读取/ }))
+    await user.click(screen.getByRole('button', { name: /刷新工作区/ }))
+    await waitFor(() => expect(screen.getByText(TEMP_COMMAND)).toBeInTheDocument())
+
+    // 切回全部，切换到英文后事务说明翻译，真实命令保持原样。
+    await user.click(screen.getByRole('button', { name: /^全部/ }))
+    await user.click(screen.getByRole('button', { name: '设置' }))
+    const dialog = await screen.findByRole('dialog', { name: '设置' })
+    await user.click(within(dialog).getByRole('radio', { name: 'English' }))
+    await waitFor(() => expect(screen.getAllByText(SUCCESS_NOTE_EN).length).toBeGreaterThan(0))
+    expect(screen.getAllByText(FAILURE_NOTE_EN).length).toBeGreaterThan(0)
+    expect(screen.getByText(TEMP_COMMAND)).toBeInTheDocument()
+    expect(screen.queryByText(SUCCESS_NOTE)).toBeNull()
+    expect(screen.getAllByText('Index transaction').length).toBeGreaterThan(0)
+  })
+})
+
+const LOCAL_REJECTIONS = [
+  {
+    label: 'split index',
+    reason: '仓库启用了 split index，按行暂存无法可靠保留该索引格式；请使用整文件操作。',
+    english: 'This repository uses a split index. Line staging cannot reliably preserve that index format; use whole-file staging.',
+  },
+  {
+    label: 'sparse index',
+    reason: '仓库启用了 sparse index，按行暂存无法可靠保留该索引格式；请使用整文件操作。',
+    english: 'This repository uses a sparse index. Line staging cannot reliably preserve that index format; use whole-file staging.',
+  },
+  {
+    label: 'stale snapshot',
+    reason: 'Diff 已过期：读取之后工作区或仓库发生了变化，请刷新后重试。',
+    english: 'The diff is stale: the working tree or repository changed after it was read. Refresh and try again.',
+  },
+]
+
+async function renderRejectionWorkspace(language, reason) {
+  const english = language === 'en-US'
+  const applyDiffHunkLines = vi.fn(async () => ({
+    ok: false,
+    execution: null,
+    record: { rejected: true, operationId: 'op-rejected' },
+    reason,
+    state: null,
+  }))
+  const view = renderApp({
+    getState: async () => repositoryState({ files: [UNSTAGED] }),
+    getLedger: async () => [],
+    getRecentRepositories: async () => [],
+    getDiff: async () => diffResult(),
+    applyDiffHunkLines,
+    ...(english
+      ? {
+          getLanguage: async () => ({
+            ok: true,
+            language: { locale: 'en-US' },
+            effectiveLanguage: 'en-US',
+            systemLanguage: 'en-US',
+          }),
+        }
+      : {}),
+  })
+  const user = userEvent.setup()
+  await waitFor(() => {
+    expect(screen.getAllByRole('button', { name: english ? /^Select lines in this hunk:/ : /^按行选择此块：/ })).toHaveLength(2)
+  })
+  await user.click(screen.getByRole('button', { name: english ? 'Select lines in this hunk: @@ -1,6 +1,6 @@' : '按行选择此块：@@ -1,6 +1,6 @@' }))
+  await user.click(screen.getByRole('button', { name: english ? 'Select added line: new line 3' : '选择新增行：新文件第 3 行' }))
+  await user.click(screen.getByRole('button', { name: english ? 'Stage 1 selected line' : '暂存所选 1 行' }))
+  return { ...view, user, english }
+}
+
+describe('line staging local rejection notices (rendered)', () => {
+  beforeEach(() => setActiveLanguage('zh-CN'))
+
+  for (const item of LOCAL_REJECTIONS) {
+    it(`renders the complete Chinese prefix and reason for ${item.label}`, async () => {
+      await renderRejectionWorkspace('zh-CN', item.reason)
+      await waitFor(() => {
+        expect(screen.getByText(`本地校验拒绝，未执行 Git 命令。${item.reason}`)).toBeInTheDocument()
+      })
+    })
+
+    it(`renders the complete English prefix and reason for ${item.label}`, async () => {
+      await renderRejectionWorkspace('en-US', item.reason)
+      await waitFor(() => {
+        expect(screen.getByText(`Local validation rejected the request; no Git command ran. ${item.english}`)).toBeInTheDocument()
+      })
+    })
+  }
 })

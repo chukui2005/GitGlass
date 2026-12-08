@@ -2,6 +2,19 @@
 // 只在命令账本的技术详情中呈现，不能从这里透传到通知。
 export const GENERIC_GIT_FAILURE = "Git 操作未完成，请查看命令账本中的诊断信息。";
 
+const REJECTION_PREFIX = "本地校验拒绝，未执行 Git 命令。";
+// 前缀与应用生成的原因分开翻译：模板只带 {reason}，渲染时把 reason 作为参数
+// 单独 translate，避免先把中文拼死导致英文界面只剩前缀是英文。
+const LOCAL_REJECTION_TEMPLATE = `${REJECTION_PREFIX}{reason}`;
+function localRejectionNotice(reason, fallback = "请刷新工作区后重试。") {
+  return {
+    type: "error",
+    text: LOCAL_REJECTION_TEMPLATE,
+    params: { reason: String(reason || "").trim() || fallback },
+    translateParams: ["reason"],
+  };
+}
+
 export function operationNotice(action, result) {
   const execution = result?.execution;
   if (execution?.ok) {
@@ -19,10 +32,7 @@ export function operationNotice(action, result) {
     return { type: "success", text: success[action] || "操作已完成。" };
   }
   if (execution?.rejected) {
-    return {
-      type: "error",
-      text: `本地校验拒绝，未执行 Git 命令。${execution.userMessage || "请刷新工作区后重试。"}`,
-    };
+    return localRejectionNotice(execution.userMessage);
   }
   if (action === "stageSelected") {
     return { type: "error", text: "暂存未全部完成，请查看命令账本与当前文件状态。" };
@@ -42,12 +52,7 @@ export function hunkOperationNotice(direction, result) {
   const success = direction === "unstage" ? "已取消暂存此块。" : "已暂存此块。";
   if (result?.execution?.ok) return { type: "success", text: success };
   const reason = String(result?.reason || "").trim();
-  if (result?.record?.rejected) {
-    return {
-      type: "error",
-      text: `本地校验拒绝，未执行 Git 命令。${reason || "请刷新工作区后重试。"}`,
-    };
-  }
+  if (result?.record?.rejected) return localRejectionNotice(reason);
   return { type: "error", text: reason || GENERIC_GIT_FAILURE };
 }
 
@@ -64,12 +69,7 @@ export function hunkLineOperationNotice(result) {
     return { type: "success", text: "已暂存所选行。" };
   }
   const reason = String(result?.reason || "").trim();
-  if (result?.record?.rejected) {
-    return {
-      type: "error",
-      text: `本地校验拒绝，未执行 Git 命令。${reason || "请刷新工作区后重试。"}`,
-    };
-  }
+  if (result?.record?.rejected) return localRejectionNotice(reason);
   return { type: "error", text: reason || GENERIC_GIT_FAILURE };
 }
 
@@ -110,8 +110,6 @@ export function operationInProgressNotice(kind) {
 export function operationFinishedNotice() {
   return { type: "success", text: "仓库已回到正常状态。" };
 }
-
-const REJECTION_PREFIX = "本地校验拒绝，未执行 Git 命令。";
 
 /** 合并、继续与中止：成功只说结果，冲突指向冲突面板，失败指向命令账本。 */
 export function mergeNotice(result) {
