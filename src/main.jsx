@@ -1076,7 +1076,7 @@ export function App() {
       ? workspaceBanner.reasonFamily === "revert"
         ? revertReasonText(workspaceBanner)
         : cherryPickReasonText(workspaceBanner)
-      : t(workspaceBanner.text)
+      : t(workspaceBanner.text, workspaceBanner.params)
     : "";
   const clearCherryOutcome = cherry.clearCherryOutcome;
   const clearRevertOutcome = revert.clearRevertOutcome;
