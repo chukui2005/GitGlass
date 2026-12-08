@@ -137,11 +137,11 @@ class GitCommandService {
    * from recordRejection(), which may only claim that no Git command ran.
    */
   recordOutcome({ argv = [], intent, source = 'user', cwd, target = '', hunk = '', ok = false, exitCode = null, stdout = '', stderr = '', userMessage = '', displayCommand = '' }) {
-    const command = displayCommand || displayGitCommand(argv)
+    const command = displayCommand || displayGitCommand(Array.isArray(argv) ? argv : [])
     const succeeded = ok === true
     const record = {
       id: this.idFactory(), operationId: this.createOperationId(), intent, source,
-      argv: ['git', ...argv], displayCommand: command, command,
+      argv: Array.isArray(argv) ? ['git', ...argv] : [], displayCommand: command, command,
       cwd: cwd || '', ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: this.now(),
       stdout: redactCredentials(stdout), stderr: redactCredentials(stderr), userMessage,
       exitCode, ok: succeeded, outputTruncated: false, timedOut: false,

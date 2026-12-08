@@ -2,7 +2,7 @@ const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog
 const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs')
 const { NETWORK_TIMEOUT_MS } = require('./git-command-service.cjs')
 const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, REASON_LINE_SELECTION_EMPTY, REASON_LINE_SELECTION_INVALID, REASON_LINE_SELECTION_LIMIT, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
-const { indexEntryKey, sameIndexEntries, onlyTargetChanged, readIndexEntries, readIndexBlob, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
+const { indexEntryKey, indexFormatReason, onlyTargetChanged, readIndexEntries, readIndexBlob, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
 // 地址策略与占位符脱敏只有一份实现：远程 URL 与克隆地址用同一条白名单和同一套拦截。
 const { classifyCloneSource, redactCloneSource, redactCloneOutput } = require('./repository-cloner.cjs')
 const fs = require('node:fs')
@@ -164,7 +164,12 @@ function diffIndexOldHash(header) {
 
 const REASON_INDEX_CHANGED = '索引在操作期间发生了变化，已取消这次按行暂存；外部改动保持不变。请刷新后重试。'
 const REASON_INDEX_LOCATION = '所选行未命中预期位置，已取消这次按行暂存；真实索引未改动。请刷新后重试。'
+const REASON_SPLIT_INDEX = '仓库启用了 split index，按行暂存无法可靠保留该索引格式；请使用整文件操作。'
+const REASON_SPARSE_INDEX = '仓库启用了 sparse index，按行暂存无法可靠保留该索引格式；请使用整文件操作。'
+const REASON_INDEX_FORMAT = '无法确认 Git 索引格式，请刷新后重试；如仍失败请使用整文件操作。'
 const INDEX_TRANSACTION_NOTE = '索引事务未完成，真实索引未改动'
+const INDEX_TRANSACTION_SUCCESS_NOTE = '索引事务完成：临时索引校验通过，真实索引已原子替换'
+const INDEX_TEMP_APPLY_FAILED_NOTE = '临时索引校验失败，真实索引未改动'
 
 function redactRemoteUrl(value) {
   return String(value || '').split(/(\r?\n)/).map((line) => {
@@ -396,6 +401,14 @@ class RepositoryService {
     const indexRecord = await this.run(['rev-parse', '--git-path', 'index'], 'Resolve Git index path')
     if (!indexRecord.ok) return this.rejectedHunkLines({ reason: '无法定位 Git 索引，请刷新后重试。', path: filePath, hunk: normalized.hunk })
     const indexPath = path.resolve(this.cwd, indexRecord.stdout.trim())
+    // 索引格式必须先确认：split index 有独立的 shared index 文件，sparse index 会折叠目录条目。
+    // 这两类格式无法只靠复制单个 index 文件可靠保留，首版直接拒绝，交给整文件流程。
+    const sharedIndex = await this.run(['rev-parse', '--shared-index-path'], 'Check split index')
+    if (!sharedIndex.ok) return this.rejectedHunkLines({ reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
+    if (sharedIndex.stdout.trim()) return this.rejectedHunkLines({ reason: REASON_SPLIT_INDEX, path: filePath, hunk: normalized.hunk })
+    const sparseIndex = await this.run(['config', '--bool', '--get', '--default', 'false', 'index.sparse'], 'Check sparse index')
+    if (!sparseIndex.ok) return this.rejectedHunkLines({ reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
+    if (sparseIndex.stdout.trim() === 'true') return this.rejectedHunkLines({ reason: REASON_SPARSE_INDEX, path: filePath, hunk: normalized.hunk })
     let tempPath = ''
     let lock = null
     try {
@@ -407,6 +420,8 @@ class RepositoryService {
       } catch {
         return this.rejectedHunkLines({ reason: '无法读取 Git 索引，请刷新后重试。', path: filePath, hunk: normalized.hunk })
       }
+      const formatReason = indexFormatReason(indexBytes)
+      if (formatReason) return this.rejectedHunkLines({ reason: formatReason, path: filePath, hunk: normalized.hunk })
       try {
         tempPath = writeTemporaryIndex(indexPath, indexBytes)
       } catch {
@@ -439,7 +454,7 @@ class RepositoryService {
           hunk: normalized.hunk,
           exitCode: appliedRecord.exitCode,
           stderr: appliedRecord.stderr,
-          displayCommand: '',
+          displayCommand: INDEX_TEMP_APPLY_FAILED_NOTE,
         })
       }
       // 2) 临时索引必须只改动目标文件，且内容与独立计算的预期逐字一致。
@@ -468,22 +483,32 @@ class RepositoryService {
           stderr: lock.code === 'EEXIST' ? `index.lock: ${lock.reason}` : lock.reason,
         })
       }
-      const current = await readIndexEntries(this.commands, { cwd: this.cwd })
-      if (!current.ok) return this.hunkLineOutcomeFailure({ reason: current.reason, path: filePath, hunk: normalized.hunk })
-      if (!sameIndexEntries(current.entries, baseline.entries)) {
+      // 逐字节比较真实索引文件，而不是只比较 mode/OID/stage：assume-unchanged、
+      // skip-worktree、stat 缓存、REUC 等扩展以及索引格式的任何变化都会改变字节。
+      // 锁内读到的字节与基线一致，才允许用同一基线上的临时索引原子替换；否则安全拒绝。
+      let currentBytes
+      try {
+        currentBytes = fs.readFileSync(indexPath)
+      } catch {
+        return this.hunkLineOutcomeFailure({ reason: '无法读取当前 Git 索引，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
+      }
+      if (!currentBytes.equals(indexBytes)) {
         return this.hunkLineOutcomeFailure({ reason: REASON_INDEX_CHANGED, path: filePath, hunk: normalized.hunk })
       }
       const committed = writeCommittedIndex({ indexPath, tempPath, lock })
       if (!committed.ok) return this.hunkLineOutcomeFailure({ reason: committed.reason, path: filePath, hunk: normalized.hunk })
       const outcome = this.commands.recordOutcome({
-        argv: hunkApplyArgs('stage'),
+        // 成功的用户结果描述的是索引事务；真实执行过的 git apply 是上面的后台临时索引记录，
+        // 用户记录不复制它的 argv，也不伪造一次针对真实索引的 Git 命令退出码。
+        argv: null,
         intent,
         source: 'user',
         cwd: this.cwd,
         target: filePath,
         hunk: range,
         ok: true,
-        exitCode: 0,
+        exitCode: null,
+        displayCommand: INDEX_TRANSACTION_SUCCESS_NOTE,
       })
       return {
         ok: true,
@@ -522,7 +547,8 @@ class RepositoryService {
   // 不能伪装成本地拒绝；displayCommand 明确说明真实索引未改动。
   hunkLineOutcomeFailure({ reason, path, hunk, exitCode = null, stderr = '', displayCommand = INDEX_TRANSACTION_NOTE }) {
     const record = this.commands.recordOutcome({
-      argv: hunkApplyArgs('stage'),
+      // 索引事务的用户结果不是一条 Git 命令；实际 temp apply 记录在后台账本里。
+      argv: null,
       intent: 'Stage diff lines',
       source: 'user',
       cwd: this.cwd,
