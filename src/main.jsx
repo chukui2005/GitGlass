@@ -36,7 +36,7 @@ import { basename, fileLabel, stageSelectionKey } from "./file-labels.js";
 import { displayGitCommand } from "./command-display.js";
 import { BrandMark } from "./brand-mark.jsx";
 import { RecentRepositoriesMenu } from "./recent-repositories-menu.jsx";
-import { GENERIC_GIT_FAILURE, editorOpenNotice, hunkOperationNotice, operationFinishedNotice, operationInProgressNotice, operationNotice } from "./user-notices.js";
+import { GENERIC_GIT_FAILURE, editorOpenNotice, hunkLineOperationNotice, hunkOperationNotice, operationFinishedNotice, operationInProgressNotice, operationNotice } from "./user-notices.js";
 import { AUTO_DISMISS_MS, createNoticeTimer, isUnconfirmedNotice, noticeTimerKey, syncNoticeTimer } from "./notice-lifecycle.js";
 import { cherryPickReasonText } from "./cherry-pick-reason.js";
 import { revertReasonText } from "./revert-reason.js";
@@ -167,6 +167,10 @@ export function App() {
   // 当前 Diff 的块信息：{ area, path, snapshot, support }。只有它与 selected 指向
   // 同一个文件时才允许按块操作，避免用旧 Diff 的标识去改新的暂存内容。
   const [diffHunks, setDiffHunks] = useState(null);
+  // 按行暂存只在「未暂存文本 Diff 的某一个块」里选择行：
+  // { path, area: 'unstaged', snapshot, hunkIndex, range, lines: Set<块体内行下标> }。
+  // 它绑定读取时的快照；重新读取 Diff、切换文件或仓库都会清空，旧行号不会拿去改新索引。
+  const [lineSelection, setLineSelection] = useState(null);
   // 提交前总览：{ status, repoPath, files, totals, reason }。repoPath 记录这份数据
   // 属于哪个仓库，切库后旧数据不会再被当成当前暂存区。
   const [stagedOverview, setStagedOverview] = useState({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
@@ -647,6 +651,7 @@ export function App() {
     setDiff("");
     setDiffMessage("");
     setDiffHunks(null);
+    setLineSelection(null);
     setStagedOverview({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
     setStagedOverviewOpen(false);
     setStageSelection(new Set());
@@ -730,6 +735,7 @@ export function App() {
     setSelected(file);
     setDiff("");
     setDiffHunks(null);
+    setLineSelection(null);
     setDiffMessage("正在读取文件差异…");
     const result = await window.gitglass.getDiff(file);
     // 读取期间用户又选了别的文件：这份结果属于旧文件，绝不能覆盖当前视图。
@@ -829,6 +835,62 @@ export function App() {
       );
       setNotice(hunkOperationNotice(direction, result));
       // refreshAll 会按真实状态刷新工作区，并顺带刷新展开着的暂存总览。
+      await refreshAll(selected);
+    } finally {
+      setLoading(false);
+    }
+  }
+  // 按行暂存：一次只在一个未暂存 Diff 块里选择。行号是块体内的下标，
+  // 进入选择时绑定当前快照；重新读取 Diff、切文件或切库都会清空。
+  function beginLineSelection(hunkIndex) {
+    if (!repo || loading || !diffHunks?.support?.ok || diffHunks.area !== "unstaged") return;
+    const locator = diffHunks.support.hunks?.[hunkIndex];
+    if (!locator) return;
+    setLineSelection({
+      path: diffHunks.path,
+      area: "unstaged",
+      snapshot: diffHunks.snapshot,
+      hunkIndex,
+      range: locator.range,
+      lines: new Set(),
+    });
+  }
+  function toggleLineSelection(hunkIndex, line) {
+    if (!Number.isSafeInteger(line)) return;
+    setLineSelection((current) => {
+      // 旧快照 / 别的块 / 别的文件的选择不能混进这次请求。
+      if (!current) return current;
+      if (current.hunkIndex !== hunkIndex) return current;
+      if (!diffHunks || current.path !== diffHunks.path || current.snapshot !== diffHunks.snapshot) return current;
+      const next = new Set(current.lines);
+      if (next.has(line)) next.delete(line);
+      else next.add(line);
+      return { ...current, lines: next };
+    });
+  }
+  function cancelLineSelection() {
+    setLineSelection(null);
+  }
+  async function applyLineSelection() {
+    if (!repo || loading || !diffHunks?.support?.ok || diffHunks.area !== "unstaged") return;
+    const selection = lineSelection;
+    if (!selection || !selection.lines.size) return;
+    if (selection.path !== diffHunks.path || selection.snapshot !== diffHunks.snapshot) return;
+    const locator = diffHunks.support.hunks?.[selection.hunkIndex];
+    if (!locator) return;
+    setLoading(true);
+    try {
+      const result = await window.gitglass.applyDiffHunkLines({
+        path: diffHunks.path,
+        snapshot: diffHunks.snapshot,
+        hunk: locator,
+        lines: [...selection.lines].sort((left, right) => left - right),
+      });
+      setFocusedOperationId(
+        result?.execution?.operationId || result?.record?.operationId || null,
+      );
+      setNotice(hunkLineOperationNotice(result));
+      // 刷新会重新读取 Diff，旧行选择随之失效；失败时也以真实状态回到可继续操作的状态。
       await refreshAll(selected);
     } finally {
       setLoading(false);
@@ -1206,6 +1268,25 @@ export function App() {
           enabled: Boolean(diffHunks.support?.ok) && !loading,
           reason: diffHunks.support?.reason || "",
           onApply: applyHunkSelection,
+        }
+      : null;
+  // 按行暂存只对未暂存的普通文本块开放：已暂存区域继续使用「取消暂存此块」，
+  // 反方向的按行语义不同，首版不提供。选择必须来自当前 Diff 的快照。
+  const lineActions =
+    hunkActions && diffHunks?.area === "unstaged" && diffHunks.support?.ok
+      ? {
+          selection:
+            lineSelection &&
+            lineSelection.path === diffHunks.path &&
+            lineSelection.snapshot === diffHunks.snapshot
+              ? lineSelection
+              : null,
+          hunks: hunkActions.hunks,
+          enabled: !loading,
+          onBegin: beginLineSelection,
+          onToggle: toggleLineSelection,
+          onCancel: cancelLineSelection,
+          onApply: applyLineSelection,
         }
       : null;
   const inspector = cherry.cherryTask ? (
@@ -2149,7 +2230,7 @@ export function App() {
                   <p>{t(diffMessage)}</p>
                 </div>
               ) : (
-                <DiffContent diff={diff} titlePath={selected.path} hunkActions={hunkActions} onOpenLine={editor.supportsLine ? openSelectedInEditor : null} />
+                <DiffContent diff={diff} titlePath={selected.path} hunkActions={hunkActions} lineActions={lineActions} onOpenLine={editor.supportsLine ? openSelectedInEditor : null} />
               )}
             </div>
           ) : (

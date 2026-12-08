@@ -102,6 +102,43 @@ describe('review-oriented diff presentation', () => {
     expect(presentDiff(patch('+hello'))).toMatchObject([{ type: 'plus', content: 'hello' }])
     expect(presentDiff('')).toEqual([])
   })
+
+  it('numbers body lines per hunk, including no-newline markers, for line staging', () => {
+    // 按行暂存只回传块体内的行下标；这里锁定「渲染行与主进程块体下标一一对应」。
+    const rows = presentDiff(patch(
+      'diff --git a/a.txt b/a.txt',
+      'index 1..2 100644',
+      '--- a/a.txt',
+      '+++ b/a.txt',
+      '@@ -1,2 +1,2 @@',
+      ' one',
+      '-two',
+      '\\ No newline at end of file',
+      '+TWO',
+      ' three',
+      '\\ No newline at end of file',
+      '@@ -8,2 +8,2 @@',
+      '-eight',
+      '+EIGHT',
+      ' nine',
+    ))
+    const body = rows.filter((row) => row.hunkLine !== undefined && row.hunkLine !== null)
+    expect(body.map((row) => [row.type, row.hunkLine])).toEqual([
+      ['context', 0],
+      ['minus', 1],
+      ['metadata', 2],
+      ['plus', 3],
+      ['context', 4],
+      ['metadata', 5],
+      ['minus', 0],
+      ['plus', 1],
+      ['context', 2],
+    ])
+    // 块头与文件行没有块体内下标；点开按行选择时它们不能成为选择目标。
+    expect(rows.filter((row) => row.type === 'hunk' || row.type === 'file').every((row) => row.hunkLine === undefined)).toBe(true)
+    // 无块头的手工 patch 不伪造块内下标。
+    expect(presentDiff(patch('+hello'))[0].hunkLine).toBeNull()
+  })
 })
 
 describe('diff file header de-duplication', () => {

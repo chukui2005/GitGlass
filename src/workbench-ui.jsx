@@ -66,7 +66,7 @@ export function PanelSplitter({ side, value, limits, onPointerDown, onDoubleClic
   );
 }
 
-export function DiffLine({ row, action, active = false, rowIndex = null, onOpenLine = null }) {
+export function DiffLine({ row, action, lineToggle = null, active = false, rowIndex = null, onOpenLine = null }) {
   // 文件头只有一行面包屑（路径，或重命名时的「旧 → 新」），不再有行号槽与标签列。
   if (row.type === "file") {
     return (
@@ -81,7 +81,7 @@ export function DiffLine({ row, action, active = false, rowIndex = null, onOpenL
   const openable = Boolean(onOpenLine && row.newLine);
   return (
     <div
-      className={`diff-line ${row.type}${active ? " active" : ""}${openable ? " openable" : ""}`}
+      className={`diff-line ${row.type}${active ? " active" : ""}${openable ? " openable" : ""}${lineToggle?.pressed ? " selected-line" : ""}`}
       data-diff-row={rowIndex === null ? undefined : rowIndex}
       aria-current={active ? "true" : undefined}
     >
@@ -94,7 +94,23 @@ export function DiffLine({ row, action, active = false, rowIndex = null, onOpenL
       >
         {row.newLine || ""}
       </span>
-      <span className="diff-marker" aria-hidden="true">{row.marker || ""}</span>
+      {lineToggle ? (
+        // 按行选择把「+ / −」标记本身变成开关：仍然是四列网格的第三列，
+        // 不新增 Tab 停点以外的结构，也不把整行变成按钮影响选取文本。
+        <button
+          type="button"
+          className="diff-marker diff-marker-toggle"
+          aria-pressed={lineToggle.pressed}
+          aria-label={lineToggle.label}
+          title={lineToggle.title}
+          disabled={lineToggle.disabled}
+          onClick={lineToggle.onToggle}
+        >
+          {row.marker}
+        </button>
+      ) : (
+        <span className="diff-marker" aria-hidden="true">{row.marker || ""}</span>
+      )}
       {action}
       {row.label && <span className="diff-label">{row.label}</span>}
       <code>{row.content}</code>
@@ -124,7 +140,67 @@ function hunkActionFor(hunkActions, hunkIndex) {
   );
 }
 
-export function DiffContent({ diff, titlePath, hunkActions = null, onOpenLine = null }) {
+// 块头的按行选择入口与工具条。和「暂存此块」放在同一个网格单元里，块头行仍然
+// 只有四个网格子项，不改变现有 Diff 行结构。选择状态用 aria-pressed 表达；
+// 工具条里的行数与暂存入口使用可访问名称，键盘 Tab 可以逐个到达。
+function hunkLineActionFor(lineActions, hunkIndex, range) {
+  if (!lineActions) return null;
+  const locator = lineActions.hunks[hunkIndex];
+  if (!locator) return null;
+  const selection = lineActions.selection?.hunkIndex === hunkIndex ? lineActions.selection : null;
+  if (!selection) {
+    return (
+      <button
+        type="button"
+        className="diff-hunk-action"
+        aria-label={t("按行选择此块：{range}", { range })}
+        title={lineActions.enabled ? t("按行选择此块（{range}）", { range }) : ""}
+        disabled={!lineActions.enabled}
+        onClick={() => lineActions.onBegin(hunkIndex)}
+      >
+        {t("按行选择")}
+      </button>
+    );
+  }
+  const count = selection.lines?.size || 0;
+  // 中文与英文都要在 1 行时读得通顺：单数使用单独的文案，不做字符串拼接。
+  const countLabel = count === 1 ? t("已选 1 行") : t("已选 {count} 行", { count });
+  const stageLabel = count === 1 ? t("暂存所选 1 行") : t("暂存所选 {count} 行", { count });
+  const stageTitle = count === 1 ? t("暂存所选的 1 行") : t("暂存所选的 {count} 行", { count });
+  return (
+    <span
+      className="diff-line-selection"
+      role="group"
+      aria-label={t("按行选择此块：{range}", { range })}
+      title={t("按行选择新增或删除行，再暂存所选内容")}
+    >
+      <span className="diff-line-selection-count" role="status" aria-live="polite">
+        {countLabel}
+      </span>
+      <button
+        type="button"
+        className="diff-hunk-action"
+        aria-label={stageLabel}
+        title={stageTitle}
+        disabled={!count || !lineActions.enabled}
+        onClick={() => lineActions.onApply()}
+      >
+        {t("暂存所选行")}
+      </button>
+      <button
+        type="button"
+        className="diff-hunk-action"
+        aria-label={t("取消按行选择")}
+        title={t("取消按行选择")}
+        onClick={() => lineActions.onCancel()}
+      >
+        {t("取消选择")}
+      </button>
+    </span>
+  );
+}
+
+export function DiffContent({ diff, titlePath, hunkActions = null, lineActions = null, onOpenLine = null }) {
   // 工作区单文件视图：标题里已经有路径，patch 的同一行文件头不再重复（重命名与多文件仍保留）。
   const rows = useMemo(
     () => presentDiff(diff, titlePath ? { dropFileHeaderFor: titlePath } : undefined),
@@ -142,6 +218,9 @@ export function DiffContent({ diff, titlePath, hunkActions = null, onOpenLine = 
     [rows],
   );
   const keyboard = Boolean(onOpenLine) && openableRows.length > 0;
+  // 按行选择时即使没有编辑器行跳转，也要接住 Esc：取消选择不能只靠鼠标。
+  const lineSelectionActive = Boolean(lineActions?.selection);
+  const keyboardEnabled = keyboard || lineSelectionActive;
   // 切换文件 / Diff 后旧的选中行不再属于当前文档。
   useEffect(() => {
     setActiveRow(-1);
@@ -169,9 +248,15 @@ export function DiffContent({ diff, titlePath, hunkActions = null, onOpenLine = 
   }
 
   function handleKeyDown(event) {
+    // Esc 取消按行选择：入口可能在一个子按钮里触发，冒泡到容器时也要生效。
+    if (lineSelectionActive && event.key === "Escape") {
+      event.preventDefault();
+      lineActions.onCancel();
+      return;
+    }
     if (!keyboard) return;
-    // 容器是唯一的导航焦点；子按钮（例如块头「暂存此块」）的 Enter/空格必须由
-    // 按钮自己处理，冒泡到这里时不能抢走，也不能打开编辑器。
+    // 容器是唯一的导航焦点；子按钮（例如块头「暂存此块」、行标记开关）的
+    // Enter/空格必须由按钮自己处理，冒泡到这里时不能抢走，也不能打开编辑器。
     if (event.target !== event.currentTarget) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -192,7 +277,7 @@ export function DiffContent({ diff, titlePath, hunkActions = null, onOpenLine = 
   }
 
   // 渲染层只按块的顺序编号：脱敏只改文本、不增删行，块位置因此是稳定的。
-  let hunkIndex = 0;
+  let hunkIndex = -1;
   return (
     <div
       ref={contentRef}
@@ -200,15 +285,54 @@ export function DiffContent({ diff, titlePath, hunkActions = null, onOpenLine = 
       tabIndex={keyboard ? 0 : undefined}
       role={keyboard ? "group" : undefined}
       aria-label={keyboard ? t("文件差异；用上下方向键选择行，按 Enter 在编辑器中打开") : undefined}
-      onKeyDown={keyboard ? handleKeyDown : undefined}
+      onKeyDown={keyboardEnabled ? handleKeyDown : undefined}
     >
       {rows.map((row, index) => {
-        const action = row.type === "hunk" ? hunkActionFor(hunkActions, hunkIndex++) : null;
+        // 每一行在渲染时就固定住自己的块序号：块序号是循环里递增的 let，
+        // 若被行开关的闭包直接引用，所有行都会读到最后一个块。块头行自增后
+        // 才固定，其他行沿用当前块。
+        if (row.type === "hunk") hunkIndex += 1;
+        const rowHunkIndex = hunkIndex;
+        let action = null;
+        if (row.type === "hunk") {
+          const range = lineActions?.hunks?.[rowHunkIndex]?.range || t("第 {count} 块", { count: rowHunkIndex + 1 });
+          const hunkButton = hunkActionFor(hunkActions, rowHunkIndex);
+          const lineButton = hunkLineActionFor(lineActions, rowHunkIndex, range);
+          action = hunkButton || lineButton ? (
+            <div className="diff-hunk-actions">
+              {hunkButton}
+              {lineButton}
+            </div>
+          ) : null;
+        }
+        // 只有当前正在按行选择的块才把改动行的标记变成开关；其他块保持只读。
+        const selectable =
+          Boolean(lineActions) &&
+          lineActions.selection?.hunkIndex === rowHunkIndex &&
+          (row.type === "plus" || row.type === "minus") &&
+          Number.isSafeInteger(row.hunkLine);
+        let lineToggle = null;
+        if (selectable) {
+          const pressed = lineActions.selection.lines.has(row.hunkLine);
+          const added = row.type === "plus";
+          const line = added ? row.newLine : row.oldLine;
+          const label = pressed
+            ? t(added ? "取消选择新增行：新文件第 {line} 行" : "取消选择删除行：原文件第 {line} 行", { line })
+            : t(added ? "选择新增行：新文件第 {line} 行" : "选择删除行：原文件第 {line} 行", { line });
+          lineToggle = {
+            pressed,
+            label,
+            title: label,
+            disabled: !lineActions.enabled,
+            onToggle: () => lineActions.onToggle(rowHunkIndex, row.hunkLine),
+          };
+        }
         return (
           <DiffLine
             key={index}
             row={row}
             action={action}
+            lineToggle={lineToggle}
             active={activeRow === index}
             rowIndex={index}
             onOpenLine={onOpenLine ? (line) => {

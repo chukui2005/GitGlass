@@ -331,9 +331,10 @@ describe('editor settings and open-in-editor (rendered)', () => {
       return node
     })
     // 600 行上下文 + 1 行块头；内容行没有任何按钮或 tabindex。
+    // 块头有两个入口：「暂存此块」与「按行选择」，两者都不属于内容行。
     expect(diff.querySelectorAll('.diff-line')).toHaveLength(601)
     expect(focusableInContentRows(diff)).toHaveLength(0)
-    expect(diff.querySelectorAll('.diff-line.hunk button')).toHaveLength(1)
+    expect(diff.querySelectorAll('.diff-line.hunk button')).toHaveLength(2)
 
     diff.focus()
     await view.user.keyboard('{End}')

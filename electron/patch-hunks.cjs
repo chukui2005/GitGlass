@@ -35,6 +35,15 @@ const REASON_TRUNCATED = 'Diff 已截断，无法确认块的完整范围。请�
 const REASON_UNKNOWN_OUTPUT = '无法确认这段 Diff 的块范围。请刷新后重试，或使用整文件操作。'
 const REASON_ADDED_OR_DELETED = '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。'
 const REASON_MODE_CHANGE = '此文件同时包含权限变化与文本块，按块操作会连权限一起改动，首版不支持。请使用整文件操作。'
+// 按行暂存（首版只处理未暂存区域）的拒绝原因。选择由渲染层表达为「块内行号」，
+// 主进程重新读取 Diff 后逐条核对，任何不可靠的情况都走这里，绝不猜测。
+const REASON_LINE_SELECTION_EMPTY = '请先选择要暂存的新增行或删除行。'
+const REASON_LINE_SELECTION_INVALID = '所选行已变化或不属于这个 Diff 块，请刷新工作区后重试。'
+const REASON_LINE_SELECTION_KIND = '只能选择新增行或删除行；上下文行不能单独暂存。'
+const REASON_LINE_SELECTION_NEWLINE = '所选行依赖同一块中未选中的换行改动，无法只暂存这一部分。请把这一行前后的改动一起选中，或整块暂存。'
+// 一次请求的选择上限：行号清单来自主进程下发的块位置，超出范围说明请求是伪造或过期的。
+const MAX_SELECTED_LINES = 2000
+const REASON_LINE_SELECTION_LIMIT = `单次最多按行暂存 ${MAX_SELECTED_LINES} 行；请减少选择后重试。`
 
 /**
  * 一个 Diff 块：块头、位置、原样块体与内容摘要。`index` 是它在本次输出里的序号。
@@ -133,8 +142,12 @@ function parsePatchHunks(raw) {
       continue
     }
     const lastHunk = section.hunks.at(-1)
-    if (lastHunk) lastHunk.lines.push(line)
-    else section.header.push(line)
+    if (lastHunk) {
+      // 块体行只可能是上下文、删除、新增或「无换行」标记。其他内容说明输出
+      // 不是标准补丁，块内行号也无法可靠映射，直接交给整文件流程。
+      if (!line.startsWith(' ') && !line.startsWith('+') && !line.startsWith('-') && !line.startsWith('\\')) return rejectedPatch(REASON_UNKNOWN_OUTPUT)
+      lastHunk.lines.push(line)
+    } else section.header.push(line)
   }
   if (sections.length > 1) return rejectedPatch(REASON_MULTIPLE_FILES)
   if (!sections.length) return rejectedPatch(REASON_UNKNOWN_OUTPUT)
@@ -183,12 +196,100 @@ function buildHunkPatch(parsed, index) {
 /**
  * 块的「范围」文本：只由行号组成，永远不含块头里的函数上下文。
  * 行数为 1 时 Git 省略 `,1`，这里保持一致，审计记录才能和 Git 输出对得上。
+ * @param {number} start
+ * @param {number} lines
+ * @returns {string}
+ */
+function rangeSpan(start, lines) {
+  return lines === 1 ? `${start}` : `${start},${lines}`
+}
+
+/**
  * @param {{ oldStart: number, oldLines: number, newStart: number, newLines: number }} hunk
  * @returns {string}
  */
 function hunkRange(hunk) {
-  const span = (start, lines) => (lines === 1 ? `${start}` : `${start},${lines}`)
-  return `@@ -${span(hunk.oldStart, hunk.oldLines)} +${span(hunk.newStart, hunk.newLines)} @@`
+  return `@@ -${rangeSpan(hunk.oldStart, hunk.oldLines)} +${rangeSpan(hunk.newStart, hunk.newLines)} @@`
+}
+
+/**
+ * 按行选择构建补丁：只把选中的新增行/删除行写进索引，其余改动留在工作区。
+ *
+ * 语义（以「索引 → 工作区」的原始 Diff 为基准，正向应用）：
+ * - 选中的 `+` 行原样保留；
+ * - 未选中的 `+` 行整行丢弃（索引里不该出现它）；
+ * - 选中的 `-` 行原样保留（索引里删除它）；
+ * - 未选中的 `-` 行改成上下文行（索引里保留它）。
+ * 未选中的删除行改成上下文后，旧侧内容与原始 Diff 完全一致，`git apply --cached`
+ * 因此只会改动选中行。新块头由这里重新计算，不复用原块头里的函数上下文。
+ *
+ * 文件末尾无换行的标记行跟随它前面的那一行：该行被丢弃时标记一起丢弃；未选中的
+ * 删除行改成上下文时，如果它原本是「无换行」的最后一行，新侧就不能再出现任何行，
+ * 否则补丁自相矛盾（会改掉未选中的换行）。这种情况明确拒绝，而不是重写未选中的字节。
+ *
+ * @param {ParsedPatch} parsed
+ * @param {number} index
+ * @param {number[]} selectedLines 块体内的行下标（不含块头；标记行可占下标但不可选）
+ * @returns {{ ok: boolean, reason: string, patch: string, oldStart: number, oldLines: number, newStart: number, newLines: number }}
+ */
+function buildPartialHunkPatch(parsed, index, selectedLines) {
+  const rejected = (reason) => ({ ok: false, reason, patch: '', oldStart: 0, oldLines: 0, newStart: 0, newLines: 0 })
+  const hunk = parsed?.hunks?.[index]
+  if (!hunk) return rejected('所选 Diff 块已不存在，请刷新后重试。')
+  if (!Array.isArray(selectedLines) || !selectedLines.length) return rejected(REASON_LINE_SELECTION_EMPTY)
+  if (selectedLines.length > MAX_SELECTED_LINES) return rejected(REASON_LINE_SELECTION_LIMIT)
+  const body = hunk.lines.slice(1)
+  const selected = new Set()
+  for (const lineIndex of selectedLines) {
+    if (!Number.isSafeInteger(lineIndex) || lineIndex < 0 || lineIndex >= body.length) return rejected(REASON_LINE_SELECTION_INVALID)
+    if (selected.has(lineIndex)) return rejected(REASON_LINE_SELECTION_INVALID)
+    const line = body[lineIndex]
+    if (!line.startsWith('+') && !line.startsWith('-')) return rejected(REASON_LINE_SELECTION_KIND)
+    selected.add(lineIndex)
+  }
+  /** @type {Array<{ kind: '+' | '-' | ' ', text: string, marker: string, converted: boolean }>} */
+  const entries = []
+  for (let lineIndex = 0; lineIndex < body.length; lineIndex += 1) {
+    const line = body[lineIndex]
+    if (line.startsWith('\\')) {
+      // 标记行只跟随上一行；出现连续标记或块体首行标记说明输出不可确认。
+      if (lineIndex === 0 || body[lineIndex - 1].startsWith('\\')) return rejected(REASON_UNKNOWN_OUTPUT)
+      continue
+    }
+    if (!line.startsWith('+') && !line.startsWith('-') && !line.startsWith(' ')) return rejected(REASON_UNKNOWN_OUTPUT)
+    const marker = body[lineIndex + 1]?.startsWith('\\') ? body[lineIndex + 1] : ''
+    if (line.startsWith('+')) {
+      if (selected.has(lineIndex)) entries.push({ kind: '+', text: line, marker, converted: false })
+      continue
+    }
+    if (line.startsWith('-')) {
+      if (selected.has(lineIndex)) entries.push({ kind: '-', text: line, marker, converted: false })
+      else entries.push({ kind: ' ', text: ` ${line.slice(1)}`, marker, converted: true })
+      continue
+    }
+    entries.push({ kind: ' ', text: line, marker, converted: false })
+  }
+  // 标记行只能结束它所属的那一侧：上下文/新增之后不能再有行，删除之后只能接新增。
+  for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+    const entry = entries[entryIndex]
+    if (!entry.marker) continue
+    const rest = entries.slice(entryIndex + 1)
+    if (entry.kind === '+' && rest.length) return rejected(REASON_UNKNOWN_OUTPUT)
+    if (entry.kind === ' ') {
+      if (rest.length) return rejected(entry.converted ? REASON_LINE_SELECTION_NEWLINE : REASON_UNKNOWN_OUTPUT)
+    }
+    if (entry.kind === '-' && rest.some((next) => next.kind !== '+')) return rejected(REASON_UNKNOWN_OUTPUT)
+  }
+  const oldLines = entries.filter((entry) => entry.kind !== '+').length
+  const newLines = entries.filter((entry) => entry.kind !== '-').length
+  if (!oldLines && !newLines) return rejected(REASON_LINE_SELECTION_INVALID)
+  const oldStart = hunk.oldStart
+  // 只包含这一块时，这一块之前的索引内容与目标内容相同，新侧起始行号就是旧侧起始行号；
+  // 空文件（旧侧起始为 0）和新侧为空（删掉整份内容）是两条需要单独归一化的边界。
+  const newStart = newLines === 0 ? Math.max(0, oldStart - 1) : oldStart === 0 ? 1 : oldStart
+  const header = `@@ -${rangeSpan(oldStart, oldLines)} +${rangeSpan(newStart, newLines)} @@`
+  const patch = [...parsed.header, header, ...entries.flatMap((entry) => (entry.marker ? [entry.text, entry.marker] : [entry.text]))].join('\n') + '\n'
+  return { ok: true, reason: '', patch, oldStart, oldLines, newStart, newLines }
 }
 
 /**
@@ -237,15 +338,22 @@ function describeHunks(raw) {
 module.exports = {
   PATCH_ARGV,
   APPLY_ARGV,
+  MAX_SELECTED_LINES,
   REASON_STALE_SNAPSHOT,
   REASON_TRUNCATED,
   REASON_MODE_CHANGE,
+  REASON_LINE_SELECTION_EMPTY,
+  REASON_LINE_SELECTION_INVALID,
+  REASON_LINE_SELECTION_KIND,
+  REASON_LINE_SELECTION_NEWLINE,
+  REASON_LINE_SELECTION_LIMIT,
   hunkDiffArgs,
   hunkApplyArgs,
   hunkRange,
   diffSnapshot,
   parsePatchHunks,
   buildHunkPatch,
+  buildPartialHunkPatch,
   locateHunk,
   describeHunks,
 }

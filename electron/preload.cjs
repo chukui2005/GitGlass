@@ -50,6 +50,9 @@ contextBridge.exposeInMainWorld('gitglass', {
   // 只表达「哪个方向、哪个块」：文件路径、快照与块标识来自 getDiff 的返回，
   // 补丁与命令由主进程构造，渲染层无法指定。
   applyDiffHunk: (direction, locator) => ipcRenderer.invoke('hunk:apply', direction, locator),
+  // 按行暂存只表达「文件、快照、块、块内行号」：补丁由主进程从当前真实 Diff 重建。
+  // 首版只有暂存方向，没有按行取消暂存入口。
+  applyDiffHunkLines: (locator) => ipcRenderer.invoke('hunk:apply-lines', locator),
   getLedger: () => ipcRenderer.invoke('repo:ledger'),
   getBranches: () => ipcRenderer.invoke('repo:branches'),
   getCommits: () => ipcRenderer.invoke('repo:commits'),

@@ -17,6 +17,7 @@ const intentText = {
   'Unstage file': '取消暂存文件',
   'Stage diff hunk': '暂存此块',
   'Unstage diff hunk': '取消暂存此块',
+  'Stage diff lines': '暂存所选行',
   'Stage all changes': '暂存全部改动',
   'Stage selected files': '暂存所选文件',
   'Unstage all changes': '取消全部暂存',

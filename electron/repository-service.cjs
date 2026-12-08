@@ -1,7 +1,7 @@
 const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat } = require('./git-parsers.cjs')
 const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs')
 const { NETWORK_TIMEOUT_MS } = require('./git-command-service.cjs')
-const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, locateHunk, describeHunks, REASON_STALE_SNAPSHOT, REASON_TRUNCATED } = require('./patch-hunks.cjs')
+const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, locateHunk, describeHunks, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, REASON_LINE_SELECTION_EMPTY, REASON_LINE_SELECTION_INVALID, REASON_LINE_SELECTION_LIMIT, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
 // 地址策略与占位符脱敏只有一份实现：远程 URL 与克隆地址用同一条白名单和同一套拦截。
 const { classifyCloneSource, redactCloneSource, redactCloneOutput } = require('./repository-cloner.cjs')
 const fs = require('node:fs')
@@ -119,6 +119,34 @@ function normalizeHunkLocator(input) {
   const range = typeof hunk.range === 'string' ? hunk.range : ''
   if (range && !HUNK_RANGE_PATTERN.test(range)) return hunkReason('Diff 块位置无效，请刷新工作区后重试。')
   return { ok: true, path: input.path, snapshot: input.snapshot, hunk: { index: hunk.index, contentHash: hunk.contentHash, range } }
+}
+
+// 按行暂存只接受「哪一次读取、哪个文件、哪一块、块内哪些行」：
+// 行号是渲染层唯一能表达的选择，补丁同样由主进程重建。行号清单必须去重、
+// 有上限，且每一项在主进程重新读取的块体里都必须真的是新增行或删除行。
+const HUNK_LINE_LOCATOR_KEYS = new Set(['path', 'snapshot', 'hunk', 'lines'])
+
+function normalizeHunkLines(value) {
+  if (!Array.isArray(value) || !value.length) return { ok: false, reason: REASON_LINE_SELECTION_EMPTY, lines: [] }
+  if (value.length > MAX_SELECTED_LINES) return { ok: false, reason: REASON_LINE_SELECTION_LIMIT, lines: [] }
+  const unique = new Set()
+  for (const entry of value) {
+    if (!Number.isSafeInteger(entry) || entry < 0 || entry > 99999) return { ok: false, reason: REASON_LINE_SELECTION_INVALID, lines: [] }
+    if (unique.has(entry)) return { ok: false, reason: REASON_LINE_SELECTION_INVALID, lines: [] }
+    unique.add(entry)
+  }
+  return { ok: true, reason: '', lines: [...unique].sort((left, right) => left - right) }
+}
+
+function normalizeHunkLineLocator(input) {
+  const rejected = (reason) => ({ ok: false, reason, path: '', snapshot: '', hunk: null, lines: [] })
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return rejected('缺少按行暂存的选择，请刷新工作区后重试。')
+  if (Object.keys(input).some((key) => !HUNK_LINE_LOCATOR_KEYS.has(key))) return rejected('按行暂存请求包含不支持的内容，请刷新工作区后重试。')
+  const locator = normalizeHunkLocator({ path: input.path, snapshot: input.snapshot, hunk: input.hunk })
+  if (!locator.ok) return { ...rejected(locator.reason), path: locator.path || '', hunk: locator.hunk || null }
+  const lines = normalizeHunkLines(input.lines)
+  if (!lines.ok) return { ok: false, reason: lines.reason, path: locator.path, snapshot: locator.snapshot, hunk: locator.hunk, lines: [] }
+  return { ok: true, reason: '', path: locator.path, snapshot: locator.snapshot, hunk: locator.hunk, lines: lines.lines }
 }
 
 function redactRemoteUrl(value) {
@@ -313,6 +341,65 @@ class RepositoryService {
       hunk: typeof hunk?.range === 'string' ? hunk.range : '',
     })
     return { ok: false, direction: area === 'staged' ? 'unstage' : 'stage', area, path: typeof path === 'string' ? path : '', hunk: hunk || null, execution: null, record, state: null, reason }
+  }
+  // 按行暂存：只支持「索引 → 工作区」方向，把选中的新增/删除行写进索引。
+  // 首版不做按行取消暂存：反方向要重构「HEAD → 索引」的补丁语义，两种方向
+  // 混在一起容易把未选中的索引内容写回 HEAD，明确留到后续版本。
+  stageHunkLines(locator) { return this.applyHunkLineSelection(locator) }
+  async applyHunkLineSelection(locator) {
+    const intent = 'Stage diff lines'
+    const area = 'unstaged'
+    const normalized = normalizeHunkLineLocator(locator)
+    if (!normalized.ok) return this.rejectedHunkLines({ reason: normalized.reason, path: normalized.path, hunk: normalized.hunk })
+    const filePath = normalized.path
+    // 与按块操作相同的白名单：文件现在仍必须是一个「范围可整体确认」的未暂存修改。
+    const state = await this.state()
+    if (!state.ok) return this.rejectedHunkLines({ reason: '无法读取当前工作区状态，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+    const target = state.files.find((file) => file.path === filePath && file.area === area)
+    if (!target) return this.rejectedHunkLines({ reason: '所选文件已不在未暂存区，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+    if (target.status !== 'modified') return this.rejectedHunkLines({ reason: '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。', path: filePath, hunk: normalized.hunk })
+    const { record, stdout } = await this.readPatch(area, filePath, 'Read hunk patch')
+    if (!record.ok) return { ok: false, direction: 'stage', area, path: filePath, hunk: null, selectedLines: 0, execution: null, record, state: null, reason: '无法读取此文件的差异，请刷新工作区后重试；诊断信息已保留在命令账本。' }
+    if (record.outputTruncated) return this.rejectedHunkLines({ reason: REASON_TRUNCATED, path: filePath, hunk: normalized.hunk })
+    // 补丁和行号都来自同一次读取：快照不一致说明界面看到的内容已经不是当前内容。
+    if (diffSnapshot({ cwd: this.cwd, area, filePath, raw: stdout }) !== normalized.snapshot) {
+      return this.rejectedHunkLines({ reason: REASON_STALE_SNAPSHOT, path: filePath, hunk: normalized.hunk })
+    }
+    const parsed = parsePatchHunks(stdout)
+    if (!parsed.ok) return this.rejectedHunkLines({ reason: parsed.reason, path: filePath, hunk: normalized.hunk })
+    const located = locateHunk(parsed, normalized.hunk)
+    if (!located.ok || !located.hunk) return this.rejectedHunkLines({ reason: located.reason, path: filePath, hunk: normalized.hunk })
+    const locatedHunk = located.hunk
+    const partial = buildPartialHunkPatch(parsed, locatedHunk.index, normalized.lines)
+    if (!partial.ok) return this.rejectedHunkLines({ reason: partial.reason, path: filePath, hunk: normalized.hunk })
+    // 账本只记录原始块位置与目标文件；部分补丁只作为 apply 的 stdin，不进入记录。
+    const range = hunkRange(locatedHunk)
+    const execution = await this.run(hunkApplyArgs('stage'), intent, 'user', undefined, undefined, undefined, undefined, { input: partial.patch, target: filePath, hunk: range })
+    return {
+      ok: execution.ok,
+      direction: 'stage',
+      area,
+      path: filePath,
+      hunk: { index: locatedHunk.index, range, oldStart: locatedHunk.oldStart, oldLines: locatedHunk.oldLines, newStart: locatedHunk.newStart, newLines: locatedHunk.newLines },
+      selectedLines: normalized.lines.length,
+      execution,
+      record: execution,
+      state: await this.state(),
+      reason: execution.ok ? '' : '所选行无法应用到索引。请刷新后重试；Git 的原始输出已保留在命令账本。',
+    }
+  }
+  rejectedHunkLines({ reason, path, hunk }) {
+    const record = this.commands.recordRejection({
+      argv: hunkApplyArgs('stage'),
+      intent: 'Stage diff lines',
+      source: 'user',
+      cwd: this.cwd,
+      stderr: reason,
+      userMessage: reason,
+      target: typeof path === 'string' ? path : '',
+      hunk: typeof hunk?.range === 'string' ? hunk.range : '',
+    })
+    return { ok: false, direction: 'stage', area: 'unstaged', path: typeof path === 'string' ? path : '', hunk: hunk || null, selectedLines: 0, execution: null, record, state: null, reason }
   }
   unstageAll() { return this.run(['reset'], 'Unstage all changes', 'user') }
   // 提交前总览的数据来源是**实际暂存区**：文件清单来自 git status，增删行数来自
@@ -1118,4 +1205,4 @@ class RepositoryService {
 
   invalid(intent, stderr) { return { id: null, operationId: null, intent, source: 'user', argv: ['git'], displayCommand: 'git', command: 'git', cwd: this.cwd || '', startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), stdout: '', stderr, exitCode: -1, ok: false } }
 }
-module.exports = { RepositoryService, resolveGitDirectory, isBranchInput, isPath, isRemoteName, isCommitHash, rescueBranchName, redactRemoteUrl, parseAheadBehind, normalizeHistoryFilters, isRepositoryRelativePath, normalizeHunkLocator, HISTORY_QUERY_LIMIT, escapeGitRegexLiteral }
+module.exports = { RepositoryService, resolveGitDirectory, isBranchInput, isPath, isRemoteName, isCommitHash, rescueBranchName, redactRemoteUrl, parseAheadBehind, normalizeHistoryFilters, isRepositoryRelativePath, normalizeHunkLocator, normalizeHunkLineLocator, HISTORY_QUERY_LIMIT, escapeGitRegexLiteral }

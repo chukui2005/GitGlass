@@ -1,5 +1,5 @@
-const { PATCH_ARGV, REASON_STALE_SNAPSHOT, hunkDiffArgs, hunkApplyArgs, diffSnapshot, parsePatchHunks, buildHunkPatch, locateHunk, describeHunks } = require('../../electron/patch-hunks.cjs')
-const { normalizeHunkLocator, isRepositoryRelativePath } = require('../../electron/repository-service.cjs')
+const { PATCH_ARGV, REASON_STALE_SNAPSHOT, MAX_SELECTED_LINES, hunkDiffArgs, hunkApplyArgs, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, locateHunk, describeHunks } = require('../../electron/patch-hunks.cjs')
+const { normalizeHunkLocator, normalizeHunkLineLocator, isRepositoryRelativePath } = require('../../electron/repository-service.cjs')
 
 // 两处相距足够远的改动 → 两个独立的 Diff 块（与真实 git diff 的输出形状一致）。
 const twoHunkDiff = [
@@ -326,5 +326,207 @@ describe('hunk locator validation', () => {
 describe('stale snapshot reason', () => {
   it('asks the user to refresh instead of silently retrying', () => {
     expect(REASON_STALE_SNAPSHOT).toContain('刷新')
+  })
+})
+
+// 一个替换块：`c -> C`，并在同一块里额外新增 D。块体下标：
+// 0 ' a'，1 ' b'，2 '-c'，3 '+C'，4 '+D'，5 ' d'，6 ' e'。
+const replaceDiff = [
+  'diff --git a/f.txt b/f.txt',
+  'index 1111111..2222222 100644',
+  '--- a/f.txt',
+  '+++ b/f.txt',
+  '@@ -10,5 +10,6 @@ function keep()',
+  ' a',
+  ' b',
+  '-c',
+  '+C',
+  '+D',
+  ' d',
+  ' e',
+  '',
+].join('\n')
+
+const bodyOf = (patch) => patch.split('\n').slice(4)
+
+describe('buildPartialHunkPatch', () => {
+  it('stages only the selected additions and keeps unselected deletions as context', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const partial = buildPartialHunkPatch(parsed, 0, [4])
+    expect(partial).toMatchObject({ ok: true, reason: '', oldStart: 10, oldLines: 5, newStart: 10, newLines: 6 })
+    expect(bodyOf(partial.patch)).toEqual(['@@ -10,5 +10,6 @@', ' a', ' b', ' c', '+D', ' d', ' e', ''])
+    // 未选中的 '+C' 整行丢弃，未选中的 '-c' 改成上下文（索引里保留 c）。
+    expect(partial.patch).not.toContain('+C')
+    // 新块头不携带原块头里的函数上下文。
+    expect(partial.patch).not.toContain('function keep')
+    expect(partial.patch.endsWith('\n')).toBe(true)
+  })
+
+  it('stages a selected addition beside its unselected deletion without dropping the old line', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const partial = buildPartialHunkPatch(parsed, 0, [3])
+    expect(bodyOf(partial.patch)).toEqual(['@@ -10,5 +10,6 @@', ' a', ' b', ' c', '+C', ' d', ' e', ''])
+  })
+
+  it('stages only the selected deletion by keeping the unselected additions out', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const partial = buildPartialHunkPatch(parsed, 0, [2])
+    expect(bodyOf(partial.patch)).toEqual(['@@ -10,5 +10,4 @@', ' a', ' b', '-c', ' d', ' e', ''])
+  })
+
+  it('produces the original body when every changed line is selected', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const partial = buildPartialHunkPatch(parsed, 0, [2, 3, 4])
+    expect(bodyOf(partial.patch)).toEqual(['@@ -10,5 +10,6 @@', ' a', ' b', '-c', '+C', '+D', ' d', ' e', ''])
+  })
+
+  it('handles partial additions to an empty tracked file and deletion of the whole file', () => {
+    const added = parsePatchHunks([
+      'diff --git a/empty.txt b/empty.txt',
+      'index e69de29..1111111 100644',
+      '--- a/empty.txt',
+      '+++ b/empty.txt',
+      '@@ -0,0 +1,2 @@',
+      '+a',
+      '+b',
+      '',
+    ].join('\n'))
+    expect(bodyOf(buildPartialHunkPatch(added, 0, [1]).patch)).toEqual(['@@ -0,0 +1 @@', '+b', ''])
+
+    const deleted = parsePatchHunks([
+      'diff --git a/gone.txt b/gone.txt',
+      'index 1111111..e69de29 100644',
+      '--- a/gone.txt',
+      '+++ b/gone.txt',
+      '@@ -1,2 +0,0 @@',
+      '-a',
+      '-b',
+      '',
+    ].join('\n'))
+    expect(bodyOf(buildPartialHunkPatch(deleted, 0, [0, 1]).patch)).toEqual(['@@ -1,2 +0,0 @@', '-a', '-b', ''])
+  })
+
+  it('keeps CRLF bytes and drops the no-newline marker with a dropped addition', () => {
+    const crlf = parsePatchHunks([
+      'diff --git a/crlf.txt b/crlf.txt',
+      'index 1..2 100644',
+      '--- a/crlf.txt',
+      '+++ b/crlf.txt',
+      '@@ -1,2 +1,4 @@',
+      ' a\r',
+      ' b\r',
+      '+c\r',
+      '+d\r',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n'))
+    const partial = buildPartialHunkPatch(crlf, 0, [2])
+    expect(partial.patch).toContain('+c\r\n')
+    // 未选中的 '+d' 连同它的「无换行」标记一起丢弃：c 在索引里是普通的一行。
+    expect(partial.patch).not.toContain('+d')
+    expect(partial.patch).not.toContain('\\ No newline')
+    expect(partial).toMatchObject({ oldLines: 2, newLines: 3 })
+  })
+
+  it('keeps a selected deletion of the no-newline final line representable', () => {
+    const parsed = parsePatchHunks([
+      'diff --git a/f.txt b/f.txt',
+      'index 1..2 100644',
+      '--- a/f.txt',
+      '+++ b/f.txt',
+      '@@ -1,3 +1,3 @@',
+      ' a',
+      ' b',
+      '-c',
+      '\\ No newline at end of file',
+      '+C',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n'))
+    const partial = buildPartialHunkPatch(parsed, 0, [2])
+    expect(bodyOf(partial.patch)).toEqual(['@@ -1,3 +1,2 @@', ' a', ' b', '-c', '\\ No newline at end of file', ''])
+  })
+
+  it('refuses a selection that would silently rewrite an unselected end-of-file newline', () => {
+    const parsed = parsePatchHunks([
+      'diff --git a/f.txt b/f.txt',
+      'index 1..2 100644',
+      '--- a/f.txt',
+      '+++ b/f.txt',
+      '@@ -1,3 +1,3 @@',
+      ' a',
+      ' b',
+      '-c',
+      '\\ No newline at end of file',
+      '+C',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n'))
+    // 只选 '+C'：'-c' 会变成「无换行」的上下文，而它后面还有新增行，补丁自相矛盾。
+    // 这里必须拒绝，而不是改动未选中的换行字节。
+    expect(buildPartialHunkPatch(parsed, 0, [4])).toMatchObject({ ok: false, patch: '' })
+    expect(buildPartialHunkPatch(parsed, 0, [4]).reason).toContain('换行')
+    // 把删除和新增一起选中则成立。
+    expect(buildPartialHunkPatch(parsed, 0, [2, 4]).ok).toBe(true)
+  })
+
+  it('rejects invalid selections before building anything', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const reason = (selected) => buildPartialHunkPatch(parsed, 0, selected).reason
+    expect(reason([])).toContain('请先选择')
+    expect(reason(undefined)).toContain('请先选择')
+    expect(reason([0])).toContain('只能选择新增行或删除行')
+    expect(reason([99])).toContain('已变化')
+    expect(reason([-1])).toContain('已变化')
+    expect(reason([1.5])).toContain('已变化')
+    expect(reason([3, 3])).toContain('已变化')
+    // 标记行不是可选行：它的下标可以被回传，但必须拒绝。
+    const withMarker = parsePatchHunks(['diff --git a/f.txt b/f.txt', 'index 1..2 100644', '--- a/f.txt', '+++ b/f.txt', '@@ -1 +1 @@', '-x', '\\ No newline at end of file', '+y', ''].join('\n'))
+    expect(buildPartialHunkPatch(withMarker, 0, [1]).reason).toContain('只能选择新增行或删除行')
+    // 不存在的块同样拒绝。
+    expect(buildPartialHunkPatch(parsed, 4, [3]).reason).toContain('已不存在')
+  })
+
+  it('enforces the per-request selection limit', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const selected = Array.from({ length: MAX_SELECTED_LINES + 1 }, (_, index) => index)
+    expect(buildPartialHunkPatch(parsed, 0, selected).reason).toContain(`最多按行暂存 ${MAX_SELECTED_LINES} 行`)
+  })
+})
+
+describe('hunk line locator validation', () => {
+  const snapshot = 'a'.repeat(64)
+  const hunk = { index: 1, range: '@@ -28,7 +28,7 @@', contentHash: 'b'.repeat(64) }
+
+  it('accepts a narrow locator and sorts line indices for the main process', () => {
+    expect(normalizeHunkLineLocator({ path: 'src/app.js', snapshot, hunk, lines: [4, 2] })).toEqual({
+      ok: true,
+      reason: '',
+      path: 'src/app.js',
+      snapshot,
+      hunk,
+      lines: [2, 4],
+    })
+  })
+
+  it('rejects line lists that are empty, duplicated, out of range or oversized', () => {
+    const valid = { path: 'src/app.js', snapshot, hunk, lines: [1] }
+    expect(normalizeHunkLineLocator({ ...valid, lines: [] }).reason).toContain('请先选择')
+    expect(normalizeHunkLineLocator({ ...valid, lines: undefined }).reason).toContain('请先选择')
+    expect(normalizeHunkLineLocator({ ...valid, lines: [1, 1] }).reason).toContain('已变化')
+    expect(normalizeHunkLineLocator({ ...valid, lines: [-1] }).reason).toContain('已变化')
+    expect(normalizeHunkLineLocator({ ...valid, lines: [1.5] }).reason).toContain('已变化')
+    expect(normalizeHunkLineLocator({ ...valid, lines: ['1'] }).reason).toContain('已变化')
+    expect(normalizeHunkLineLocator({ ...valid, lines: Array.from({ length: MAX_SELECTED_LINES + 1 }, (_, index) => index) }).reason).toContain('最多按行暂存')
+  })
+
+  it('rejects renderer-supplied patches, commands and extra fields', () => {
+    const valid = { path: 'src/app.js', snapshot, hunk, lines: [1] }
+    expect(normalizeHunkLineLocator({ ...valid, patch: 'x' }).reason).toContain('不支持的内容')
+    expect(normalizeHunkLineLocator({ ...valid, argv: ['apply'] }).reason).toContain('不支持的内容')
+    expect(normalizeHunkLineLocator({ ...valid, hunk: { ...hunk, header: '@@ -28,7 +28,7 @@' } }).reason).toContain('不支持的内容')
+    expect(normalizeHunkLineLocator({ ...valid, path: '../escape.txt' }).reason).toContain('相对路径')
+    expect(normalizeHunkLineLocator({ ...valid, snapshot: 'nope' }).reason).toContain('Diff 版本标识')
+    expect(normalizeHunkLineLocator(null)).toMatchObject({ ok: false, path: '', hunk: null, lines: [] })
   })
 })

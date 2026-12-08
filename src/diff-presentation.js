@@ -118,6 +118,7 @@ function parseDiffGitPaths(line) {
  * @property {string} [rawHeader]
  * @property {number | null} [oldLine]
  * @property {number | null} [newLine]
+ * @property {number | null} [hunkLine] 块体内的行下标（按行暂存的选择依据）
  * @property {string} [marker]
  * @property {string} content
  */
@@ -176,25 +177,30 @@ export function presentDiff(diff, options = {}) {
     fileRow.content = breadcrumb(oldPath, newPath)
   }
   // 改动行（+ / − / 上下文）。返回 false 表示这一行不是改动行。
-  const pushChangeRow = (line) => {
+  // hunkLine 是这一行在块体内的下标（含标记行，但不含块头）：按行暂存只回传
+  // 这个下标，主进程用同一次读取重新解析后按同一编号核对，不信任展示文本。
+  const pushChangeRow = (line, hunkLine = null) => {
     if (line.startsWith('+')) {
-      rows.push({ type: 'plus', oldLine: null, newLine, marker: '+', content: line.slice(1) })
+      rows.push({ type: 'plus', oldLine: null, newLine, marker: '+', content: line.slice(1), hunkLine })
       newLine = newLine === null ? null : newLine + 1
       return true
     }
     if (line.startsWith('-')) {
-      rows.push({ type: 'minus', oldLine, newLine: null, marker: '−', content: line.slice(1) })
+      rows.push({ type: 'minus', oldLine, newLine: null, marker: '−', content: line.slice(1), hunkLine })
       oldLine = oldLine === null ? null : oldLine + 1
       return true
     }
     if (line.startsWith(' ')) {
-      rows.push({ type: 'context', oldLine, newLine, marker: ' ', content: line.slice(1) })
+      rows.push({ type: 'context', oldLine, newLine, marker: ' ', content: line.slice(1), hunkLine })
       oldLine = oldLine === null ? null : oldLine + 1
       newLine = newLine === null ? null : newLine + 1
       return true
     }
     return false
   }
+  // 当前块体的行下标：块头之后每消费一行（包括 `\ No newline` 标记）就前进一格，
+  // 与主进程 parsePatchHunks 的 hunk.lines.slice(1) 一一对应。
+  let hunkLine = -1
 
   for (const line of lines) {
     const hunk = hunkPattern.exec(line)
@@ -206,10 +212,17 @@ export function presentDiff(diff, options = {}) {
       const newEnd = newLine + Number(newCount) - 1
       rows.push({ type: 'hunk', rawHeader: line, oldLine: null, newLine: null, marker: '…', content: t('旧版第 {oldStart} 行 → 新版第 {newStart} 行{heading}', { oldStart: `${oldLine}${oldEnd === oldLine ? '' : `–${oldEnd}`}`, newStart: `${newLine}${newEnd === newLine ? '' : `–${newEnd}`}`, heading: heading ? ` · ${heading}` : '' }) })
       inHunk = true
+      hunkLine = -1
       continue
     }
     if (inHunk) {
-      if (pushChangeRow(line)) continue
+      hunkLine += 1
+      // 标记行只用于展示提示；它同样占用块体内下标，保证后续行与主进程编号一致。
+      if (line.startsWith('\\')) {
+        rows.push({ ...metadataRow(line), hunkLine })
+        continue
+      }
+      if (pushChangeRow(line, hunkLine)) continue
       inHunk = false
     }
     if (line.startsWith('diff --git ')) {
