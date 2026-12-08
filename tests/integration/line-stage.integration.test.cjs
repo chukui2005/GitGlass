@@ -155,9 +155,10 @@ describe('line staging (real Git)', () => {
       source: 'user',
       target: 'app.txt',
       hunk: first.range,
-      displayCommand: expect.stringContaining('索引事务完成'),
+      displayNote: expect.stringContaining('索引事务完成'),
     })
-    expect(staged.execution.displayCommand).toContain('真实索引已原子替换')
+    expect(staged.execution.displayNote).toContain('真实索引已原子替换')
+    expect(staged.execution.displayCommand).toBe('')
 
     // 索引里只出现选中的新增行：未选中的新增、同一块的删除/替换都没有进入索引。
     const expected = [...base]
@@ -410,7 +411,7 @@ describe('line staging (real Git)', () => {
     // 这是执行过索引校验后的失败，不能伪装成「未执行 Git 命令」。
     expect(locked.execution.rejected).toBeFalsy()
     expect(locked.execution.failed).toBe(true)
-    expect(locked.execution.displayCommand).toContain('真实索引未改动')
+    expect(locked.execution.displayNote).toContain('真实索引未改动')
     expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe(cachedBeforeLocked)
     expect(Buffer.compare(beforeLocked, readBytes('app.txt'))).toBe(0)
     fs.rmSync(lock)
@@ -663,6 +664,47 @@ describe('line staging (real Git)', () => {
     expect(await git(run, ['config', '--bool', 'index.sparse'])).toBe('true\n')
     expect(Buffer.compare(before, readBytes('app.txt'))).toBe(0)
     expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe('')
+  }, 30_000)
+
+  it('refuses an actual sparse index even when index.sparse is false', async () => {
+    const commands = new GitCommandService()
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-line-stage-real-sparse-'))
+    const { run } = await initRepository(cwd, commands)
+    const repository = new RepositoryService(commands, () => cwd)
+    writeFile('dir1/a.txt', 'one\n')
+    writeFile('dir2/b.txt', 'two\n')
+    writeFile('root.txt', 'root\n')
+    await git(run, ['add', '--', 'dir1/a.txt', 'dir2/b.txt', 'root.txt'])
+    await git(run, ['commit', '-m', 'chore: seed sparse files'])
+    await git(run, ['sparse-checkout', 'init', '--cone', '--sparse-index'])
+    await git(run, ['sparse-checkout', 'set', 'dir1'])
+    // 配置被改回 false，但索引里仍保留 dir2/ 的 040000 树条目。
+    await git(run, ['config', '--worktree', 'index.sparse', 'false'])
+    expect(await git(run, ['config', '--bool', '--get', 'index.sparse'])).toBe('false\n')
+    const sparseListing = await git(run, ['-c', 'index.sparse=true', 'ls-files', '--sparse', '-s'])
+    expect(sparseListing).toContain('040000')
+    expect(sparseListing).toContain('dir2/')
+
+    writeFile('root.txt', 'root changed\n')
+    const rootBefore = readBytes('root.txt')
+    const indexOidBefore = await git(run, ['rev-parse', ':root.txt'])
+    const read = await readDiff(repository, 'root.txt')
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+root changed')
+    expect(selected).toHaveLength(1)
+    const failed = await repository.stageHunkLines({ path: 'root.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(failed.ok).toBe(false)
+    expect(failed.reason).toContain('sparse index')
+    expect(failed.record).toMatchObject({ rejected: true, intent: 'Stage diff lines', target: 'root.txt' })
+    // 在临时 apply 之前就拒绝：没有临时索引命令，也没有改索引。
+    expect(commands.history().some((record) => record.intent === 'Apply line patch to temporary index')).toBe(false)
+    expect(await git(run, ['rev-parse', ':root.txt'])).toBe(indexOidBefore)
+    const sparseAfter = await git(run, ['-c', 'index.sparse=true', 'ls-files', '--sparse', '-s'])
+    expect(sparseAfter).toContain('040000')
+    expect(sparseAfter).toContain('dir2/')
+    expect(await statusPaths(run)).toContain('root.txt')
+    expect(Buffer.compare(rootBefore, readBytes('root.txt'))).toBe(0)
+    // 稀疏目录仍不在工作区，工作区目录结构没有被展开。
+    expect(fs.existsSync(path.join(cwd, 'dir2'))).toBe(false)
   }, 30_000)
 
   it('handles Chinese and space paths, a real a/ directory, CRLF, a missing final newline and similar context', async () => {

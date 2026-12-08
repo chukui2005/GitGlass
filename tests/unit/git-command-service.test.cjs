@@ -265,30 +265,30 @@ describe('patch input on stdin', () => {
       target: 'a.txt',
       hunk: '@@ -1 +1 @@',
       ok: true,
-      displayCommand: '索引事务完成：临时索引校验通过，真实索引已原子替换',
+      displayNote: '索引事务完成：临时索引校验通过，真实索引已原子替换',
     })
     // 索引事务不是一条 Git 命令：不伪造 argv，也不伪造退出码。
     expect(transaction).toMatchObject({
       argv: [],
       exitCode: null,
       ok: true,
-      displayCommand: '索引事务完成：临时索引校验通过，真实索引已原子替换',
+      displayCommand: '',
+      displayNote: '索引事务完成：临时索引校验通过，真实索引已原子替换',
     })
 
     const failed = service.recordOutcome({
-      argv: ['apply', '--cached', '--whitespace=nowarn', '--no-ignore-whitespace', '-'],
+      argv: null,
       intent: 'Stage diff lines',
       cwd: 'D:/repo',
       target: 'a.txt',
       ok: false,
       stderr: 'index.lock',
       userMessage: '索引正被另一个 Git 进程使用',
-      displayCommand: '索引事务未完成，真实索引未改动',
+      displayNote: '索引事务未完成，真实索引未改动',
     })
     // 这是一次真实执行过的操作：不能用 rejected 伪装成「未执行 Git 命令」。
-    expect(failed).toMatchObject({ ok: false, failed: true, exitCode: null, stderr: 'index.lock' })
+    expect(failed).toMatchObject({ ok: false, failed: true, exitCode: null, stderr: 'index.lock', displayCommand: '', displayNote: '索引事务未完成，真实索引未改动' })
     expect(failed.rejected).toBeUndefined()
-    expect(failed.displayCommand).toContain('真实索引未改动')
   })
 })
 

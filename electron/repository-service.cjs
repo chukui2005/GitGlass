@@ -429,6 +429,8 @@ class RepositoryService {
       }
       const baseline = await readIndexEntries(this.commands, { cwd: this.cwd, indexFile: tempPath })
       if (!baseline.ok) return this.rejectedHunkLines({ reason: baseline.reason, path: filePath, hunk: normalized.hunk })
+      // 实际索引里的 040000 目录条目才是 sparse index 的可靠证据；index.sparse 配置可能已被改回 false。
+      if (baseline.sparseDirectories.length) return this.rejectedHunkLines({ reason: REASON_SPARSE_INDEX, path: filePath, hunk: normalized.hunk })
       const targetEntry = baseline.entries.get(indexEntryKey(filePath, '0'))
       if (!targetEntry) return this.rejectedHunkLines({ reason: '所选文件不在 Git 索引中，请刷新后重试。', path: filePath, hunk: normalized.hunk })
       // Diff 的旧侧与当前索引条目必须指向同一个对象，否则这份选择已经不是针对当前索引。
@@ -454,13 +456,14 @@ class RepositoryService {
           hunk: normalized.hunk,
           exitCode: appliedRecord.exitCode,
           stderr: appliedRecord.stderr,
-          displayCommand: INDEX_TEMP_APPLY_FAILED_NOTE,
+          displayNote: INDEX_TEMP_APPLY_FAILED_NOTE,
         })
       }
       // 2) 临时索引必须只改动目标文件，且内容与独立计算的预期逐字一致。
       // 即使 Git 因重复上下文把补丁偏移到另一段，这里也会拒绝，真实索引不受影响。
       const appliedEntries = await readIndexEntries(this.commands, { cwd: this.cwd, indexFile: tempPath })
       if (!appliedEntries.ok) return this.hunkLineOutcomeFailure({ reason: appliedEntries.reason, path: filePath, hunk: normalized.hunk })
+      if (appliedEntries.sparseDirectories.length) return this.hunkLineOutcomeFailure({ reason: REASON_SPARSE_INDEX, path: filePath, hunk: normalized.hunk })
       if (!onlyTargetChanged(baseline.entries, appliedEntries.entries, filePath)) {
         return this.hunkLineOutcomeFailure({ reason: '按行暂存只应改动所选文件；已取消这次写入，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
       }
@@ -508,7 +511,7 @@ class RepositoryService {
         hunk: range,
         ok: true,
         exitCode: null,
-        displayCommand: INDEX_TRANSACTION_SUCCESS_NOTE,
+        displayNote: INDEX_TRANSACTION_SUCCESS_NOTE,
       })
       return {
         ok: true,
@@ -545,7 +548,7 @@ class RepositoryService {
   }
   // 临时索引校验通过、但真实索引写入阶段失败时使用：这是一次真实执行过的操作，
   // 不能伪装成本地拒绝；displayCommand 明确说明真实索引未改动。
-  hunkLineOutcomeFailure({ reason, path, hunk, exitCode = null, stderr = '', displayCommand = INDEX_TRANSACTION_NOTE }) {
+  hunkLineOutcomeFailure({ reason, path, hunk, exitCode = null, stderr = '', displayNote = INDEX_TRANSACTION_NOTE }) {
     const record = this.commands.recordOutcome({
       // 索引事务的用户结果不是一条 Git 命令；实际 temp apply 记录在后台账本里。
       argv: null,
@@ -558,7 +561,7 @@ class RepositoryService {
       exitCode,
       stderr,
       userMessage: reason,
-      displayCommand,
+      displayNote,
     })
     return { ok: false, direction: 'stage', area: 'unstaged', path: typeof path === 'string' ? path : '', hunk: hunk || null, selectedLines: 0, execution: record, record, state: null, reason }
   }
