@@ -23,6 +23,7 @@ const intentText = {
   'Read index blob': '读取索引内容',
   'Resolve Git index path': '定位 Git 索引',
   'Read object format': '读取对象格式',
+  'Rebuild temporary index cache': '重建临时索引缓存',
   'Stage all changes': '暂存全部改动',
   'Stage selected files': '暂存所选文件',
   'Unstage all changes': '取消全部暂存',

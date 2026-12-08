@@ -141,6 +141,27 @@ async function statusPaths(run) {
   return raw.split('\0').filter(Boolean).map((record) => record.slice(3))
 }
 
+// 读取 Git trace2 的 refresh/sum_scan：只统计这次 status 真正重新扫描的文件数。
+function traceSumScan(tracePath) {
+  const line = fs.readFileSync(tracePath, 'utf8').split('\n').find((entry) => entry.includes('"key":"refresh/sum_scan"'))
+  return line ? Number(JSON.parse(line).value) : -1
+}
+
+async function tracedStatus(commands, cwd) {
+  const tracePath = path.join(os.tmpdir(), `gg-status-trace-${Date.now()}-${Math.random().toString(16).slice(2)}.json`)
+  const record = await commands.run({
+    argv: ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
+    intent: 'Fixture traced status',
+    source: 'background',
+    cwd,
+    env: { GIT_TRACE2_EVENT: tracePath },
+  })
+  expect(record.ok, record.stderr).toBe(true)
+  const scans = traceSumScan(tracePath)
+  fs.rmSync(tracePath, { force: true })
+  return scans
+}
+
 describe('line staging (real Git)', () => {
   it('stages only the selected added line inside a hunk and leaves the rest in the worktree', async () => {
     const { commands, run, repository } = await setup()
@@ -211,6 +232,60 @@ describe('line staging (real Git)', () => {
     // 执行后返回的状态已经反映两个区域。
     expect(staged.state.files.filter((file) => file.path === 'app.txt').map((file) => file.area).sort()).toEqual(['staged', 'unstaged'])
   }, 25_000)
+
+  it('rebuilds a safe cache on the temporary index instead of rescanning clean files', async () => {
+    const { commands, run, repository } = await setup()
+    const cleanCount = 80
+    for (let index = 0; index < cleanCount; index += 1) writeFile(`clean-${String(index).padStart(3, '0')}.txt`, `clean ${index}\n`)
+    const base = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`)
+    writeFile('target.txt', `${base.join('\n')}\n`)
+    writeFile('other.txt', 'alpha\n')
+    await git(run, ['add', '-A'])
+    await git(run, ['commit', '-m', 'chore: seed cache files'])
+
+    const edited = [...base]
+    edited[14] = 'line 15 changed'
+    writeFile('target.txt', `${edited.join('\n')}\n`)
+    // 同样大小、不同内容的无关修改；把 mtime 推后，确保不是同秒 stat 歧义。
+    writeFile('other.txt', 'omega\n')
+    const future = new Date(Date.now() + 5000)
+    fs.utimesSync(path.join(cwd, 'target.txt'), future, future)
+    fs.utimesSync(path.join(cwd, 'other.txt'), future, future)
+    const targetBefore = readBytes('target.txt')
+    const otherBefore = readBytes('other.txt')
+
+    // 暂存前的只读 status 只应检查两个改动文件，而不是全部 82 个。
+    const beforeScans = await tracedStatus(commands, cwd)
+    expect(beforeScans).toBeGreaterThan(0)
+    expect(beforeScans).toBeLessThan(cleanCount)
+
+    const read = await readDiff(repository, 'target.txt')
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+line 15 changed')
+    const staged = await repository.stageHunkLines({ path: 'target.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(staged.ok, staged.reason).toBe(true)
+
+    // 中间不插入任何会写索引的 Git 命令：连续两次只读 status。
+    const firstScans = await tracedStatus(commands, cwd)
+    const secondScans = await tracedStatus(commands, cwd)
+    // 只有 target.txt 与 other.txt 需要重新检查；80 个干净文件不再被扫描。
+    for (const scans of [firstScans, secondScans]) {
+      expect(scans).toBeGreaterThan(0)
+      expect(scans).toBeLessThan(cleanCount)
+      expect(scans).toBeLessThanOrEqual(4)
+    }
+
+    // 同大小无关修改仍可见、未暂存，工作区字节原样。
+    expect(await statusPaths(run)).toContain('other.txt')
+    const otherDiff = await git(run, ['diff', '--', 'other.txt'])
+    expect(otherDiff).toContain('-alpha')
+    expect(otherDiff).toContain('+omega')
+    expect(await git(run, ['diff', '--cached', '--', 'other.txt'])).toBe('')
+    expect(Buffer.compare(otherBefore, readBytes('other.txt'))).toBe(0)
+    // 目标文件的选中行已暂存，剩余改动仍在工作区，字节不变。
+    expect(await git(run, ['diff', '--cached', '--', 'target.txt'])).toContain('+line 15 changed')
+    expect(await git(run, ['diff', '--', 'target.txt'])).toContain('-line 15')
+    expect(Buffer.compare(targetBefore, readBytes('target.txt'))).toBe(0)
+  }, 40_000)
 
   it('stages only the selected deleted line and keeps the other deletion unstaged', async () => {
     const { run, repository } = await setup()

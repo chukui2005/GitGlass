@@ -107,20 +107,18 @@ function inspectIndexBytes(bytes, hashLength) {
 }
 
 /**
- * Git apply 写临时索引时可能刷新无关条目的 stat 缓存，使“旧对象 ID + 新 size/mtime”
- * 看起来像是未修改。把 stat 字段清零并重算校验和，强制 Git 下次按内容重新比较；
- * 条目内容、模式、对象 ID、暂存号和扩展保持原样。
+ * 把所有条目的 stat 缓存清零并重算校验和。随后让 Git 在临时索引上执行
+ * `update-index --refresh`：干净文件会重新写入有效缓存，已修改文件保持失效，
+ * 后续只读 status 只扫描真正有改动的文件。
  * @param {Buffer} bytes
  * @param {number} hashLength
  * @returns {{ ok: boolean, reason: string, bytes: Buffer | null }}
  */
-function invalidateIndexStat(bytes, hashLength) {
+function clearIndexStat(bytes, hashLength) {
   const layout = indexLayout(bytes, hashLength)
   if (!layout) return { ok: false, reason: REASON_INDEX_FORMAT, bytes: null }
   const next = Buffer.from(bytes)
   for (const entry of layout.entries) {
-    // ctime/mtime/dev/ino（前 24 字节）与 uid/gid/size（mode 之后的 12 字节）清零；
-    // mode 位于 24..27，必须保留。
     next.fill(0, entry.start, entry.start + 24)
     next.fill(0, entry.start + 28, entry.start + 40)
   }
@@ -304,7 +302,7 @@ module.exports = {
   INDEX_VERIFY_MAX_BYTES,
   indexEntryKey,
   inspectIndexBytes,
-  invalidateIndexStat,
+  clearIndexStat,
   parseIndexEntries,
   sameIndexEntries,
   onlyTargetChanged,
