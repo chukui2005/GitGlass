@@ -284,7 +284,7 @@ function fakeRepository({ head = SHA_A, target = SHA_B, status = '', unmerged = 
         return record
       }
       if (argv[0] === 'branch') return answer('main\n')
-      if (argv[0] === 'status') return answer(status)
+      if (argv[0] === '--no-optional-locks' && argv[1] === 'status') return answer(status)
       if (argv[0] === 'check-ref-format') return answer('', checkRef)
       if (argv[0] === 'rev-parse') return answer(argv.at(-1) === 'HEAD' ? `${head}\n` : `${target}\n`)
       if (argv[0] === 'ls-files') return answer(unmerged)

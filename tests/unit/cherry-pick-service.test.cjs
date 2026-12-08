@@ -257,7 +257,7 @@ function fakeService(options = {}) {
         ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture branch' })
         : reply({ stdout: world.branch === 'DETACHED HEAD' ? '' : `${world.branch}\n`, outputTruncated: world.branchTruncated === true })
     }
-    if (command === 'status') {
+    if (command === '--no-optional-locks' && args[0] === 'status') {
       return world.statusOk === false
         ? reply({ ok: false, exitCode: 1, stderr: 'fatal: fixture status' })
         : reply({ stdout: world.status, outputTruncated: world.statusTruncated === true })
