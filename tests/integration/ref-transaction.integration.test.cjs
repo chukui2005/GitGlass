@@ -28,14 +28,14 @@ function initRepository({ refFormat = '' } = {}) {
 
 const headLock = () => path.join(cwd, '.git', 'HEAD.lock')
 const branchLock = () => path.join(cwd, '.git', 'refs', 'heads', 'main.lock')
-const transactionRecords = (commands) => commands.history().filter((record) => record.argv.join(' ') === 'git update-ref --stdin')
+const transactionRecords = (commands) => commands.history().filter((record) => record.argv.includes('update-ref') && record.argv.includes('--stdin'))
 
 // 只拦截 update-ref 的 stdout：真实 Git 仍会执行 prepare 并持有引用锁，
 // 服务端因此永远看不到 prepare: ok，超时路径被真实地触发。
 function spawnWithSilentStdout(spawnImpl) {
   return (command, args, options) => {
     const child = spawnImpl(command, args, options)
-    if (args[0] !== 'update-ref') return child
+    if (!args.includes('update-ref')) return child
     child.stdout?.on('data', () => {})
     return {
       stdin: child.stdin,
@@ -68,7 +68,6 @@ describe('HEAD reference transaction (real Git)', () => {
     // 引用事务与普通命令一样进入账本：真实 argv、输出、退出码与审计字段。
     const [record] = transactionRecords(commands)
     expect(record).toMatchObject({
-      argv: ['git', 'update-ref', '--stdin'],
       intent: 'Hold HEAD for index write',
       source: 'background',
       cwd,
@@ -78,6 +77,11 @@ describe('HEAD reference transaction (real Git)', () => {
       exitCode: 0,
       timedOut: false,
     })
+    // 只在这条内部事务上关闭仓库钩子，并显式限制 Git 自己的引用锁等待。
+    expect(record.argv.slice(-2)).toEqual(['update-ref', '--stdin'])
+    expect(record.argv).toContain('core.hooksPath=/dev/null')
+    expect(record.argv).toContain('core.filesRefLockTimeout=1000')
+    expect(record.argv).toContain('core.packedRefsTimeout=1000')
     expect(record.stdout).toContain('start: ok')
     expect(record.stdout).toContain('prepare: ok')
     expect(record.stdout).toContain('abort: ok')
@@ -141,6 +145,56 @@ describe('HEAD reference transaction (real Git)', () => {
     expect(record).toMatchObject({ ok: false, timedOut: true })
     expect(record.stdout).not.toContain('prepare: ok')
     // 失败后外部 Git 仍能正常移动 HEAD。
+    expect(git(['update-ref', 'HEAD', head]).status).toBe(0)
+  }, 20_000)
+
+  it('disables repository hooks only for the internal reference transaction', async () => {
+    const head = initRepository()
+    const marker = path.join(cwd, 'hook-ran.txt')
+    const hook = path.join(cwd, '.git', 'hooks', 'reference-transaction')
+    fs.mkdirSync(path.dirname(hook), { recursive: true })
+    fs.writeFileSync(hook, `#!/bin/sh\necho "$1" >> "${marker.replace(/\\/g, '/')}"\n`)
+    fs.chmodSync(hook, 0o755)
+
+    // 钩子本身有效：普通 update-ref 会运行它。
+    expect(git(['update-ref', 'HEAD', head]).status).toBe(0)
+    expect(fs.readFileSync(marker, 'utf8')).toContain('prepared')
+    fs.rmSync(marker)
+
+    const commands = new GitCommandService()
+    const transaction = await commands.beginHeadTransaction({ cwd, headOid: head, intent: 'Hold HEAD for index write' })
+    expect(transaction.ok).toBe(true)
+    await transaction.release()
+    // 内部 verify → abort 事务不运行仓库钩子，但 prepare: ok 仍正常返回。
+    expect(fs.existsSync(marker)).toBe(false)
+    expect(transactionRecords(commands)[0].stdout).toContain('prepare: ok')
+  }, 20_000)
+
+  it('keeps a prepare: ok that arrives after the deadline diagnostic only', async () => {
+    const head = initRepository()
+    const lock = path.join(cwd, '.git', 'HEAD.lock')
+    fs.writeFileSync(lock, 'external')
+    // 服务端 150ms 到期；Git 自己的锁等待上限 3s，测试在到期后 400ms 释放外部锁，
+    // 于是 prepare 会在超时之后成功并打印迟到的 prepare: ok。
+    const commands = new GitCommandService({ refTransactionTimeoutMs: 150, refLockTimeoutMs: 3_000 })
+    let lockPresentWhenReleased = false
+    const pending = commands.beginHeadTransaction({ cwd, headOid: head, intent: 'Hold HEAD for index write' })
+    const releaseTimer = setTimeout(() => {
+      lockPresentWhenReleased = fs.existsSync(lock)
+      fs.rmSync(lock, { force: true })
+    }, 400)
+    const transaction = await pending
+    clearTimeout(releaseTimer)
+
+    expect(transaction.ok).toBe(false)
+    expect(transaction.code).toBe('timeout')
+    // 外部锁在期限之后仍由测试自己持有，事务没有删除它。
+    expect(lockPresentWhenReleased).toBe(true)
+    const [record] = transactionRecords(commands)
+    expect(record).toMatchObject({ ok: false, timedOut: true })
+    // 迟到的回执只保留在账本里，绝不授予写回资格。
+    expect(record.stdout).toContain('prepare: ok')
+    expect(fs.existsSync(lock)).toBe(false)
     expect(git(['update-ref', 'HEAD', head]).status).toBe(0)
   }, 20_000)
 

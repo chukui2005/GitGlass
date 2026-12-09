@@ -15,7 +15,16 @@ const KILL_GRACE_MS = 2_000
 // 唯一许可。等待这个标记的时间独立于普通命令超时（事务本身只做本地引用加锁）。
 const REF_TRANSACTION_TIMEOUT_MS = 5_000
 const REF_TRANSACTION_RELEASE_GRACE_MS = 2_000
+// Git 自己等待引用锁的显式上限（files 与 packed 两条路径）。它必须小于服务端
+// 等待回执的超时，这样正常情况下 Git 会先自行失败并释放它创建的锁。
+const REF_TRANSACTION_LOCK_TIMEOUT_MS = 1_000
+// 回执行只可能是 `start: ok` / `prepare: ok` / `abort: ok` 这类短文本；
+// 超过这个长度的一律整行丢弃，不能把截断后的后缀当成回执。
+const REF_TRANSACTION_MAX_RECEIPT_BYTES = 4_096
 const REF_TRANSACTION_MARKER = 'prepare: ok'
+// 引用事务是内部命令：只在这一次子进程上禁用仓库钩子（reference-transaction
+// 钩子会在 prepare/abort 时运行），不影响其他任何 Git 命令。
+const REF_TRANSACTION_HOOKS_CONFIG = ['-c', 'core.hooksPath=/dev/null']
 const HEAD_OID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
 // Cheap pre-check: most output has neither a URL nor a token parameter, and
@@ -122,6 +131,8 @@ class GitCommandService {
     killGraceMs = KILL_GRACE_MS,
     setTimer = setTimeout,
     clearTimer = clearTimeout,
+    refTransactionTimeoutMs = REF_TRANSACTION_TIMEOUT_MS,
+    refLockTimeoutMs = REF_TRANSACTION_LOCK_TIMEOUT_MS,
   } = {}) {
     this.spawnImpl = spawnImpl
     this.existsSync = existsSync
@@ -134,6 +145,8 @@ class GitCommandService {
     this.killGraceMs = killGraceMs
     this.setTimer = setTimer
     this.clearTimer = clearTimer
+    this.refTransactionTimeoutMs = refTransactionTimeoutMs
+    this.refLockTimeoutMs = refLockTimeoutMs
   }
 
   createOperationId() { return this.idFactory() }
@@ -325,9 +338,9 @@ class GitCommandService {
    * 记录在进程结束时写入账本（argv、stdout、stderr、退出码、耗时），与普通命令
    * 一样经过脱敏并有条数上限；`prepare: ok` 必须来自这条子进程自己的 stdout。
    *
-   * @param {{ cwd: string, headOid: string, intent: string, source?: string, target?: string, hunk?: string, timeoutMs?: number, operationId?: string | null }} input
+   * @param {{ cwd: string, headOid: string, intent: string, source?: string, target?: string, hunk?: string, timeoutMs?: number, lockTimeoutMs?: number, operationId?: string | null }} input
    */
-  async beginHeadTransaction({ cwd, headOid, intent, source = 'background', target = '', hunk = '', timeoutMs = REF_TRANSACTION_TIMEOUT_MS, operationId = null }) {
+  async beginHeadTransaction({ cwd, headOid, intent, source = 'background', target = '', hunk = '', timeoutMs = this.refTransactionTimeoutMs, lockTimeoutMs = this.refLockTimeoutMs, operationId = null }) {
     const noRelease = async () => null
     if (typeof headOid !== 'string' || !HEAD_OID_PATTERN.test(headOid)) {
       return { ok: false, code: 'invalid-head', reason: '无法确认当前 HEAD。', release: noRelease }
@@ -335,10 +348,18 @@ class GitCommandService {
     if (!cwd || !this.existsSync(cwd)) {
       return { ok: false, code: 'lock-failed', reason: '仓库不可访问。', release: noRelease }
     }
-    const command = displayGitCommand(['update-ref', '--stdin'])
+    // 只给这条内部事务关闭仓库钩子，并给 Git 自己的引用锁等待一个明确上限；
+    // 这两项不会出现在其他 Git 命令上。
+    const transactionArgv = [
+      ...REF_TRANSACTION_HOOKS_CONFIG,
+      '-c', `core.filesRefLockTimeout=${lockTimeoutMs}`,
+      '-c', `core.packedRefsTimeout=${lockTimeoutMs}`,
+      'update-ref', '--stdin',
+    ]
+    const command = displayGitCommand(transactionArgv)
     const record = {
       id: this.idFactory(), operationId: operationId || this.createOperationId(), intent, source,
-      argv: ['git', 'update-ref', '--stdin'], displayCommand: command, command,
+      argv: ['git', ...transactionArgv], displayCommand: command, command,
       cwd, ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: null,
       stdout: '', stderr: '', exitCode: null, ok: false, outputTruncated: false, timedOut: false,
     }
@@ -346,6 +367,7 @@ class GitCommandService {
     let stdoutRaw = ''
     let stderrRaw = ''
     let pendingLine = ''
+    let discardingLine = false
     let stdoutTruncated = false
     let exitCode = null
     let timedOut = false
@@ -377,7 +399,7 @@ class GitCommandService {
 
     let child
     try {
-      child = this.spawnImpl('git', ['update-ref', '--stdin'], {
+      child = this.spawnImpl('git', transactionArgv, {
         cwd,
         shell: false,
         windowsHide: true,
@@ -409,21 +431,37 @@ class GitCommandService {
     child.stdout?.on('data', (data) => {
       const text = String(data)
       if (stdoutRaw.length < maxOutput) stdoutRaw += text.slice(0, maxOutput - stdoutRaw.length)
-      // 只把完整的行当作许可：`prepare: ok` 被拆到两个 chunk 里时不会误判。
-      pendingLine += text
-      if (pendingLine.length > 2 * maxOutput) {
-        stdoutTruncated = true
-        pendingLine = pendingLine.slice(-maxOutput)
+      let chunk = text
+      // 上一段已经判定为超长行：丢掉直到下一个换行为止，绝不从中间续接。
+      if (discardingLine) {
+        const newline = chunk.indexOf('\n')
+        if (newline < 0) return
+        discardingLine = false
+        chunk = chunk.slice(newline + 1)
       }
+      pendingLine += chunk
+      // 只把完整的行当作许可：`prepare: ok` 被拆到两个 chunk 里时不会误判。
       let newline
-      while (!readySettled && (newline = pendingLine.indexOf('\n')) >= 0) {
+      while ((newline = pendingLine.indexOf('\n')) >= 0) {
         const line = pendingLine.slice(0, newline).replace(/\r$/, '')
         pendingLine = pendingLine.slice(newline + 1)
+        if (line.length > REF_TRANSACTION_MAX_RECEIPT_BYTES) {
+          stdoutTruncated = true
+          continue
+        }
+        // 超时后迟到的回执只保留在账本里用于诊断，不再授予写回资格。
+        if (readySettled || timedOut) continue
         if (line !== REF_TRANSACTION_MARKER) continue
         prepared = true
         readySettled = true
         if (timer) { this.clearTimer(timer); timer = null }
         settleReady({ ok: true, code: 'prepared', reason: '', release, isHeld: () => prepared && !released && exitCode === null })
+      }
+      // 未结束的行本身已经超长：整行丢弃到下一个换行，避免剪掉行首后把后缀当回执。
+      if (pendingLine.length > REF_TRANSACTION_MAX_RECEIPT_BYTES) {
+        stdoutTruncated = true
+        pendingLine = ''
+        discardingLine = true
       }
     })
     child.stderr?.on('data', (data) => {
@@ -456,6 +494,8 @@ class GitCommandService {
 
     timer = this.setTimer(async () => {
       if (prepared || readySettled) return
+      // 超时一旦触发就立即失去写回资格：此后即使收到完整的 prepare: ok，
+      // 也只保留在账本 stdout 里用于诊断，不会再授予写回。
       timedOut = true
       // 超时也先尝试 abort：Git 若还在，会清理它自己创建的锁；不响应再强杀。
       try { child.stdin?.write?.('abort\n') } catch { /* 已退出 */ }
@@ -491,4 +531,5 @@ module.exports = {
   NETWORK_TIMEOUT_MS,
   DEFAULT_MAX_OUTPUT_BYTES,
   REF_TRANSACTION_TIMEOUT_MS,
+  REF_TRANSACTION_LOCK_TIMEOUT_MS,
 }

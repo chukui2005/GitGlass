@@ -151,7 +151,7 @@ const referenceLocks = (directory) => ({
 function spawnWithSilentStdout(spawnImpl) {
   return (command, args, options) => {
     const child = spawnImpl(command, args, options)
-    if (args[0] !== 'update-ref') return child
+    if (!args.includes('update-ref')) return child
     child.stdout?.on('data', () => {})
     return {
       stdin: child.stdin,
@@ -162,6 +162,24 @@ function spawnWithSilentStdout(spawnImpl) {
       get exitCode() { return child.exitCode },
       get signalCode() { return child.signalCode },
     }
+  }
+}
+
+// 在引用事务真正开始后 400ms 才释放外部锁：150ms 的服务端超时必然先触发，
+// Git 在锁释放之后才 prepare 成功，因此会产生一个迟到的 prepare: ok。
+class LateLockCommands extends GitCommandService {
+  constructor(options) {
+    super(options)
+    this.releaseLock = null
+  }
+  beginHeadTransaction(input) {
+    const pending = super.beginHeadTransaction(input)
+    if (this.releaseLock) {
+      const release = this.releaseLock
+      this.releaseLock = null
+      setTimeout(release, 400)
+    }
+    return pending
   }
 }
 
@@ -919,7 +937,7 @@ describe('line unstaging (real Git)', () => {
   }, 30_000)
 
   it('times out waiting for prepare: ok without touching the index and releases its locks', async () => {
-    const commands = new GitCommandService({ spawnImpl: spawnWithSilentStdout(spawn) })
+    const commands = new GitCommandService({ spawnImpl: spawnWithSilentStdout(spawn), refTransactionTimeoutMs: 300 })
     const { run, repository } = await setup({ commands })
     const base = lines(30)
     const staged = [...base]
@@ -942,6 +960,45 @@ describe('line unstaging (real Git)', () => {
     const head = (await git(run, ['rev-parse', 'HEAD'])).trim()
     expect((await run(['update-ref', 'HEAD', head])).ok).toBe(true)
   }, 40_000)
+
+  it('loses the write after a timeout even when prepare: ok arrives late', async () => {
+    // 服务端 150ms 到期；Git 的引用锁等待上限 3s。事务开始 400ms 后测试释放
+    // 外部锁，Git 随后会 prepare 成功并打印迟到的 prepare: ok——它只能用于诊断。
+    const commands = new LateLockCommands({ refTransactionTimeoutMs: 150, refLockTimeoutMs: 3_000 })
+    const { run, repository } = await setup({ commands })
+    const base = lines(30)
+    const staged = [...base]
+    staged[10] = 'line 11 staged'
+    await seedStaged(run, 'app.txt', `${base.join('\n')}\n`, `${staged.join('\n')}\n`)
+    const read = await readDiff(repository)
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+line 11 staged')
+    const indexPath = path.join(cwd, '.git', 'index')
+    const indexBytes = fs.readFileSync(indexPath)
+    const lockPath = path.join(cwd, '.git', 'HEAD.lock')
+    fs.writeFileSync(lockPath, 'external-lock')
+    let lockPresentWhenReleased = false
+    commands.releaseLock = () => {
+      lockPresentWhenReleased = fs.existsSync(lockPath)
+      fs.rmSync(lockPath, { force: true })
+    }
+
+    const failed = await repository.unstageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(failed.ok).toBe(false)
+    expect(failed.reason).toContain('等待 HEAD 引用锁超时')
+    // 真实索引逐字节不变，已暂存内容仍在。
+    expect(lockPresentWhenReleased).toBe(true)
+    expect(Buffer.compare(indexBytes, fs.readFileSync(indexPath))).toBe(0)
+    expect(await git(run, ['show', ':app.txt'])).toBe(`${staged.join('\n')}\n`)
+    // 账本只有失败结果：没有成功的取消暂存；事务记录失败但保留迟到的回执作诊断。
+    expect(commands.history().filter((record) => record.intent === 'Unstage diff lines' && record.ok)).toHaveLength(0)
+    const transaction = commands.history().find((record) => record.intent === 'Hold HEAD for index write')
+    expect(transaction).toMatchObject({ ok: false, timedOut: true })
+    expect(transaction.stdout).toContain('prepare: ok')
+    // 测试删除了自己的外部锁；之后外部 Git 仍可移动 HEAD。
+    expect(fs.existsSync(lockPath)).toBe(false)
+    const head = (await git(run, ['rev-parse', 'HEAD'])).trim()
+    expect((await run(['update-ref', 'HEAD', head])).ok).toBe(true)
+  }, 30_000)
 
   it('holds the HEAD reference transaction in a reftable repository', async () => {
     const { commands, run, repository } = await setup({ refFormat: 'reftable' })
