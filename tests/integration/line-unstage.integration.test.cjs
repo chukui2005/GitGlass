@@ -95,6 +95,47 @@ class HookedAfterTemporaryApply extends GitCommandService {
   }
 }
 
+// 在「索引路径解析」返回后触发：这是 A 的请求最容易落到 B 的时间点——
+// 补丁与快照已经来自 A，但后续读取还没有开始。
+class HookedAfterIndexPathRead extends GitCommandService {
+  constructor() {
+    super()
+    this.hook = null
+  }
+  async execute(request) {
+    const result = await super.execute(request)
+    if (request.intent === 'Resolve Git index path' && this.hook) {
+      const hook = this.hook
+      this.hook = null
+      await hook()
+    }
+    return result
+  }
+}
+
+async function hashBlob(commands, directory, text) {
+  const record = await commands.run({ argv: ['hash-object', '-w', '--stdin'], intent: 'Fixture blob', source: 'background', cwd: directory, input: text })
+  expect(record.ok, record.stderr).toBe(true)
+  return record.stdout.trim()
+}
+
+async function cloneRepository(run, source, target) {
+  fs.mkdirSync(target, { recursive: true })
+  await git(run, ['clone', '-q', source, target])
+  const cloned = new GitCommandService()
+  const clonedRun = (argv) => cloned.run({ argv, intent: 'Fixture', source: 'background', cwd: target })
+  for (const argv of [['config', 'user.name', 'Line Unstage Clone'], ['config', 'user.email', 'line-unstage-clone@test.local']]) {
+    expect((await clonedRun(argv)).ok, argv.join(' ')).toBe(true)
+  }
+  return { commands: cloned, run: clonedRun }
+}
+
+const referenceLocks = (directory) => ({
+  head: fs.existsSync(path.join(directory, '.git', 'HEAD.lock')),
+  branch: fs.existsSync(path.join(directory, '.git', 'refs', 'heads', 'main.lock')),
+  index: fs.existsSync(path.join(directory, '.git', 'index.lock')),
+})
+
 describe('line unstaging (real Git)', () => {
   it('unstages only the selected addition and keeps the rest of the staged change', async () => {
     const { commands, run, repository } = await setup()
@@ -138,6 +179,10 @@ describe('line unstaging (real Git)', () => {
     expect(Buffer.compare(before, readBytes('app.txt'))).toBe(0)
     expect(result.state.files.filter((file) => file.path === 'app.txt').map((file) => file.area).sort()).toEqual(['staged', 'unstaged'])
     expect(unstagedCalls(commands).filter((record) => record.ok)).toHaveLength(1)
+    // 写回完成后引用锁与索引锁都已释放：外部 Git 可以继续移动 HEAD。
+    expect(referenceLocks(cwd)).toEqual({ head: false, branch: false, index: false })
+    const headNow = (await git(run, ['rev-parse', 'HEAD'])).trim()
+    expect((await run(['update-ref', 'HEAD', headNow])).ok).toBe(true)
   }, 25_000)
 
   it('unstages only the selected deletion and restores adjacent content otherwise untouched', async () => {
@@ -371,7 +416,7 @@ describe('line unstaging (real Git)', () => {
     const read = await readDiff(repository)
     const selected = bodyIndexes(read.stdout, 0, (line) => line === '+line 31 staged')
     // 只移动 HEAD（树不变、索引不动）：新提交指向与旧 HEAD 相同的树，
-    // 因此已暂存 Diff 仍是同一份；只有 HEAD 复核能发现这次变化。
+    // 因此已暂存 Diff 仍是同一份；只有引用事务里的 `verify HEAD` 能发现这次变化。
     let indexBeforeCommit
     commands.hook = async () => {
       indexBeforeCommit = fs.readFileSync(path.join(cwd, '.git', 'index'))
@@ -388,7 +433,150 @@ describe('line unstaging (real Git)', () => {
     expect(Buffer.compare(indexBeforeCommit, fs.readFileSync(path.join(cwd, '.git', 'index')))).toBe(0)
     expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toContain('+line 31 staged')
     expect(commands.history().filter((record) => record.intent === 'Unstage diff lines' && record.ok)).toHaveLength(0)
+    // 失败路径不留下任何锁，外部 Git 仍可移动 HEAD。
+    expect(referenceLocks(cwd)).toEqual({ head: false, branch: false, index: false })
+    const movedHead = (await git(run, ['rev-parse', 'HEAD'])).trim()
+    expect((await run(['update-ref', 'HEAD', movedHead])).ok).toBe(true)
   }, 30_000)
+
+  it('binds the staged snapshot to the HEAD that produced it, even for a same-tree commit', async () => {
+    const { run, repository } = await setup()
+    const base = lines(30)
+    const staged = [...base]
+    staged[10] = 'line 11 staged'
+    await seedStaged(run, 'app.txt', `${base.join('\n')}\n`, `${staged.join('\n')}\n`)
+    const read = await readDiff(repository)
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+line 11 staged')
+    const indexBytesBefore = fs.readFileSync(path.join(cwd, '.git', 'index'))
+    const worktreeBefore = readBytes('app.txt')
+    const diffBefore = await git(run, ['diff', '--cached', '--', 'app.txt'])
+
+    // 同树新提交：已暂存 Diff 的字节一模一样，只有 HEAD 的对象 ID 变了。
+    const tree = (await git(run, ['rev-parse', 'HEAD^{tree}'])).trim()
+    const moved = (await git(run, ['commit-tree', tree, '-p', 'HEAD', '-m', 'same tree commit'])).trim()
+    await git(run, ['update-ref', 'HEAD', moved])
+    expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe(diffBefore)
+
+    const failed = await repository.unstageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(failed.ok).toBe(false)
+    expect(failed.reason).toContain('Diff 已过期')
+    expect(failed.record).toMatchObject({ rejected: true, intent: 'Unstage diff lines' })
+    expect(Buffer.compare(indexBytesBefore, fs.readFileSync(path.join(cwd, '.git', 'index')))).toBe(0)
+    expect(Buffer.compare(worktreeBefore, readBytes('app.txt'))).toBe(0)
+    expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe(diffBefore)
+  }, 25_000)
+
+  it('rejects a repository switch after the index path is resolved and leaves both clones untouched', async () => {
+    const commands = new HookedAfterIndexPathRead()
+    const { run, repository, useRepository } = await setup({ commands })
+    const base = lines(30)
+    const staged = [...base]
+    staged[10] = 'line 11 staged'
+    await seedStaged(run, 'app.txt', `${base.join('\n')}\n`, `${staged.join('\n')}\n`)
+
+    // B 是 A 的克隆，再暂存完全相同的内容：两个索引与工作区逐字节一致。
+    secondCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-line-unstage-clone-'))
+    const other = await cloneRepository(run, cwd, secondCwd)
+    writeFile('app.txt', `${staged.join('\n')}\n`, secondCwd)
+    await git(other.run, ['add', '--', 'app.txt'])
+
+    const read = await readDiff(repository)
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+line 11 staged')
+    const aIndex = fs.readFileSync(path.join(cwd, '.git', 'index'))
+    const bIndex = fs.readFileSync(path.join(secondCwd, '.git', 'index'))
+    const aWorktree = readBytes('app.txt')
+    const bWorktree = readBytes('app.txt', secondCwd)
+    // 两个索引的 stat 缓存不同（克隆与工作区写入时间不同），但暂存内容完全相同。
+    expect((await git(run, ['rev-parse', ':app.txt'])).trim()).toBe((await git(other.run, ['rev-parse', ':app.txt'])).trim())
+    expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe(await git(other.run, ['diff', '--cached', '--', 'app.txt']))
+
+    commands.hook = async () => { useRepository(secondCwd) }
+    const failed = await repository.unstageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(failed.ok).toBe(false)
+    expect(failed.reason).toContain('仓库在操作期间发生了切换')
+    expect(failed.record.cwd).toBe(cwd)
+    // 两个克隆的索引、工作区和锁状态都不变。
+    expect(Buffer.compare(aIndex, fs.readFileSync(path.join(cwd, '.git', 'index')))).toBe(0)
+    expect(Buffer.compare(bIndex, fs.readFileSync(path.join(secondCwd, '.git', 'index')))).toBe(0)
+    expect(Buffer.compare(aWorktree, readBytes('app.txt'))).toBe(0)
+    expect(Buffer.compare(bWorktree, readBytes('app.txt', secondCwd))).toBe(0)
+    expect(referenceLocks(cwd)).toEqual({ head: false, branch: false, index: false })
+    expect(referenceLocks(secondCwd)).toEqual({ head: false, branch: false, index: false })
+    // 两个仓库的已暂存内容仍是操作前的那一份。
+    expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toContain('+line 11 staged')
+    expect(await git(other.run, ['diff', '--cached', '--', 'app.txt'])).toContain('+line 11 staged')
+  }, 30_000)
+
+  it('refuses line operations on a staged symlink while whole-hunk unstaging still works', async () => {
+    const { commands, run, repository } = await setup()
+    const blobOne = await hashBlob(commands, cwd, 'target1')
+    await git(run, ['update-index', '--add', '--cacheinfo', '120000', blobOne, 'link'])
+    await git(run, ['commit', '-m', 'chore: add symlink'])
+    const blobTwo = await hashBlob(commands, cwd, 'target2')
+    await git(run, ['update-index', '--cacheinfo', '120000', blobTwo, 'link'])
+    expect(await git(run, ['status', '--porcelain=v1', '--', 'link'])).toBe('MD link\n')
+
+    const read = await readDiff(repository, 'link')
+    expect(read.hunkSupport.ok, read.hunkSupport.reason).toBe(true)
+    expect(read.lineSupport.ok).toBe(false)
+    expect(read.lineSupport.reason).toContain('符号链接')
+    const indexBytesBefore = fs.readFileSync(path.join(cwd, '.git', 'index'))
+
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+target2')
+    expect(selected).toHaveLength(1)
+    const refused = await repository.unstageHunkLines({ path: 'link', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(refused.ok).toBe(false)
+    expect(refused.reason).toContain('符号链接')
+    expect(refused.record).toMatchObject({ rejected: true, intent: 'Unstage diff lines', target: 'link' })
+    expect(Buffer.compare(indexBytesBefore, fs.readFileSync(path.join(cwd, '.git', 'index')))).toBe(0)
+    // 整块入口保持不变：仍然可以把这一块整体撤回。
+    const whole = await repository.unstageHunk({ path: 'link', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0] })
+    expect(whole.ok, whole.reason).toBe(true)
+    expect((await git(run, ['rev-parse', ':link'])).trim()).toBe(blobOne)
+  }, 30_000)
+
+  it('preserves an assume-unchanged flag on an unrelated file', async () => {
+    const { run, repository } = await setup()
+    writeFile('app.txt', 'one\ntwo\nthree\n')
+    writeFile('other.txt', 'other\n')
+    await git(run, ['add', '--', '.'])
+    await git(run, ['commit', '-m', 'chore: seed flagged file'])
+    await git(run, ['update-index', '--assume-unchanged', '--', 'other.txt'])
+    writeFile('other.txt', 'other changed\n')
+    const otherBytes = readBytes('other.txt')
+    writeFile('app.txt', 'one\nTWO\nthree\n')
+    await git(run, ['add', '--', 'app.txt'])
+
+    const read = await readDiff(repository, 'app.txt')
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+TWO')
+    const result = await repository.unstageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(result.ok, result.reason).toBe(true)
+    // 无关条目的标志与工作区字节都不受索引替换影响。
+    expect(await git(run, ['ls-files', '-v', '--', 'other.txt'])).toMatch(/^h /)
+    expect(await git(run, ['status', '--porcelain=v1', '--', 'other.txt'])).toBe('')
+    expect(Buffer.compare(otherBytes, readBytes('other.txt'))).toBe(0)
+    expect(await git(run, ['show', ':app.txt'])).toBe('one\nthree\n')
+  }, 30_000)
+
+  // 共享命令服务按块解码 stdout：一个跨 64 KiB 读取边界的 UTF-8 字符会被替换成
+  // U+FFFD，按行操作因此在解析/校验阶段拒绝一次本该成功的取消暂存。修复在 Blame
+  // 分支的共享命令服务里；汇合后把这条用例转为通过即可验证。
+  it.skip('round-trips a large UTF-8 diff whose multibyte characters cross the read chunk boundary', async () => {
+    const { run, repository } = await setup()
+    const base = ['short line', '中'.repeat(40_000), 'tail line']
+    await seedStaged(run, 'utf8.txt', `${base.join('\n')}\n`, `${base.join('\n')}\n`)
+    const edited = [...base]
+    edited[1] = '中'.repeat(39_999) + '文'
+    writeFile('utf8.txt', `${edited.join('\n')}\n`)
+    await git(run, ['add', '--', 'utf8.txt'])
+    const read = await readDiff(repository, 'utf8.txt')
+    expect(read.stdout).not.toContain('\uFFFD')
+    const selected = bodyIndexes(read.stdout, 0, (line) => line.startsWith('+中'))
+    expect(selected).toHaveLength(1)
+    const result = await repository.unstageHunkLines({ path: 'utf8.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(result.ok, result.reason).toBe(true)
+    expect(await git(run, ['show', ':utf8.txt'])).toBe(`${base.join('\n')}\n`)
+  }, 40_000)
 
   it('refuses an index content or flag change between the diff read and the write', async () => {
     const commands = new HookedAfterTemporaryApply()

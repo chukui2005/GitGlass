@@ -7,7 +7,7 @@
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderApp } from '../support/render-app.mjs'
-import { fileFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
+import { fileFixture, ledgerRecordFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
 import { setActiveLanguage } from '../../src/i18n.js'
 
 const TWO_HUNK_DIFF = [
@@ -51,6 +51,7 @@ function stagedDiff(overrides = {}) {
     path: 'docs/guide.md',
     snapshot: 'c'.repeat(64),
     hunkSupport: { ok: true, reason: '', hunks: GUIDE_HUNKS },
+    lineSupport: { ok: true, reason: '' },
     ...overrides,
   }
 }
@@ -66,6 +67,7 @@ function getDiff(file) {
         path: 'app.js',
         snapshot: 'd'.repeat(64),
         hunkSupport: { ok: true, reason: '', hunks: GUIDE_HUNKS },
+        lineSupport: { ok: true, reason: '' },
       }
 }
 
@@ -218,6 +220,19 @@ describe('line unstaging in the workbench (rendered)', () => {
     expect(screen.queryByRole('button', { name: /^取消暂存所选/ })).toBeNull()
   })
 
+  it('keeps whole-hunk unstaging for a staged symlink but hides the line entry', async () => {
+    const { user } = await renderWorkspace({
+      getDiff: async () =>
+        stagedDiff({
+          lineSupport: { ok: false, reason: '符号链接不支持按行操作。请使用整块或整文件操作。' },
+        }),
+    })
+    await user.click(screen.getByRole('button', { name: '选择文件 docs/guide.md' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /^取消暂存此块：/ })).toHaveLength(2))
+    expect(screen.queryByRole('button', { name: /^按行选择此块：/ })).toBeNull()
+    expect(screen.queryByText('按行选择')).toBeNull()
+  })
+
   it('shows the real index-transaction failure instead of pretending the lines were unstaged', async () => {
     const failure = vi.fn(async () => ({
       ok: false,
@@ -290,5 +305,44 @@ describe('line unstaging in the workbench (rendered)', () => {
     await user.click(screen.getByRole('button', { name: 'Unstage 1 selected line' }))
     await waitFor(() => expect(screen.getByText('Unstaged the selected line.')).toBeInTheDocument())
     view.unmount()
+  })
+})
+
+const FAILURE_NOTE = '索引事务未完成，真实索引未改动'
+
+describe('line unstaging ledger labels (rendered)', () => {
+  beforeEach(() => setActiveLanguage('zh-CN'))
+
+  it('names the unstaging intent and its failure in the user ledger', async () => {
+    const record = ledgerRecordFixture({
+      id: 'tx-unstage-failure',
+      operationId: 'tx-unstage-failure',
+      source: 'user',
+      intent: 'Unstage diff lines',
+      displayNote: FAILURE_NOTE,
+      displayCommand: '',
+      command: '',
+      argv: [],
+      target: 'docs/guide.md',
+      hunk: '@@ -1,6 +1,6 @@',
+      ok: false,
+      exitCode: null,
+      failed: true,
+      stdout: '',
+      stderr: '',
+    })
+    const view = renderApp({
+      getState: async () => repositoryState({ files: [STAGED] }),
+      getLedger: async () => [record],
+      getRecentRepositories: async () => [],
+      getDiff: async () => stagedDiff(),
+    })
+    const user = userEvent.setup()
+    await waitFor(() => expect(view.container.querySelector('.app-shell')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: '命令账本' }))
+    // 账本标签与失败状态都按「取消暂存所选行」说话，不再退回泛化的「用户执行」。
+    await waitFor(() => expect(screen.getAllByText('取消暂存所选行').length).toBeGreaterThan(0))
+    expect(screen.getAllByText(FAILURE_NOTE).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('失败').length).toBeGreaterThan(0)
   })
 })

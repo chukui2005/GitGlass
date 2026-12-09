@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { countBySource, filterLedgerRecords, formatLedgerOutput, glanceSummary, groupBackgroundRecords, intentLabel, ledgerGlanceRecord, recordDurationLabel, recordStatusLabel, recordTypeLabel, reuseUnchangedRecords } from '../../src/workbench-ledger.js'
+import { setActiveLanguage } from '../../src/i18n.js'
 
 // 用 String.fromCharCode 构造控制字符，避免测试源码里出现不可见字符。
 const RS = String.fromCharCode(30) // 0x1e 记录分隔符
@@ -59,6 +60,22 @@ describe('Workbench ledger presentation', () => {
     expect(intentLabel({ intent: 'Verify historical file', source: 'background' })).toBe('校验历史文件版本')
     expect(intentLabel({ intent: 'Read historical file header', source: 'background' })).toBe('读取历史文件内容')
     expect(intentLabel({ intent: 'Read file blame', source: 'background' })).toBe('读取逐行历史')
+  })
+
+  it('labels both line operations in Chinese and English, including failures', () => {
+    expect(intentLabel({ intent: 'Stage diff lines', source: 'user' })).toBe('暂存所选行')
+    expect(intentLabel({ intent: 'Unstage diff lines', source: 'user' })).toBe('取消暂存所选行')
+    // 失败记录用的是同一条意图：方向不能因为失败就退回「用户执行」。
+    expect(intentLabel({ intent: 'Unstage diff lines', source: 'user', ok: false })).toBe('取消暂存所选行')
+    expect(recordStatusLabel({ ok: false, stderr: 'fatal' })).toBe('失败')
+    setActiveLanguage('en-US')
+    try {
+      expect(intentLabel({ intent: 'Stage diff lines', source: 'user' })).toBe('Stage diff lines')
+      expect(intentLabel({ intent: 'Unstage diff lines', source: 'user' })).toBe('Unstage diff lines')
+      expect(intentLabel({ intent: 'Unstage diff lines', source: 'user', ok: false })).toBe('Unstage diff lines')
+    } finally {
+      setActiveLanguage('zh-CN')
+    }
   })
 
   it('puts the newest user action in the collapsed summary regardless of the panel filter', () => {

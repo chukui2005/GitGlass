@@ -1,4 +1,4 @@
-const { PATCH_ARGV, REASON_STALE_SNAPSHOT, MAX_SELECTED_LINES, hunkDiffArgs, hunkApplyArgs, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks } = require('../../electron/patch-hunks.cjs')
+const { PATCH_ARGV, REASON_STALE_SNAPSHOT, MAX_SELECTED_LINES, hunkDiffArgs, hunkApplyArgs, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, lineSupportReason } = require('../../electron/patch-hunks.cjs')
 const { normalizeHunkLocator, normalizeHunkLineLocator, normalizeHunkLines, diffIndexOldHash, diffIndexNewHash, isRepositoryRelativePath } = require('../../electron/repository-service.cjs')
 
 // 两处相距足够远的改动 → 两个独立的 Diff 块（与真实 git diff 的输出形状一致）。
@@ -63,6 +63,17 @@ describe('diff snapshot identity', () => {
     expect(diffSnapshot({ ...base, area: 'staged' })).not.toBe(id)
     expect(diffSnapshot({ ...base, filePath: 'b.txt' })).not.toBe(id)
     expect(diffSnapshot({ ...base, raw: `${twoHunkDiff}\n` })).not.toBe(id)
+  })
+
+  it('binds a staged snapshot to the HEAD commit that produced the diff', () => {
+    // 同树新提交的 Diff 字节完全一样，只有 HEAD 对象 ID 不同；快照必须因此变化，
+    // 否则旧选择会被应用到另一次提交基线上。
+    const staged = { ...base, area: 'staged' }
+    const first = diffSnapshot({ ...staged, head: 'a'.repeat(40) })
+    expect(diffSnapshot({ ...staged, head: 'a'.repeat(40) })).toBe(first)
+    expect(diffSnapshot({ ...staged, head: 'b'.repeat(40) })).not.toBe(first)
+    // 未暂存区域不带 HEAD：默认值与显式空串一致。
+    expect(diffSnapshot(base)).toBe(diffSnapshot({ ...base, head: '' }))
   })
 })
 
@@ -329,6 +340,17 @@ describe('diff index old hash', () => {
     expect(diffIndexOldHash(['index 1111111..2222222 100644', 'x'])).toBe('1111111')
     expect(diffIndexOldHash(['diff --git a/f b/f'])).toBe('')
     expect(diffIndexOldHash(null)).toBe('')
+  })
+})
+
+describe('line entry file types', () => {
+  it('allows only regular files and names the reason for everything else', () => {
+    expect(lineSupportReason('100644')).toBe('')
+    expect(lineSupportReason('100755')).toBe('')
+    expect(lineSupportReason('120000')).toContain('符号链接')
+    // 子模块（gitlink）也不是文本文件。
+    expect(lineSupportReason('160000')).toContain('只有普通文件')
+    expect(lineSupportReason('')).toContain('无法确认')
   })
 })
 

@@ -42,6 +42,7 @@ function workspaceStub(overrides = {}) {
       path: file?.path || 'src/main.jsx',
       snapshot: SNAPSHOT,
       hunkSupport: { ok: true, hunks: [{ index: 0, newStart: 1, newLines: 2 }] },
+      lineSupport: { ok: true, reason: '' },
       stdout: unifiedDiff(file?.path || 'src/main.jsx'),
     }),
     openInEditor: vi.fn(async (request) => ({
@@ -321,6 +322,7 @@ describe('editor settings and open-in-editor (rendered)', () => {
         path: file?.path || 'big.js',
         snapshot: SNAPSHOT,
         hunkSupport: { ok: true, hunks: [{ index: 0, newStart: 1, newLines: 600 }] },
+        lineSupport: { ok: true, reason: '' },
         stdout: bigDiff,
       }),
       getEditor: async () => editorState({ kind: 'vscode', path: '' }),

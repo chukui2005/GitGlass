@@ -761,7 +761,8 @@ export function App() {
       setDiff(result.stdout);
       setDiffMessage("");
     }
-    // 只有读取成功、且主进程下发了块清单时才允许按块操作。
+    // 只有读取成功、且主进程下发了块清单时才允许按块操作；按行入口另有
+    // lineSupport（符号链接等普通文件以外的类型在界面上直接不提供）。
     setDiffHunks(
       result.ok && result.snapshot
         ? {
@@ -769,6 +770,7 @@ export function App() {
             path: result.path || file.path,
             snapshot: result.snapshot,
             support: result.hunkSupport || { ok: false, reason: "", hunks: [] },
+            lineSupport: result.lineSupport || { ok: false, reason: result.hunkSupport?.reason || "" },
           }
         : null,
     );
@@ -1293,10 +1295,10 @@ export function App() {
         }
       : null;
   // 按行选择对两个区域都开放：未暂存区域表达「暂存所选行」，已暂存区域表达
-  // 「取消暂存所选行」。两者都要求主进程确认过这个 Diff 可以按行操作，
-  // 选择必须来自当前 Diff 的快照。
+  // 「取消暂存所选行」。两者都要求主进程确认过这个块可以按行操作，并且目标是
+  // 普通文件（符号链接只保留整块/整文件入口）；选择必须来自当前 Diff 的快照。
   const lineActions =
-    hunkActions && diffHunks?.support?.ok
+    hunkActions && diffHunks?.support?.ok && diffHunks?.lineSupport?.ok
       ? {
           direction: diffHunks.area === "staged" ? "unstage" : "stage",
           selection:

@@ -2,8 +2,9 @@ const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog
 const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs')
 const { BLAME_MAX_FILE_BYTES, BLAME_MAX_LINES, BLAME_MAX_OUTPUT_BYTES, countBlameLines, parseBlameObjectInfo, parseBlamePorcelain } = require('./git-blame.cjs')
 const { NETWORK_TIMEOUT_MS } = require('./git-command-service.cjs')
-const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, lineSelectionReasons, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
+const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, lineSelectionReasons, lineSupportReason, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
 const { indexEntryKey, inspectIndexBytes, clearIndexStat, sameIndexEntries, onlyTargetChanged, readIndexEntries, readIndexBlob, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
+const { acquireHeadLock } = require('./ref-lock.cjs')
 // 地址策略与占位符脱敏只有一份实现：远程 URL 与克隆地址用同一条白名单和同一套拦截。
 const { classifyCloneSource, redactCloneSource, redactCloneOutput } = require('./repository-cloner.cjs')
 const fs = require('node:fs')
@@ -192,6 +193,9 @@ const REASON_INDEX_LOCATION = '所选行未命中预期位置，已取消这次�
 const REASON_INDEX_CHANGED_UNSTAGE = '索引在操作期间发生了变化，已取消这次按行取消暂存；外部改动保持不变。请刷新后重试。'
 const REASON_INDEX_LOCATION_UNSTAGE = '所选行未命中预期位置，已取消这次按行取消暂存；真实索引未改动。请刷新后重试。'
 const REASON_HEAD_CHANGED = 'HEAD 在操作期间发生了变化，已取消这次按行取消暂存；真实索引未改动。请刷新后重试。'
+// 事务一旦开始就固定在打开时的仓库上：切换仓库后旧请求不能落到新仓库的索引。
+const REASON_REPOSITORY_CHANGED = '仓库在操作期间发生了切换，已取消这次按行暂存；两个仓库都未改动。请刷新后重试。'
+const REASON_REPOSITORY_CHANGED_UNSTAGE = '仓库在操作期间发生了切换，已取消这次按行取消暂存；两个仓库都未改动。请刷新后重试。'
 const REASON_INDEX_FORMAT = '无法确认 Git 索引格式，请刷新后重试；如仍失败请使用整文件操作。'
 const INDEX_TRANSACTION_NOTE = '索引事务未完成，真实索引未改动'
 const INDEX_TRANSACTION_SUCCESS_NOTE = '索引事务完成：临时索引校验通过，真实索引已原子替换'
@@ -238,6 +242,11 @@ class RepositoryService {
   constructor(commands, getRepoPath) { this.commands = commands; this.getRepoPath = getRepoPath; this.previews = new Map() }
   get cwd() { return this.getRepoPath() }
   run(argv, intent, source = 'background', operationId, redactOutput, maxOutputBytes, timeoutMs, extras = null) { return this.commands.run({ argv, intent, source, cwd: this.cwd, operationId, redactOutput, maxOutputBytes, timeoutMs, ...(extras || {}) }) }
+  // 索引事务内的命令必须固定在事务开始时的仓库上：`this.cwd` 每次都会重新读取，
+  // 中途切换仓库时旧请求不能把补丁写到新仓库。这里显式传 cwd，并统一记录同一条路径。
+  runIn(cwd, argv, intent, source = 'background', operationId, redactOutput, maxOutputBytes, timeoutMs, extras = null) {
+    return this.commands.run({ argv, intent, source, cwd, operationId, redactOutput, maxOutputBytes, timeoutMs, ...(extras || {}) })
+  }
   // 远程与上游的「预览 → 执行」：预览时把 argv 与当时的仓库快照记在主进程里，执行时按
   // operationId 取出这一份并复核。渲染层只能回传标识，既改不了命令，也无法让执行
   // 跳过复核。预览是一次性的：取出即作废，重复确认不会跑第二遍。
@@ -252,9 +261,30 @@ class RepositoryService {
     return entry
   }
   // 按块操作的读取要拿到脱敏前的原始输出：补丁必须逐字节回到 Git，而账本记录照旧脱敏。
-  async readPatch(area, filePath, intent) {
-    const { record, stdout } = await this.commands.runCapturingOutput({ argv: hunkDiffArgs(area, filePath), intent, source: 'background', cwd: this.cwd, maxOutputBytes: DIFF_OUTPUT_BYTES })
+  async readPatch(area, filePath, intent, cwd = this.cwd) {
+    const { record, stdout } = await this.commands.runCapturingOutput({ argv: hunkDiffArgs(area, filePath), intent, source: 'background', cwd, maxOutputBytes: DIFF_OUTPUT_BYTES })
     return { record, stdout }
+  }
+  // HEAD 的对象 ID 是「已暂存 Diff 属于哪一次提交」的一部分。读取失败（例如还没有
+  // 提交的空仓库）返回空串，和展示端保持同一套归一化。
+  async readHeadOid(cwd, intent) {
+    const record = await this.runIn(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'], intent)
+    return record.ok ? record.stdout.trim() : ''
+  }
+  // 索引里这个路径只有一个条目时，模式就是文件类型：120000 是符号链接。
+  // 读取失败返回空串，调用方按「无法确认」拒绝按行入口，而不是猜。
+  async indexMode(cwd, filePath) {
+    const { record, stdout } = await this.commands.runCapturingOutput({
+      argv: ['ls-files', '-s', '-z', '--', filePath],
+      intent: 'Read index entry mode',
+      source: 'background',
+      cwd,
+      maxOutputBytes: 4096,
+    })
+    if (!record.ok || record.outputTruncated) return ''
+    const entry = stdout.split('\0').find(Boolean)
+    const tab = entry ? entry.indexOf('\t') : -1
+    return tab > 0 ? entry.slice(0, tab).split(' ')[0] : ''
   }
   plan(argv, intent, operationId) { return this.commands.plan({ argv, intent, cwd: this.cwd, operationId }) }
 
@@ -290,16 +320,29 @@ class RepositoryService {
   async diff(file) {
     if (!file || !isPath(file.path)) return this.invalid('Read diff', 'Invalid file path.')
     const area = file.area === 'staged' ? 'staged' : 'unstaged'
+    // 读取与快照共用同一个仓库路径：中途切库时不会把 A 的 Diff 绑到 B 的快照上。
+    const cwd = this.cwd
+    // 已暂存 Diff 属于某一次 HEAD：把它一起绑定进快照，同树新提交也会让旧快照失效。
+    const head = area === 'staged' ? await this.readHeadOid(cwd, 'Read HEAD for staged diff') : ''
     // Interactive diff review keeps a larger budget than ordinary reads; the
     // record still reports outputTruncated when a file exceeds it.
-    const { record, stdout } = await this.readPatch(area, file.path, 'Read file diff')
+    const { record, stdout } = await this.readPatch(area, file.path, 'Read file diff', cwd)
     const truncated = record.outputTruncated === true
+    const hunkSupport = truncated ? { ok: false, reason: REASON_TRUNCATED, hunks: [] } : describeHunks(stdout)
+    // 按行入口只对普通文件开放。整块/整文件入口仍按 hunkSupport 决定，所以这里
+    // 单独下发 lineSupport，符号链接不会连带隐藏「暂存/取消暂存此块」。
+    let lineSupport = { ok: false, reason: hunkSupport.reason }
+    if (hunkSupport.ok) {
+      const reason = lineSupportReason(await this.indexMode(cwd, file.path))
+      lineSupport = reason ? { ok: false, reason } : { ok: true, reason: '' }
+    }
     return {
       ...record,
       area,
       path: file.path,
-      snapshot: diffSnapshot({ cwd: this.cwd, area, filePath: file.path, raw: stdout }),
-      hunkSupport: truncated ? { ok: false, reason: REASON_TRUNCATED, hunks: [] } : describeHunks(stdout),
+      snapshot: diffSnapshot({ cwd, area, filePath: file.path, raw: stdout, head }),
+      hunkSupport,
+      lineSupport,
     }
   }
   stage(path) { return isPath(path) ? this.run(['add', '--', path], 'Stage file', 'user') : Promise.resolve(this.invalid('Stage file', 'Invalid file path.')) }
@@ -339,33 +382,40 @@ class RepositoryService {
     const stage = direction === 'stage'
     const intent = stage ? 'Stage diff hunk' : 'Unstage diff hunk'
     const area = stage ? 'unstaged' : 'staged'
+    // 与按行事务一致：读取、快照与写回都固定在同一个仓库上。
+    const cwd = this.cwd
     const normalized = normalizeHunkLocator(locator)
-    if (!normalized.ok) return this.rejectedHunk({ intent, area, reason: normalized.reason, path: normalized.path, hunk: normalized.hunk })
+    if (!normalized.ok) return this.rejectedHunk({ cwd, intent, area, reason: normalized.reason, path: normalized.path, hunk: normalized.hunk })
     const filePath = normalized.path
     // 服务端白名单：这个文件现在仍必须以「可整体确认范围」的状态出现在对应区域。
-    const state = await this.state()
-    if (!state.ok) return this.rejectedHunk({ intent, area, reason: '无法读取当前工作区状态，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+    const state = await this.state(cwd)
+    if (!state.ok) return this.rejectedHunk({ cwd, intent, area, reason: '无法读取当前工作区状态，请刷新后重试。', path: filePath, hunk: normalized.hunk })
     const target = state.files.find((file) => file.path === filePath && file.area === area)
-    if (!target) return this.rejectedHunk({ intent, area, reason: stage ? '所选文件已不在未暂存区，请刷新后重试。' : '所选文件已不在已暂存区，请刷新后重试。', path: filePath, hunk: normalized.hunk })
-    if (target.status !== 'modified') return this.rejectedHunk({ intent, area, reason: '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。', path: filePath, hunk: normalized.hunk })
-    const { record, stdout } = await this.readPatch(area, filePath, 'Read hunk patch')
+    if (!target) return this.rejectedHunk({ cwd, intent, area, reason: stage ? '所选文件已不在未暂存区，请刷新后重试。' : '所选文件已不在已暂存区，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+    if (target.status !== 'modified') return this.rejectedHunk({ cwd, intent, area, reason: '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。', path: filePath, hunk: normalized.hunk })
+    // 已暂存 Diff 绑定到读取时的 HEAD：同树新提交也会让旧快照失效。
+    const head = area === 'staged' ? await this.readHeadOid(cwd, 'Read HEAD for staged hunk') : ''
+    const { record, stdout } = await this.readPatch(area, filePath, 'Read hunk patch', cwd)
     if (!record.ok) return { ok: false, direction, area, path: filePath, hunk: null, execution: null, record, state: null, reason: '无法读取此文件的差异，请刷新工作区后重试；诊断信息已保留在命令账本。' }
-    if (record.outputTruncated) return this.rejectedHunk({ intent, area, reason: REASON_TRUNCATED, path: filePath, hunk: normalized.hunk })
-    if (diffSnapshot({ cwd: this.cwd, area, filePath, raw: stdout }) !== normalized.snapshot) {
-      return this.rejectedHunk({ intent, area, reason: REASON_STALE_SNAPSHOT, path: filePath, hunk: normalized.hunk })
+    if (record.outputTruncated) return this.rejectedHunk({ cwd, intent, area, reason: REASON_TRUNCATED, path: filePath, hunk: normalized.hunk })
+    if (diffSnapshot({ cwd, area, filePath, raw: stdout, head }) !== normalized.snapshot) {
+      return this.rejectedHunk({ cwd, intent, area, reason: REASON_STALE_SNAPSHOT, path: filePath, hunk: normalized.hunk })
     }
     const parsed = parsePatchHunks(stdout)
-    if (!parsed.ok) return this.rejectedHunk({ intent, area, reason: parsed.reason, path: filePath, hunk: normalized.hunk })
+    if (!parsed.ok) return this.rejectedHunk({ cwd, intent, area, reason: parsed.reason, path: filePath, hunk: normalized.hunk })
     const located = locateHunk(parsed, normalized.hunk)
-    if (!located.ok || !located.hunk) return this.rejectedHunk({ intent, area, reason: located.reason, path: filePath, hunk: normalized.hunk })
+    if (!located.ok || !located.hunk) return this.rejectedHunk({ cwd, intent, area, reason: located.reason, path: filePath, hunk: normalized.hunk })
     const locatedHunk = located.hunk
     const patch = buildHunkPatch(parsed, locatedHunk.index)
-    if (!patch) return this.rejectedHunk({ intent, area, reason: '所选 Diff 块已不存在，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+    if (!patch) return this.rejectedHunk({ cwd, intent, area, reason: '所选 Diff 块已不存在，请刷新后重试。', path: filePath, hunk: normalized.hunk })
     // 补丁是执行所需的输入，不是命令：固定 argv 只表达「把 stdin 上的补丁应用到索引」。
     // 审计字段只放目标文件与行号范围（由解析结果重新拼装，不含块头里的函数上下文），
     // 补丁正文与块头原文都不进入账本。
     const range = hunkRange(locatedHunk)
-    const execution = await this.run(hunkApplyArgs(direction), intent, 'user', undefined, undefined, undefined, undefined, { input: patch, target: filePath, hunk: range })
+    if (this.getRepoPath() !== cwd) {
+      return this.rejectedHunk({ cwd, intent, area, reason: REASON_REPOSITORY_CHANGED, path: filePath, hunk: normalized.hunk })
+    }
+    const execution = await this.runIn(cwd, hunkApplyArgs(direction), intent, 'user', undefined, undefined, undefined, undefined, { input: patch, target: filePath, hunk: range })
     return {
       ok: execution.ok,
       direction,
@@ -374,18 +424,18 @@ class RepositoryService {
       hunk: { index: locatedHunk.index, range, oldStart: locatedHunk.oldStart, oldLines: locatedHunk.oldLines, newStart: locatedHunk.newStart, newLines: locatedHunk.newLines },
       execution,
       record: execution,
-      state: await this.state(),
+      state: await this.state(cwd),
       reason: execution.ok ? '' : stage ? '这个 Diff 块无法应用到索引。请刷新后重试；Git 的原始输出已保留在命令账本。' : '这个 Diff 块无法取消暂存。请刷新后重试；Git 的原始输出已保留在命令账本。',
     }
   }
-  rejectedHunk({ intent, area, reason, path, hunk }) {
+  rejectedHunk({ cwd = this.cwd, intent, area, reason, path, hunk }) {
     // 本地校验拒绝也如实进入账本：同一条意图 + 目标文件 + 块范围，命令行标注未执行；
     // argv 与真正执行时会用的那条一致，审计时能看清「本来要跑什么」。
     const record = this.commands.recordRejection({
       argv: hunkApplyArgs(area === 'staged' ? 'unstage' : 'stage'),
       intent,
       source: 'user',
-      cwd: this.cwd,
+      cwd,
       stderr: reason,
       userMessage: reason,
       target: typeof path === 'string' ? path : '',
@@ -404,61 +454,70 @@ class RepositoryService {
     const stage = direction === 'stage'
     const intent = stage ? 'Stage diff lines' : 'Unstage diff lines'
     const area = stage ? 'unstaged' : 'staged'
+    // 事务开始时的仓库：事务内所有读取、apply、索引路径与结果状态都用它。
+    // `this.cwd` 会随切库变化，事务中途不能再重新读取，否则 A 的补丁会落到 B 的索引上。
+    const cwd = this.cwd
     // 面向用户的说明里出现的操作名：方向不同，文案必须说清这次是暂存还是取消暂存。
     const operation = stage ? '按行暂存' : '按行取消暂存'
     const indexChangedReason = stage ? REASON_INDEX_CHANGED : REASON_INDEX_CHANGED_UNSTAGE
     const indexLocationReason = stage ? REASON_INDEX_LOCATION : REASON_INDEX_LOCATION_UNSTAGE
+    const repositoryChangedReason = stage ? REASON_REPOSITORY_CHANGED : REASON_REPOSITORY_CHANGED_UNSTAGE
     const normalized = normalizeHunkLineLocator(locator, direction)
-    if (!normalized.ok) return this.rejectedHunkLines({ direction, reason: normalized.reason, path: normalized.path, hunk: normalized.hunk })
+    if (!normalized.ok) return this.rejectedHunkLines({ cwd, direction, reason: normalized.reason, path: normalized.path, hunk: normalized.hunk })
     const filePath = normalized.path
     // 与按块操作相同的白名单：文件现在仍必须是一个「范围可整体确认」的对应区域修改。
-    const state = await this.state()
-    if (!state.ok) return this.rejectedHunkLines({ direction, reason: '无法读取当前工作区状态，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+    const state = await this.state(cwd)
+    if (!state.ok) return this.rejectedHunkLines({ cwd, direction, reason: '无法读取当前工作区状态，请刷新后重试。', path: filePath, hunk: normalized.hunk })
     const target = state.files.find((file) => file.path === filePath && file.area === area)
-    if (!target) return this.rejectedHunkLines({ direction, reason: stage ? '所选文件已不在未暂存区，请刷新后重试。' : '所选文件已不在已暂存区，请刷新后重试。', path: filePath, hunk: normalized.hunk })
-    if (target.status !== 'modified') return this.rejectedHunkLines({ direction, reason: '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。', path: filePath, hunk: normalized.hunk })
-    // 取消暂存的方向基准是 HEAD：记下当前提交，写入前再确认它没有变化。
-    // 让「切库 / 外部提交 / 软重置」这类只动 HEAD 的写入也能被明确拒绝。
+    if (!target) return this.rejectedHunkLines({ cwd, direction, reason: stage ? '所选文件已不在未暂存区，请刷新后重试。' : '所选文件已不在已暂存区，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+    if (target.status !== 'modified') return this.rejectedHunkLines({ cwd, direction, reason: '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。', path: filePath, hunk: normalized.hunk })
+    // 按行入口只对普通文件开放：符号链接的「内容」是链接目标，子模块（gitlink）
+    // 也不是文本文件，按行改写都没有安全语义。整块/整文件入口继续按 hunkSupport
+    // 工作，不受这里影响。
+    const lineTypeReason = lineSupportReason(await this.indexMode(cwd, filePath))
+    if (lineTypeReason) return this.rejectedHunkLines({ cwd, direction, reason: lineTypeReason, path: filePath, hunk: normalized.hunk })
+    // 已暂存方向绑定生成 Diff 时的 HEAD：同树新提交也会让旧快照失效。
     let headOid = ''
     if (!stage) {
-      const headRecord = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD'], 'Capture HEAD for unstage')
-      headOid = headRecord.ok ? headRecord.stdout.trim() : ''
+      headOid = await this.readHeadOid(cwd, 'Capture HEAD for unstage')
       if (!/^[0-9a-f]{40,64}$/.test(headOid)) {
-        return this.rejectedHunkLines({ direction, reason: '当前分支还没有可撤回的提交，无法按行取消暂存。请使用整文件操作。', path: filePath, hunk: normalized.hunk })
+        return this.rejectedHunkLines({ cwd, direction, reason: '当前分支还没有可撤回的提交，无法按行取消暂存。请使用整文件操作。', path: filePath, hunk: normalized.hunk })
       }
     }
-    const { record, stdout } = await this.readPatch(area, filePath, 'Read hunk patch')
+    const { record, stdout } = await this.readPatch(area, filePath, 'Read hunk patch', cwd)
     if (!record.ok) return { ok: false, direction, area, path: filePath, hunk: null, selectedLines: 0, execution: null, record, state: null, reason: '无法读取此文件的差异，请刷新工作区后重试；诊断信息已保留在命令账本。' }
-    if (record.outputTruncated) return this.rejectedHunkLines({ direction, reason: REASON_TRUNCATED, path: filePath, hunk: normalized.hunk })
+    if (record.outputTruncated) return this.rejectedHunkLines({ cwd, direction, reason: REASON_TRUNCATED, path: filePath, hunk: normalized.hunk })
     // 补丁和行号都来自同一次读取：快照不一致说明界面看到的内容已经不是当前内容。
-    if (diffSnapshot({ cwd: this.cwd, area, filePath, raw: stdout }) !== normalized.snapshot) {
-      return this.rejectedHunkLines({ direction, reason: REASON_STALE_SNAPSHOT, path: filePath, hunk: normalized.hunk })
+    // 已暂存区域还把 HEAD 一起绑定，HEAD 变化同样会让快照对不上。
+    if (diffSnapshot({ cwd, area, filePath, raw: stdout, head: headOid }) !== normalized.snapshot) {
+      return this.rejectedHunkLines({ cwd, direction, reason: REASON_STALE_SNAPSHOT, path: filePath, hunk: normalized.hunk })
     }
     const parsed = parsePatchHunks(stdout)
-    if (!parsed.ok) return this.rejectedHunkLines({ direction, reason: parsed.reason, path: filePath, hunk: normalized.hunk })
+    if (!parsed.ok) return this.rejectedHunkLines({ cwd, direction, reason: parsed.reason, path: filePath, hunk: normalized.hunk })
     const located = locateHunk(parsed, normalized.hunk)
-    if (!located.ok || !located.hunk) return this.rejectedHunkLines({ direction, reason: located.reason, path: filePath, hunk: normalized.hunk })
+    if (!located.ok || !located.hunk) return this.rejectedHunkLines({ cwd, direction, reason: located.reason, path: filePath, hunk: normalized.hunk })
     const locatedHunk = located.hunk
     const partial = buildPartialHunkPatch(parsed, locatedHunk.index, normalized.lines, direction)
-    if (!partial.ok) return this.rejectedHunkLines({ direction, reason: partial.reason, path: filePath, hunk: normalized.hunk })
+    if (!partial.ok) return this.rejectedHunkLines({ cwd, direction, reason: partial.reason, path: filePath, hunk: normalized.hunk })
     // 账本只记录原始块位置与目标文件；部分补丁只作为校验/写入的输入，不进入记录。
     const range = hunkRange(locatedHunk)
     // 暂存时 Diff 的旧侧来自索引；取消暂存时索引是 Diff 的新侧。两个方向都必须
     // 与索引条目指向同一个对象，否则这份选择已经不是针对当前索引。
     const indexHash = stage ? diffIndexOldHash(parsed.header) : diffIndexNewHash(parsed.header)
-    if (!indexHash) return this.rejectedHunkLines({ direction, reason: '无法确认索引中的文件版本，请刷新后重试。', path: filePath, hunk: normalized.hunk })
-    const indexRecord = await this.run(['rev-parse', '--git-path', 'index'], 'Resolve Git index path')
-    if (!indexRecord.ok) return this.rejectedHunkLines({ direction, reason: '无法定位 Git 索引，请刷新后重试。', path: filePath, hunk: normalized.hunk })
-    const indexPath = path.resolve(this.cwd, indexRecord.stdout.trim())
+    if (!indexHash) return this.rejectedHunkLines({ cwd, direction, reason: '无法确认索引中的文件版本，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+    const indexRecord = await this.runIn(cwd, ['rev-parse', '--git-path', 'index'], 'Resolve Git index path')
+    if (!indexRecord.ok) return this.rejectedHunkLines({ cwd, direction, reason: '无法定位 Git 索引，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+    const indexPath = path.resolve(cwd, indexRecord.stdout.trim())
     // 索引格式只以事务实际复制的磁盘字节为准：sdir/link 扩展分别表示 sparse/split index。
     // 不使用 `-c index.sparse=true --sparse` 的内存折叠结果，也不只看配置。
-    const objectFormat = await this.run(['rev-parse', '--show-object-format'], 'Read object format')
-    if (!objectFormat.ok) return this.rejectedHunkLines({ direction, reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
+    const objectFormat = await this.runIn(cwd, ['rev-parse', '--show-object-format'], 'Read object format')
+    if (!objectFormat.ok) return this.rejectedHunkLines({ cwd, direction, reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
     const format = objectFormat.stdout.trim()
     const hashLength = format === 'sha1' ? 20 : format === 'sha256' ? 32 : 0
-    if (!hashLength) return this.rejectedHunkLines({ direction, reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
+    if (!hashLength) return this.rejectedHunkLines({ cwd, direction, reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
     let tempPath = ''
     let lock = null
+    let headLock = null
     try {
       // 真实索引只做一次原子读取（Git 通过 rename 写索引，读到的总是完整文件），
       // 随后复制到同目录的临时索引；所有 apply 都只作用于这份副本。
@@ -466,29 +525,33 @@ class RepositoryService {
       try {
         indexBytes = fs.readFileSync(indexPath)
       } catch {
-        return this.rejectedHunkLines({ direction, reason: '无法读取 Git 索引，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+        return this.rejectedHunkLines({ cwd, direction, reason: '无法读取 Git 索引，请刷新后重试。', path: filePath, hunk: normalized.hunk })
       }
       const inspection = inspectIndexBytes(indexBytes, hashLength, { operation: direction })
-      if (!inspection.ok) return this.rejectedHunkLines({ direction, reason: inspection.reason, path: filePath, hunk: normalized.hunk })
+      if (!inspection.ok) return this.rejectedHunkLines({ cwd, direction, reason: inspection.reason, path: filePath, hunk: normalized.hunk })
       try {
         tempPath = writeTemporaryIndex(indexPath, indexBytes)
       } catch {
-        return this.rejectedHunkLines({ direction, reason: `无法准备${operation}的索引校验，请重试。`, path: filePath, hunk: normalized.hunk })
+        return this.rejectedHunkLines({ cwd, direction, reason: `无法准备${operation}的索引校验，请重试。`, path: filePath, hunk: normalized.hunk })
       }
-      const baseline = await readIndexEntries(this.commands, { cwd: this.cwd, indexFile: tempPath, operation: direction })
-      if (!baseline.ok) return this.rejectedHunkLines({ direction, reason: baseline.reason, path: filePath, hunk: normalized.hunk })
+      const baseline = await readIndexEntries(this.commands, { cwd, indexFile: tempPath, operation: direction })
+      if (!baseline.ok) return this.rejectedHunkLines({ cwd, direction, reason: baseline.reason, path: filePath, hunk: normalized.hunk })
       const targetEntry = baseline.entries.get(indexEntryKey(filePath, '0'))
-      if (!targetEntry) return this.rejectedHunkLines({ direction, reason: '所选文件不在 Git 索引中，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+      if (!targetEntry) return this.rejectedHunkLines({ cwd, direction, reason: '所选文件不在 Git 索引中，请刷新后重试。', path: filePath, hunk: normalized.hunk })
+      // 事务复制的索引条目是文件类型的权威判断：早期检查之后若被外部改成
+      // 符号链接/子模块，这里再拒绝一次，绝不把文本补丁应用到非普通文件上。
+      const entryTypeReason = lineSupportReason(targetEntry.mode)
+      if (entryTypeReason) return this.rejectedHunkLines({ cwd, direction, reason: entryTypeReason, path: filePath, hunk: normalized.hunk })
       // 生成这份 Diff 时索引里的对象与当前索引条目必须一致，否则选择已经过期。
-      if (!targetEntry.oid.startsWith(indexHash)) return this.rejectedHunkLines({ direction, reason: indexChangedReason, path: filePath, hunk: normalized.hunk })
-      const oldBlob = await readIndexBlob(this.commands, { cwd: this.cwd, oid: targetEntry.oid, operation: direction })
-      if (!oldBlob.ok) return this.rejectedHunkLines({ direction, reason: oldBlob.reason, path: filePath, hunk: normalized.hunk })
+      if (!targetEntry.oid.startsWith(indexHash)) return this.rejectedHunkLines({ cwd, direction, reason: indexChangedReason, path: filePath, hunk: normalized.hunk })
+      const oldBlob = await readIndexBlob(this.commands, { cwd, oid: targetEntry.oid, operation: direction })
+      if (!oldBlob.ok) return this.rejectedHunkLines({ cwd, direction, reason: oldBlob.reason, path: filePath, hunk: normalized.hunk })
       // 从真实索引内容独立算出目标内容：按块头行号做确定性替换，不经过 git apply 的匹配。
       const expected = expectedIndexContent(oldBlob.content, partial, direction)
-      if (!expected.ok) return this.rejectedHunkLines({ direction, reason: expected.reason, path: filePath, hunk: normalized.hunk })
+      if (!expected.ok) return this.rejectedHunkLines({ cwd, direction, reason: expected.reason, path: filePath, hunk: normalized.hunk })
 
       // 1) 在临时索引上运行固定参数的 apply；真实索引此时没有被写过。
-      const appliedRecord = await this.run(
+      const appliedRecord = await this.runIn(cwd,
         hunkApplyArgs(direction),
         'Apply line patch to temporary index',
         'background',
@@ -497,6 +560,7 @@ class RepositoryService {
       )
       if (!appliedRecord.ok) {
         return this.hunkLineOutcomeFailure({
+          cwd,
           direction,
           reason: stage ? '所选行无法应用到索引。请刷新后重试；Git 的原始输出已保留在命令账本。' : '所选行无法从索引中撤回。请刷新后重试；Git 的原始输出已保留在命令账本。',
           path: filePath,
@@ -513,34 +577,34 @@ class RepositoryService {
       try {
         tempBytes = fs.readFileSync(tempPath)
       } catch {
-        return this.hunkLineOutcomeFailure({ direction, reason: '无法读取临时索引，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: '无法读取临时索引，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
       }
       const tempInspection = inspectIndexBytes(tempBytes, hashLength, { operation: direction })
-      if (!tempInspection.ok) return this.hunkLineOutcomeFailure({ direction, reason: tempInspection.reason, path: filePath, hunk: normalized.hunk })
-      const appliedEntries = await readIndexEntries(this.commands, { cwd: this.cwd, indexFile: tempPath, operation: direction })
-      if (!appliedEntries.ok) return this.hunkLineOutcomeFailure({ direction, reason: appliedEntries.reason, path: filePath, hunk: normalized.hunk })
+      if (!tempInspection.ok) return this.hunkLineOutcomeFailure({ cwd, direction, reason: tempInspection.reason, path: filePath, hunk: normalized.hunk })
+      const appliedEntries = await readIndexEntries(this.commands, { cwd, indexFile: tempPath, operation: direction })
+      if (!appliedEntries.ok) return this.hunkLineOutcomeFailure({ cwd, direction, reason: appliedEntries.reason, path: filePath, hunk: normalized.hunk })
       if (!onlyTargetChanged(baseline.entries, appliedEntries.entries, filePath)) {
-        return this.hunkLineOutcomeFailure({ direction, reason: `${operation}只应改动所选文件；已取消这次写入，真实索引未改动。请刷新后重试。`, path: filePath, hunk: normalized.hunk })
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: `${operation}只应改动所选文件；已取消这次写入，真实索引未改动。请刷新后重试。`, path: filePath, hunk: normalized.hunk })
       }
       const appliedEntry = appliedEntries.entries.get(indexEntryKey(filePath, '0'))
-      if (!appliedEntry) return this.hunkLineOutcomeFailure({ direction, reason: indexLocationReason, path: filePath, hunk: normalized.hunk })
-      const appliedBlob = await readIndexBlob(this.commands, { cwd: this.cwd, oid: appliedEntry.oid, operation: direction })
-      if (!appliedBlob.ok) return this.hunkLineOutcomeFailure({ direction, reason: appliedBlob.reason, path: filePath, hunk: normalized.hunk })
+      if (!appliedEntry) return this.hunkLineOutcomeFailure({ cwd, direction, reason: indexLocationReason, path: filePath, hunk: normalized.hunk })
+      const appliedBlob = await readIndexBlob(this.commands, { cwd, oid: appliedEntry.oid, operation: direction })
+      if (!appliedBlob.ok) return this.hunkLineOutcomeFailure({ cwd, direction, reason: appliedBlob.reason, path: filePath, hunk: normalized.hunk })
       if (appliedBlob.content !== expected.content) {
-        return this.hunkLineOutcomeFailure({ direction, reason: indexLocationReason, path: filePath, hunk: normalized.hunk })
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: indexLocationReason, path: filePath, hunk: normalized.hunk })
       }
       // git apply 会刷新临时索引里无关条目的 stat 缓存；如果原样写回，旧对象 ID +
       // 新 size/mtime 可能让 git diff 误以为文件未修改。先清零临时索引的 stat，
       // 再让 Git 在临时索引上刷新：干净文件重新写入有效缓存，已修改文件保持失效。
       // 只多一次扫描，之后只读 status 不再全量重扫；真实索引始终未被写入。
       const cleared = clearIndexStat(tempBytes, hashLength)
-      if (!cleared.ok || !cleared.bytes) return this.hunkLineOutcomeFailure({ reason: cleared.reason, path: filePath, hunk: normalized.hunk })
+      if (!cleared.ok || !cleared.bytes) return this.hunkLineOutcomeFailure({ cwd, direction, reason: cleared.reason, path: filePath, hunk: normalized.hunk })
       try {
         fs.writeFileSync(tempPath, cleared.bytes)
       } catch {
-        return this.hunkLineOutcomeFailure({ reason: '无法准备临时索引缓存，真实索引未改动。请重试。', path: filePath, hunk: normalized.hunk })
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: '无法准备临时索引缓存，真实索引未改动。请重试。', path: filePath, hunk: normalized.hunk })
       }
-      const cacheRecord = await this.run(
+      const cacheRecord = await this.runIn(cwd,
         ['update-index', '--refresh'],
         'Rebuild temporary index cache',
         'background',
@@ -550,6 +614,7 @@ class RepositoryService {
       // refresh 对“有未暂存改动”的文件返回 1 并写入临时索引；其他退出码按失败处理。
       if (cacheRecord.exitCode !== 0 && cacheRecord.exitCode !== 1) {
         return this.hunkLineOutcomeFailure({
+          cwd,
           direction,
           reason: '无法重建临时索引缓存，真实索引未改动。请刷新后重试。',
           path: filePath,
@@ -562,14 +627,14 @@ class RepositoryService {
       try {
         refreshedBytes = fs.readFileSync(tempPath)
       } catch {
-        return this.hunkLineOutcomeFailure({ direction, reason: '无法读取临时索引，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: '无法读取临时索引，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
       }
       const refreshedInspection = inspectIndexBytes(refreshedBytes, hashLength, { operation: direction })
-      if (!refreshedInspection.ok) return this.hunkLineOutcomeFailure({ direction, reason: refreshedInspection.reason, path: filePath, hunk: normalized.hunk })
-      const refreshedEntries = await readIndexEntries(this.commands, { cwd: this.cwd, indexFile: tempPath, operation: direction })
-      if (!refreshedEntries.ok) return this.hunkLineOutcomeFailure({ direction, reason: refreshedEntries.reason, path: filePath, hunk: normalized.hunk })
+      if (!refreshedInspection.ok) return this.hunkLineOutcomeFailure({ cwd, direction, reason: refreshedInspection.reason, path: filePath, hunk: normalized.hunk })
+      const refreshedEntries = await readIndexEntries(this.commands, { cwd, indexFile: tempPath, operation: direction })
+      if (!refreshedEntries.ok) return this.hunkLineOutcomeFailure({ cwd, direction, reason: refreshedEntries.reason, path: filePath, hunk: normalized.hunk })
       if (!sameIndexEntries(appliedEntries.entries, refreshedEntries.entries)) {
-        return this.hunkLineOutcomeFailure({ direction, reason: '临时索引缓存刷新改变了索引条目，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: '临时索引缓存刷新改变了索引条目，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
       }
 
       // 3) 取得 Git 的 index.lock，在锁内再次确认索引条目与基线一致，再原子替换。
@@ -577,6 +642,7 @@ class RepositoryService {
       lock = acquireIndexLock(indexPath)
       if (!lock.ok) {
         return this.hunkLineOutcomeFailure({
+          cwd,
           direction,
           reason: lock.reason,
           path: filePath,
@@ -591,29 +657,46 @@ class RepositoryService {
       try {
         currentBytes = fs.readFileSync(indexPath)
       } catch {
-        return this.hunkLineOutcomeFailure({ direction, reason: '无法读取当前 Git 索引，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: '无法读取当前 Git 索引，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
       }
       if (!currentBytes.equals(indexBytes)) {
-        return this.hunkLineOutcomeFailure({ direction, reason: indexChangedReason, path: filePath, hunk: normalized.hunk })
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: indexChangedReason, path: filePath, hunk: normalized.hunk })
       }
-      // 取消暂存的语义依赖 HEAD：只有索引和 HEAD 都没变，选中的已暂存改动才还是同一份。
-      // `git reset --soft` / `git checkout` 只移动 HEAD，不写索引，所以这里单独复核。
+      // 写回前复核仓库上下文：切库后旧请求绝不能落到新仓库的索引上。
+      if (this.getRepoPath() !== cwd) {
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: repositoryChangedReason, path: filePath, hunk: normalized.hunk })
+      }
+      // 已暂存方向的语义依赖 HEAD。`verify HEAD <oid>` + `prepare` 在同一个引用
+      // 事务里完成「HEAD 仍是生成 Diff 时那一个」的检查并持有 HEAD/当前分支的引用锁，
+      // 覆盖索引原子替换的写回窗口；临时 apply 与缓存扫描都已在此前完成，
+      // 锁只覆盖真正写索引的一小段。外部提交需要 index.lock，外部 update-ref 需要
+      // 这把引用锁，两者都无法插进复核与写回之间。
       if (!stage) {
-        const headRecord = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD'], 'Recheck HEAD for unstage')
-        const currentHead = headRecord.ok ? headRecord.stdout.trim() : ''
-        if (currentHead !== headOid) {
-          return this.hunkLineOutcomeFailure({ direction, reason: REASON_HEAD_CHANGED, path: filePath, hunk: normalized.hunk })
+        headLock = await acquireHeadLock({ cwd, headOid, indexPath })
+        if (!headLock.ok) {
+          // ref-lock 只给出通用的失败原因；方向化的说明在这里补齐，账本与横幅
+          // 才说得清这次是「取消暂存」被取消。
+          const reason = headLock.code === 'head-changed' ? REASON_HEAD_CHANGED : headLock.reason
+          return this.hunkLineOutcomeFailure({ cwd, direction, reason, path: filePath, hunk: normalized.hunk })
         }
       }
+      // 最后一次复核放在同步写回之前：加锁期间用户可能已经切换仓库。
+      if (this.getRepoPath() !== cwd) {
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: repositoryChangedReason, path: filePath, hunk: normalized.hunk })
+      }
       const committed = writeCommittedIndex({ indexPath, tempPath, lock, bytes: refreshedBytes })
-      if (!committed.ok) return this.hunkLineOutcomeFailure({ direction, reason: committed.reason, path: filePath, hunk: normalized.hunk })
+      if (headLock) {
+        await headLock.release()
+        headLock = null
+      }
+      if (!committed.ok) return this.hunkLineOutcomeFailure({ cwd, direction, reason: committed.reason, path: filePath, hunk: normalized.hunk })
       const outcome = this.commands.recordOutcome({
         // 成功的用户结果描述的是索引事务；真实执行过的 git apply 是上面的后台临时索引记录，
         // 用户记录不复制它的 argv，也不伪造一次针对真实索引的 Git 命令退出码。
         argv: null,
         intent,
         source: 'user',
-        cwd: this.cwd,
+        cwd,
         target: filePath,
         hunk: range,
         ok: true,
@@ -629,10 +712,12 @@ class RepositoryService {
         selectedLines: normalized.lines.length,
         execution: outcome,
         record: outcome,
-        state: await this.state(),
+        state: await this.state(cwd),
         reason: '',
       }
     } finally {
+      // 引用锁先于索引锁释放：外部 ref 写入不必等待索引清理。
+      if (headLock) await headLock.release()
       if (lock?.ok) releaseIndexLock(lock)
       if (tempPath) {
         removeFileQuietly(tempPath)
@@ -641,15 +726,15 @@ class RepositoryService {
     }
   }
   /**
-   * @param {{ direction?: 'stage' | 'unstage', reason: string, path?: string, hunk?: any }} input
+   * @param {{ cwd?: string, direction?: 'stage' | 'unstage', reason: string, path?: string, hunk?: any }} input
    */
-  rejectedHunkLines({ direction = 'stage', reason, path, hunk }) {
+  rejectedHunkLines({ cwd = this.cwd, direction = 'stage', reason, path, hunk }) {
     const stage = direction === 'stage'
     const record = this.commands.recordRejection({
       argv: hunkApplyArgs(direction),
       intent: stage ? 'Stage diff lines' : 'Unstage diff lines',
       source: 'user',
-      cwd: this.cwd,
+      cwd,
       stderr: reason,
       userMessage: reason,
       target: typeof path === 'string' ? path : '',
@@ -660,16 +745,16 @@ class RepositoryService {
   // 临时索引校验通过、但真实索引写入阶段失败时使用：这是一次真实执行过的操作，
   // 不能伪装成本地拒绝；displayCommand 明确说明真实索引未改动。
   /**
-   * @param {{ direction?: 'stage' | 'unstage', reason: string, path?: string, hunk?: any, exitCode?: number | null, stderr?: string, displayNote?: string }} input
+   * @param {{ cwd?: string, direction?: 'stage' | 'unstage', reason: string, path?: string, hunk?: any, exitCode?: number | null, stderr?: string, displayNote?: string }} input
    */
-  hunkLineOutcomeFailure({ direction = 'stage', reason, path, hunk, exitCode = null, stderr = '', displayNote = INDEX_TRANSACTION_NOTE }) {
+  hunkLineOutcomeFailure({ cwd = this.cwd, direction = 'stage', reason, path, hunk, exitCode = null, stderr = '', displayNote = INDEX_TRANSACTION_NOTE }) {
     const stage = direction === 'stage'
     const record = this.commands.recordOutcome({
       // 索引事务的用户结果不是一条 Git 命令；实际 temp apply 记录在后台账本里。
       argv: null,
       intent: stage ? 'Stage diff lines' : 'Unstage diff lines',
       source: 'user',
-      cwd: this.cwd,
+      cwd,
       target: typeof path === 'string' ? path : '',
       hunk: typeof hunk?.range === 'string' ? hunk.range : '',
       ok: false,
