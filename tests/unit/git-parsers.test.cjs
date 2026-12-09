@@ -96,6 +96,12 @@ describe('parseNameStatusZ', () => {
     expect(parseNameStatusZ(`M${NUL}`)).toEqual([])
     expect(parseNameStatusZ(`R100${NUL}old${NUL}`)).toEqual([])
     expect(parseNameStatusZ(`garbage${NUL}path`)).toEqual([])
+    // A final record without its terminating NUL is incomplete, even though
+    // splitting would otherwise yield a plausible status + path pair.
+    expect(parseNameStatusZ(`M${NUL}path`)).toEqual([])
+    expect(parseNameStatusZ(`M${NUL}path${NUL}`)).toEqual([
+      { status: 'M', path: 'path', oldPath: null },
+    ])
   })
 })
 

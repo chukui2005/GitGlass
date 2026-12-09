@@ -2020,7 +2020,11 @@ export function App() {
                     );
                   })
                 ) : (
-                  <p className="inspector-copy">{loading ? t("正在读取改动文件…") : t("没有读取到改动文件。")}</p>
+                  <p className="inspector-copy">{loading
+                    ? t("正在读取改动文件…")
+                    : historyDetail?.changedFilesTruncated
+                      ? t("改动文件列表已截断，未显示不完整的路径。")
+                      : t("没有读取到改动文件。")}</p>
                 )}
               </section>
             </div>

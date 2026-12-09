@@ -761,7 +761,7 @@ class RepositoryService {
     const verified = await this.verifyHistoryCommit(hash)
     if (!verified.ok) return { ok: false, commit: null, reason: verified.reason, record: verified.record }
     const record = await this.run(
-      ['show', '-s', '--no-ext-diff', '--date=iso-strict', HISTORY_PRETTY, verified.hash],
+      ['show', '-s', '--no-show-signature', '--no-ext-diff', '--date=iso-strict', HISTORY_PRETTY, verified.hash],
       'Read commit by ID',
     )
     const commit = record.ok ? parseCommits(record.stdout)[0] || null : null
@@ -822,15 +822,29 @@ class RepositoryService {
   async commitDetail(hash) {
     const verified = await this.verifyHistoryCommit(hash)
     if (!verified.ok) return { ok: false, reason: verified.reason, record: verified.record, files: [] }
-    const [detail, files] = await Promise.all([
+    const [detail, changed] = await Promise.all([
       // 结构化格式：完整提交说明（%B）与 作者/邮箱/时间 用分隔符隔开，
       // --shortstat 提供变更统计行；仍是一条真实命令，账本可审计。
-      this.run(['show', '--no-ext-diff', '--format=%B%x1e%an%x1f%ae%x1f%aI', '--shortstat', '--find-renames', verified.hash], 'Read commit detail and statistics'),
+      // --no-show-signature keeps log.showSignature=true from injecting a
+      // verification line into the structured format.
+      this.run(['show', '--no-show-signature', '--no-ext-diff', '--format=%B%x1e%an%x1f%ae%x1f%aI', '--shortstat', '--find-renames', verified.hash], 'Read commit detail and statistics'),
       // -z keeps paths byte-exact under core.quotePath=true: a Chinese or
       // space-containing path cannot be confused with the status separator.
-      this.run(['show', '--no-ext-diff', '--format=', '--name-status', '-z', '--find-renames', verified.hash], 'Read commit changed files'),
+      // Parse the raw stdout, not the redacted ledger copy: a path may itself
+      // contain a token-like query string. The record below still goes through
+      // the normal redaction path before it is retained.
+      this.commands.runCapturingOutput({
+        argv: ['show', '--no-show-signature', '--no-ext-diff', '--format=', '--name-status', '-z', '--find-renames', verified.hash],
+        intent: 'Read commit changed files',
+        source: 'background',
+        cwd: this.cwd,
+      }),
     ])
-    const changedFiles = files.ok ? parseNameStatusZ(files.stdout) : []
+    const files = changed.record
+    const changedFilesTruncated = files.ok && files.outputTruncated === true
+    // A truncated -z stream must not publish a partial path list; the parser
+    // also rejects an unterminated final record on its own.
+    const changedFiles = files.ok && !changedFilesTruncated ? parseNameStatusZ(changed.stdout) : []
     const summary = detail.ok ? parseCommitDetail(detail.stdout) : null
     return {
       ok: detail.ok,
@@ -838,6 +852,7 @@ class RepositoryService {
       detail,
       files,
       changedFiles,
+      changedFilesTruncated,
       summary,
       message: summary ? summary.message : '',
       subject: summary ? summary.subject : '',

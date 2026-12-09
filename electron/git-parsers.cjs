@@ -126,7 +126,12 @@ function parseNumstat(raw) {
 // -z 模式下路径不会再被 core.quotePath 引号化，中文和空格都是原样字节；
 // 重命名/复制必须把「旧路径、新路径」都保留下来，删除则保留被删除的路径。
 function parseNameStatusZ(raw) {
-  const fields = String(raw || '').split('\0')
+  const text = String(raw || '')
+  // Each record is status + path(s) terminated by NUL. A missing final NUL
+  // means the read was cut mid-record; never publish a guessed final path.
+  if (!text) return []
+  if (!text.endsWith('\0')) return []
+  const fields = text.split('\0')
   const files = []
   for (let index = 0; index < fields.length; index += 1) {
     const status = fields[index]

@@ -515,6 +515,7 @@ const MESSAGES = {
   "查看 {path} 的文件历史": "View the file history for {path}",
   "正在读取改动文件…": "Reading changed files…",
   "没有读取到改动文件。": "No changed files were read.",
+  "改动文件列表已截断，未显示不完整的路径。": "The changed-file list was truncated; incomplete paths are not shown.",
   "选择一个提交": "Select a commit",
   "这是只读审阅，不会切换分支或改写工作区。选中提交后可查看详情、文件 Diff，并可将两个提交加入比较。": "This is a read-only review. It never switches branches or rewrites the working tree. Select a commit to see details and file diffs, or add two commits to a comparison.",
   "点击左侧列表中的提交，可查看该文件在对应提交中的真实 Diff。": "Select a commit in the list to see the real diff for this file in that commit.",
