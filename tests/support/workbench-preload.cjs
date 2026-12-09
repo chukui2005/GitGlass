@@ -117,16 +117,19 @@ function applyHunkLocator(direction, locator) {
   }
 }
 
-// 按行暂存：探针不重复实现索引事务，而是直接使用产品主进程的 RepositoryService。
-// 这样真实窗口验收走的仍是「临时索引校验 + index.lock 内原子替换」的同一条路径。
+// 按行暂存 / 按行取消暂存：探针不重复实现索引事务，而是直接使用产品主进程的
+// RepositoryService。这样真实窗口验收走的仍是「临时索引校验 + index.lock 内
+// 原子替换」的同一条路径，方向由调用的方法决定。
 let lineStagingRepository = null
-async function applyHunkLinesLocator(locator) {
+async function applyHunkLinesLocator(locator, direction = 'stage') {
   if (!lineStagingRepository) {
     const { GitCommandService } = require('../../electron/git-command-service.cjs')
     const { RepositoryService } = require('../../electron/repository-service.cjs')
     lineStagingRepository = new RepositoryService(new GitCommandService(), () => repository)
   }
-  const result = await lineStagingRepository.stageHunkLines(locator)
+  const result = direction === 'unstage'
+    ? await lineStagingRepository.unstageHunkLines(locator)
+    : await lineStagingRepository.stageHunkLines(locator)
   if (result?.record) {
     records.unshift(result.record)
     if (records.length > 300) records.pop()
@@ -254,7 +257,8 @@ contextBridge.exposeInMainWorld('gitglass', {
   },
   getStagedOverview: async () => stagedOverview(),
   applyDiffHunk: async (direction, locator) => applyHunkLocator(direction, locator),
-  applyDiffHunkLines: async (locator) => applyHunkLinesLocator(locator),
+  applyDiffHunkLines: async (locator) => applyHunkLinesLocator(locator, 'stage'),
+  unstageDiffHunkLines: async (locator) => applyHunkLinesLocator(locator, 'unstage'),
 
   getCommits: async () => ({ commits: commits(), reason: '', limit: 80 }),
   queryHistory: async () => ({ commits: commits(), reason: '', limit: 200 }),

@@ -56,17 +56,19 @@ export function hunkOperationNotice(direction, result) {
   return { type: "error", text: reason || GENERIC_GIT_FAILURE };
 }
 
-// 按行暂存：成功时说明实际提交进索引的行数；本地拒绝与真实 Git 失败同样
-// 只说结果和下一步，原始 argv / stderr 仍只出现在命令账本里。
+// 按行操作（暂存 / 取消暂存）：成功时说明实际改动索引的行数；本地拒绝与真实
+// Git 失败同样只说结果和下一步，原始 argv / stderr 仍只出现在命令账本里。
+// 方向来自主进程的返回，渲染层不自己推断。
 export function hunkLineOperationNotice(result) {
+  const unstage = result?.direction === "unstage";
   if (result?.execution?.ok) {
     const count = result?.selectedLines
-    if (count === 1) return { type: "success", text: "已暂存所选 1 行。" };
+    if (count === 1) return { type: "success", text: unstage ? "已取消暂存所选 1 行。" : "已暂存所选 1 行。" };
     if (Number.isSafeInteger(count) && count > 1) {
       // 保留模板与参数，渲染时按当前界面语言翻译；不要先把数量拼进中文再查表。
-      return { type: "success", text: "已暂存所选 {count} 行。", params: { count } };
+      return { type: "success", text: unstage ? "已取消暂存所选 {count} 行。" : "已暂存所选 {count} 行。", params: { count } };
     }
-    return { type: "success", text: "已暂存所选行。" };
+    return { type: "success", text: unstage ? "已取消暂存所选行。" : "已暂存所选行。" };
   }
   const reason = String(result?.reason || "").trim();
   if (result?.record?.rejected) return localRejectionNotice(reason);

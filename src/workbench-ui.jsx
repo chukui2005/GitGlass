@@ -162,17 +162,22 @@ function hunkLineActionFor(lineActions, hunkIndex, range) {
       </button>
     );
   }
+  const unstage = lineActions.direction === "unstage";
   const count = selection.lines?.size || 0;
   // 中文与英文都要在 1 行时读得通顺：单数使用单独的文案，不做字符串拼接。
   const countLabel = count === 1 ? t("已选 1 行") : t("已选 {count} 行", { count });
-  const stageLabel = count === 1 ? t("暂存所选 1 行") : t("暂存所选 {count} 行", { count });
-  const stageTitle = count === 1 ? t("暂存所选的 1 行") : t("暂存所选的 {count} 行", { count });
+  const applyLabel = count === 1
+    ? t(unstage ? "取消暂存所选 1 行" : "暂存所选 1 行")
+    : t(unstage ? "取消暂存所选 {count} 行" : "暂存所选 {count} 行", { count });
+  const applyTitle = count === 1
+    ? t(unstage ? "取消暂存所选的 1 行" : "暂存所选的 1 行")
+    : t(unstage ? "取消暂存所选的 {count} 行" : "暂存所选的 {count} 行", { count });
   return (
     <span
       className="diff-line-selection"
       role="group"
       aria-label={t("按行选择此块：{range}", { range })}
-      title={t("按行选择新增或删除行，再暂存所选内容")}
+      title={t(unstage ? "按行选择新增或删除行，再取消暂存所选内容" : "按行选择新增或删除行，再暂存所选内容")}
     >
       <span className="diff-line-selection-count" role="status" aria-live="polite">
         {countLabel}
@@ -180,12 +185,12 @@ function hunkLineActionFor(lineActions, hunkIndex, range) {
       <button
         type="button"
         className="diff-hunk-action"
-        aria-label={stageLabel}
-        title={stageTitle}
+        aria-label={applyLabel}
+        title={applyTitle}
         disabled={!count || !lineActions.enabled}
         onClick={() => lineActions.onApply()}
       >
-        {t("暂存所选行")}
+        {t(unstage ? "取消暂存所选行" : "暂存所选行")}
       </button>
       <button
         type="button"

@@ -845,15 +845,16 @@ export function App() {
       setLoading(false);
     }
   }
-  // 按行暂存：一次只在一个未暂存 Diff 块里选择。行号是块体内的下标，
-  // 进入选择时绑定当前快照；重新读取 Diff、切文件或切库都会清空。
+  // 按行选择：暂存与取消暂存共用同一套界面，一次只在一个 Diff 块里选择。
+  // 行号是块体内的下标，进入选择时绑定当前快照与区域；重新读取 Diff、切文件
+  // 或切库都会清空，旧行号不会拿去改新的索引内容。
   function beginLineSelection(hunkIndex) {
-    if (!repo || loading || !diffHunks?.support?.ok || diffHunks.area !== "unstaged") return;
+    if (!repo || loading || !diffHunks?.support?.ok) return;
     const locator = diffHunks.support.hunks?.[hunkIndex];
     if (!locator) return;
     setLineSelection({
       path: diffHunks.path,
-      area: "unstaged",
+      area: diffHunks.area,
       snapshot: diffHunks.snapshot,
       hunkIndex,
       range: locator.range,
@@ -863,10 +864,11 @@ export function App() {
   function toggleLineSelection(hunkIndex, line) {
     if (!Number.isSafeInteger(line)) return;
     setLineSelection((current) => {
-      // 旧快照 / 别的块 / 别的文件的选择不能混进这次请求。
+      // 旧快照 / 别的块 / 别的文件 / 别的区域的选择不能混进这次请求。
       if (!current) return current;
       if (current.hunkIndex !== hunkIndex) return current;
-      if (!diffHunks || current.path !== diffHunks.path || current.snapshot !== diffHunks.snapshot) return current;
+      if (!diffHunks || current.path !== diffHunks.path) return current;
+      if (current.area !== diffHunks.area || current.snapshot !== diffHunks.snapshot) return current;
       const next = new Set(current.lines);
       if (next.has(line)) next.delete(line);
       else next.add(line);
@@ -877,15 +879,23 @@ export function App() {
     setLineSelection(null);
   }
   async function applyLineSelection() {
-    if (!repo || loading || !diffHunks?.support?.ok || diffHunks.area !== "unstaged") return;
+    if (!repo || loading || !diffHunks?.support?.ok) return;
     const selection = lineSelection;
     if (!selection || !selection.lines.size) return;
-    if (selection.path !== diffHunks.path || selection.snapshot !== diffHunks.snapshot) return;
+    if (selection.path !== diffHunks.path || selection.area !== diffHunks.area || selection.snapshot !== diffHunks.snapshot) return;
     const locator = diffHunks.support.hunks?.[selection.hunkIndex];
     if (!locator) return;
+    // 方向由选择的区域决定：已暂存区域调用取消暂存通道，未暂存区域调用暂存通道。
+    // 两条通道的载荷形状相同，渲染层不能自己声明方向。
+    const unstage = selection.area === "staged";
+    const bridge = unstage ? window.gitglass?.unstageDiffHunkLines : window.gitglass?.applyDiffHunkLines;
+    if (typeof bridge !== "function") {
+      setNotice({ type: "error", text: "当前环境不支持按行操作。" });
+      return;
+    }
     setLoading(true);
     try {
-      const result = await window.gitglass.applyDiffHunkLines({
+      const result = await bridge({
         path: diffHunks.path,
         snapshot: diffHunks.snapshot,
         hunk: locator,
@@ -1282,14 +1292,17 @@ export function App() {
           onApply: applyHunkSelection,
         }
       : null;
-  // 按行暂存只对未暂存的普通文本块开放：已暂存区域继续使用「取消暂存此块」，
-  // 反方向的按行语义不同，首版不提供。选择必须来自当前 Diff 的快照。
+  // 按行选择对两个区域都开放：未暂存区域表达「暂存所选行」，已暂存区域表达
+  // 「取消暂存所选行」。两者都要求主进程确认过这个 Diff 可以按行操作，
+  // 选择必须来自当前 Diff 的快照。
   const lineActions =
-    hunkActions && diffHunks?.area === "unstaged" && diffHunks.support?.ok
+    hunkActions && diffHunks?.support?.ok
       ? {
+          direction: diffHunks.area === "staged" ? "unstage" : "stage",
           selection:
             lineSelection &&
             lineSelection.path === diffHunks.path &&
+            lineSelection.area === diffHunks.area &&
             lineSelection.snapshot === diffHunks.snapshot
               ? lineSelection
               : null,
