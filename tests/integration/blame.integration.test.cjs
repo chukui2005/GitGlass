@@ -8,6 +8,31 @@ const { RepositoryService } = require('../../electron/repository-service.cjs')
 const OLD_PATH = '配置 note.txt'
 const NEW_PATH = 'docs/配置 renamed.txt'
 
+// Resolve ssh-keygen without relying on an interactive shell PATH. The Windows
+// OpenSSH Client installs to a stable absolute path; `where.exe` is the fallback
+// for non-default installs. GITGLASS_SSH_KEYGEN makes the lookup explicit in CI.
+function resolveSshKeygen() {
+  const override = process.env.GITGLASS_SSH_KEYGEN
+  if (override) {
+    if (fs.existsSync(override)) return override
+    throw new Error(`GITGLASS_SSH_KEYGEN does not exist: ${override}`)
+  }
+  if (process.platform !== 'win32') return 'ssh-keygen'
+  const windowsRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows'
+  const installed = path.join(windowsRoot, 'System32', 'OpenSSH', 'ssh-keygen.exe')
+  if (fs.existsSync(installed)) return installed
+  try {
+    const found = execFileSync('where.exe', ['ssh-keygen.exe'], { encoding: 'utf8', windowsHide: true })
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean)
+    if (found && fs.existsSync(found)) return found
+  } catch {
+    // Fall through to the explicit dependency error below.
+  }
+  throw new Error('ssh-keygen was not found. Install the Windows OpenSSH Client or set GITGLASS_SSH_KEYGEN to ssh-keygen.exe.')
+}
+
 let cwd
 let commands
 let repository
@@ -304,7 +329,7 @@ describe('real Git blame integration', () => {
   it('keeps signature output out of structured commit reads', async () => {
     await setup()
     const key = path.join(cwd, 'signing_key')
-    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key], { stdio: 'ignore', windowsHide: true })
+    execFileSync(resolveSshKeygen(), ['-q', '-t', 'ed25519', '-N', '', '-f', key], { stdio: 'ignore', windowsHide: true })
     const publicKey = fs.readFileSync(`${key}.pub`, 'utf8').trim()
     const allowedSigners = path.join(cwd, 'allowed_signers')
     fs.writeFileSync(allowedSigners, `fixture@example.test ${publicKey}\n`, 'utf8')
@@ -329,6 +354,26 @@ describe('real Git blame integration', () => {
     const detail = await repository.commitDetail(signed)
     expect(detail).toMatchObject({ ok: true, hash: signed, subject: 'chore: signed commit' })
     expect(detail.changedFiles).toContainEqual({ status: 'A', path: 'signed.txt', oldPath: null })
+
+    // Ordinary, filtered and file-history log reads must contain only real
+    // commits; a signature verification line would otherwise parse as a row.
+    const page = await repository.commits()
+    expect(page.record.argv).toContain('--no-show-signature')
+    expect(page.commits).toHaveLength(5)
+    expect(page.commits[0]).toMatchObject({ hash: signed, subject: 'chore: signed commit' })
+    expect(page.commits.every((entry) => /^[0-9a-f]{40}$/.test(entry.hash))).toBe(true)
+    expect(page.commits.some((entry) => entry.subject.includes('Good "git" signature'))).toBe(false)
+
+    const filtered = await repository.queryHistory({ keyword: 'signed', author: '', branch: '', filePath: '' })
+    expect(filtered.record.argv).toContain('--no-show-signature')
+    expect(filtered.commits).toHaveLength(1)
+    expect(filtered.commits[0]).toMatchObject({ hash: signed, subject: 'chore: signed commit' })
+    expect(filtered.commits.every((entry) => /^[0-9a-f]{40}$/.test(entry.hash))).toBe(true)
+
+    const fileHistory = await repository.fileHistory('signed.txt')
+    expect(fileHistory.record.argv).toContain('--no-show-signature')
+    expect(fileHistory.entries).toHaveLength(1)
+    expect(fileHistory.entries[0]).toMatchObject({ hash: signed, subject: 'chore: signed commit' })
 
     expect(bySha.record.argv).toContain('--no-show-signature')
     expect(detail.detail.argv).toContain('--no-show-signature')
