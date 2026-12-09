@@ -186,7 +186,7 @@ const refs = () => {
 const commitById = (hash) => {
   const verified = execute(['rev-parse', '--verify', `${hash}^{commit}`], 'Verify history commit')
   if (!verified.result.ok) return { ok: false, commit: null, reason: '提交不存在或不是有效提交。' }
-  const shown = execute(['show', '-s', '--no-ext-diff', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D', verified.result.stdout.trim()], 'Read commit by ID')
+  const shown = execute(['show', '-s', '--no-show-signature', '--no-ext-diff', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D', verified.result.stdout.trim()], 'Read commit by ID')
   const commit = shown.result.ok ? parseCommits(shown.result.stdout)[0] || null : null
   return { ok: Boolean(commit), commit, reason: commit ? '' : '无法按提交 ID 读取该提交。' }
 }
@@ -261,9 +261,9 @@ contextBridge.exposeInMainWorld('gitglass', {
   getRefs: async () => refs(),
   getCommit: async (hash) => commitById(hash),
   getCommitDetail: async (hash) => {
-    const detail = execute(['show', '--no-ext-diff', '--format=%B%x1e%an%x1f%ae%x1f%aI', '--shortstat', hash], 'Read commit detail and statistics')
+    const detail = execute(['show', '--no-show-signature', '--no-ext-diff', '--format=%B%x1e%an%x1f%ae%x1f%aI', '--shortstat', hash], 'Read commit detail and statistics')
     if (!detail.result.ok) return { ok: false }
-    const changed = execute(['show', '--no-ext-diff', '--format=', '--name-status', '-z', hash], 'Read commit changed files')
+    const changed = execute(['show', '--no-show-signature', '--no-ext-diff', '--format=', '--name-status', '-z', hash], 'Read commit changed files')
     return {
       ok: true,
       hash,

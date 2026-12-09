@@ -279,6 +279,20 @@ describe('history review UI (rendered)', () => {
     ).toBeInTheDocument()
   })
 
+  it('explains a truncated changed-file list instead of claiming there are no files', async () => {
+    const { user } = await renderHistory({
+      getCommitDetail: vi.fn(async (hash) =>
+        commitDetailFixture({ hash, changedFiles: [], changedFilesTruncated: true }),
+      ),
+    })
+
+    await user.click(screen.getByRole('button', { name: `查看提交 ${HEAD_COMMIT.subject}` }))
+    expect(
+      await screen.findByText('改动文件列表已截断，未显示不完整的路径。'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('没有读取到改动文件。')).toBeNull()
+  })
+
   it('guides the user to open a repository before the commit list can fill up', async () => {
     await renderHistory({ getState: async () => ({ ok: false, path: '', branch: '', files: [] }) })
     expect(await screen.findByText('打开仓库后可查看提交历史。')).toBeInTheDocument()

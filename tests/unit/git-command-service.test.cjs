@@ -373,6 +373,11 @@ describe('redactCredentials', () => {
     expect(redacted).toContain('https://example.com/repo')
   })
 
+  it('redacts each NUL-delimited record without swallowing the next path', () => {
+    const raw = 'a&token=sample.txt\0normal file.txt\0'
+    expect(redactCredentials(raw)).toBe('a&token=<redacted>\0normal file.txt\0')
+  })
+
   it('keeps ordinary output untouched', () => {
     expect(redactCredentials('git@github.com:owner/repo.git')).toBe('git@github.com:owner/repo.git')
     expect(redactCredentials('https://github.com/owner/repo')).toBe('https://github.com/owner/repo')

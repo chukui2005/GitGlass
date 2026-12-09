@@ -45,7 +45,8 @@ import { t } from "./i18n.js";
  * @property {number} [filesChanged]
  * @property {number} [insertions]
  * @property {number} [deletions]
- * @property {{ status: string, path: string }[]} [changedFiles]
+ * @property {{ status: string, path: string, oldPath?: string | null }[]} [changedFiles]
+ * @property {boolean} [changedFilesTruncated]
  */
 
 /**

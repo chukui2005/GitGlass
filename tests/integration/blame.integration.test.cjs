@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { execFileSync } = require('node:child_process')
 const { GitCommandService } = require('../../electron/git-command-service.cjs')
 const { RepositoryService } = require('../../electron/repository-service.cjs')
 
@@ -176,6 +177,7 @@ describe('real Git blame integration', () => {
     expect(renameDetail.files.argv).toEqual([
       'git',
       'show',
+      '--no-show-signature',
       '--no-ext-diff',
       '--format=',
       '--name-status',
@@ -204,6 +206,32 @@ describe('real Git blame integration', () => {
       path: NEW_PATH,
       oldPath: null,
     })
+  }, 30_000)
+
+  it('parses token-like paths from raw name-status output and opens both files in blame', async () => {
+    await setup()
+    await write('a&token=sample.txt', 'token-like path line\n')
+    await write('normal file.txt', 'normal path line\n')
+    const tokenCommit = await commit('test: token-like paths', 'Token Author <token@example.test>', '2020-09-10T18:30:00+08:00')
+
+    const detail = await repository.commitDetail(tokenCommit)
+    expect(detail.changedFiles).toEqual(expect.arrayContaining([
+      { status: 'A', path: 'a&token=sample.txt', oldPath: null },
+      { status: 'A', path: 'normal file.txt', oldPath: null },
+    ]))
+    // The ledger copy is redacted, but redaction stops at NUL: the next ordinary
+    // path is still present instead of being swallowed by the token value.
+    expect(detail.files.stdout).toContain('<redacted>')
+    expect(detail.files.stdout).toContain('\0')
+    expect(detail.files.stdout).toContain('normal file.txt')
+    expect(detail.files.stdout).not.toContain('a&token=sample.txt')
+
+    const tokenBlame = await repository.fileBlame(tokenCommit, 'a&token=sample.txt')
+    expect(tokenBlame).toMatchObject({ ok: true, path: 'a&token=sample.txt' })
+    expect(tokenBlame.lines.map((line) => line.content)).toEqual(['token-like path line'])
+    const normalBlame = await repository.fileBlame(tokenCommit, 'normal file.txt')
+    expect(normalBlame).toMatchObject({ ok: true, path: 'normal file.txt' })
+    expect(normalBlame.lines.map((line) => line.content)).toEqual(['normal path line'])
   }, 30_000)
 
   it('does not apply textconv drivers or change their cache notes', async () => {
@@ -271,6 +299,40 @@ describe('real Git blame integration', () => {
       authorName: 'Outside Author',
     })
     expect(detail.changedFiles).toContainEqual({ status: 'A', path: 'outside.txt', oldPath: null })
+  }, 30_000)
+
+  it('keeps signature output out of structured commit reads', async () => {
+    await setup()
+    const key = path.join(cwd, 'signing_key')
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key], { stdio: 'ignore', windowsHide: true })
+    const publicKey = fs.readFileSync(`${key}.pub`, 'utf8').trim()
+    const allowedSigners = path.join(cwd, 'allowed_signers')
+    fs.writeFileSync(allowedSigners, `fixture@example.test ${publicKey}\n`, 'utf8')
+    const forward = (value) => value.replace(/\\/g, '/')
+    await run(['config', 'gpg.format', 'ssh'])
+    await run(['config', 'user.signingkey', forward(key)])
+    await run(['config', 'gpg.ssh.allowedSignersFile', forward(allowedSigners)])
+
+    await write('signed.txt', 'signed line\n')
+    await run(['add', '-A'])
+    expect((await run(['commit', '-S', '-m', 'chore: signed commit'])).ok).toBe(true)
+    const signed = (await run(['rev-parse', 'HEAD'])).stdout.trim()
+    // A valid signature is required, not just a gpgsig header.
+    expect((await run(['verify-commit', signed])).ok).toBe(true)
+
+    await run(['config', 'log.showSignature', 'true'])
+    const bySha = await repository.commitBySha(signed)
+    expect(bySha).toMatchObject({
+      ok: true,
+      commit: { hash: signed, subject: 'chore: signed commit' },
+    })
+    const detail = await repository.commitDetail(signed)
+    expect(detail).toMatchObject({ ok: true, hash: signed, subject: 'chore: signed commit' })
+    expect(detail.changedFiles).toContainEqual({ status: 'A', path: 'signed.txt', oldPath: null })
+
+    expect(bySha.record.argv).toContain('--no-show-signature')
+    expect(detail.detail.argv).toContain('--no-show-signature')
+    expect(detail.files.argv).toContain('--no-show-signature')
   }, 30_000)
 
   it('reads a real Chinese history file line by line without decoding damage', async () => {

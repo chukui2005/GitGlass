@@ -33,7 +33,7 @@ describe('real history and review integration', () => {
     expect(history.commits[2].parents).toEqual([])
     const detail = await repository.commitDetail(history.commits[0].hash)
     expect(detail.ok).toBe(true)
-    expect(detail.detail.argv).toEqual(['git', 'show', '--no-ext-diff', '--format=%B%x1e%an%x1f%ae%x1f%aI', '--shortstat', '--find-renames', history.commits[0].hash])
+    expect(detail.detail.argv).toEqual(['git', 'show', '--no-show-signature', '--no-ext-diff', '--format=%B%x1e%an%x1f%ae%x1f%aI', '--shortstat', '--find-renames', history.commits[0].hash])
     // V0.5.2：详情解析出完整说明、作者邮箱与变更统计。
     expect(detail.message).toBe('refactor: rename history file')
     expect(detail.authorName).toBe('History Test')

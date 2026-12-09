@@ -112,6 +112,70 @@ describe('Diff read contract for hunk operations', () => {
   })
 })
 
+describe('Commit detail structured reads', () => {
+  const HASH = 'a'.repeat(40)
+  const DETAIL = 'feat: raw path\n\n\u001eRaw Author\u001fraw@example.test\u001f2026-01-01T00:00:00+08:00\n 2 files changed, 2 insertions(+)'
+
+  function commitDetailCommands({ raw, redacted, outputTruncated = false }) {
+    const requests = []
+    const recordFor = (request, stdout, extra = {}) => ({
+      ...request,
+      argv: ['git', ...request.argv],
+      displayCommand: `git ${request.argv.join(' ')}`,
+      stdout,
+      stderr: '',
+      exitCode: 0,
+      ok: true,
+      outputTruncated: false,
+      ...extra,
+    })
+    return {
+      requests,
+      run: async (request) => {
+        requests.push(request)
+        return recordFor(request, request.argv[0] === 'rev-parse' ? `${HASH}\n` : DETAIL)
+      },
+      runCapturingOutput: async (request) => {
+        requests.push(request)
+        return {
+          record: recordFor(request, redacted, { outputTruncated }),
+          stdout: raw,
+        }
+      },
+    }
+  }
+
+  it('parses --name-status -z from raw stdout, not the redacted ledger copy', async () => {
+    const commands = commitDetailCommands({
+      raw: 'M\0a&token=sample.txt\0A\0normal file.txt\0',
+      redacted: 'M\0a&token=<redacted>\0A\0normal file.txt\0',
+    })
+    const repo = new RepositoryService(commands, () => 'D:/repo')
+    const detail = await repo.commitDetail(HASH)
+
+    expect(detail.changedFiles).toEqual([
+      { status: 'M', path: 'a&token=sample.txt', oldPath: null },
+      { status: 'A', path: 'normal file.txt', oldPath: null },
+    ])
+    // The ledger copy is still redacted and keeps the NUL boundary.
+    expect(detail.files.stdout).toBe('M\0a&token=<redacted>\0A\0normal file.txt\0')
+    expect(detail.files.stdout).not.toContain('a&token=sample.txt\0A')
+    expect(commands.requests.find((request) => request.argv[0] === 'show' && request.argv.includes('--name-status')).argv).toContain('--no-show-signature')
+  })
+
+  it('withholds changed paths when the structured read is truncated', async () => {
+    const commands = commitDetailCommands({
+      raw: 'M\0a.txt\0M\0b',
+      redacted: 'M\0a.txt\0M\0b',
+      outputTruncated: true,
+    })
+    const repo = new RepositoryService(commands, () => 'D:/repo')
+    const detail = await repo.commitDetail(HASH)
+
+    expect(detail).toMatchObject({ ok: true, changedFiles: [], changedFilesTruncated: true })
+  })
+})
+
 describe('Remote URL safety', () => {
   it('removes credentials, query parameters, and fragments before a remote URL reaches the ledger', () => {
     const value = redactRemoteUrl('https://token:secret@example.test/team/repo.git?access_token=abc#private\n')

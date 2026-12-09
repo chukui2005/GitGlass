@@ -29,6 +29,14 @@ const URL_QUERY_SECRETS = /([?&](?:access_token|auth|key|password|passwd|pwd|sec
  */
 function redactCredentials(value) {
   const text = String(value ?? '')
+  // -z output uses NUL as a record separator. A token/query value must not
+  // consume a NUL and swallow the next path: redact each complete record
+  // independently, then put the separators back unchanged.
+  if (!text.includes('\0')) return redactCredentialSegment(text)
+  return text.split('\0').map(redactCredentialSegment).join('\0')
+}
+
+function redactCredentialSegment(text) {
   if (!CREDENTIAL_HINTS.test(text)) return text
   return text
     .replace(URL_CREDENTIALS, (match) => match.replace(/\/\/[^/\s@"']{1,512}@/, '//'))
