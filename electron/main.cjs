@@ -44,6 +44,7 @@ const REPOSITORY_WRITE_CHANNELS = new Set([
   'git:operate',
   'hunk:apply',
   'hunk:apply-lines',
+  'hunk:unstage-lines',
   'remote:execute',
   'branch:execute',
   'safety:discard:execute',
@@ -396,10 +397,11 @@ handleRepository('hunk:apply', (_event, direction, locator) => {
   if (direction === 'unstage') return repository.unstageHunk(locator)
   return Promise.resolve({ ok: false, direction: '', area: '', path: '', hunk: null, execution: null, record: null, state: null, reason: '不支持的 Diff 块操作。' })
 })
-// 按行暂存（首版只有暂存方向）：接收文件、快照、块与块内行号，主进程重读真实
-// Diff 后自行构造部分补丁。没有「取消暂存所选行」入口：反方向语义不同，
-// 不在这里用同一个载荷猜测方向。
+// 按行暂存 / 按行取消暂存（两条独立通道，方向不由渲染层声明）：接收文件、快照、
+// 块与块内行号，主进程重读真实 Diff 后自行构造部分补丁。取消暂存的方向基准是
+// HEAD，语义与暂存相反，因此单独注册而不是让载荷里的字段决定方向。
 handleRepository('hunk:apply-lines', (_event, locator) => repository.stageHunkLines(locator))
+handleRepository('hunk:unstage-lines', (_event, locator) => repository.unstageHunkLines(locator))
 handleRepository('git:operate', async (_event, action, payload = {}) => {
   let execution
   if (action === 'stage') execution = await repository.stage(payload.path)

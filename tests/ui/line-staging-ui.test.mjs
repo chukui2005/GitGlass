@@ -181,7 +181,7 @@ describe('line staging in the workbench (rendered)', () => {
     expect(screen.getByRole('button', { name: '选择文件 app.js' })).toBeInTheDocument()
   })
 
-  it('does not offer line staging for staged diffs, which keep whole-hunk unstaging', async () => {
+  it('offers line selection alongside whole-hunk unstaging for staged diffs', async () => {
     const { user } = await renderWorkspace({
       getDiff: async (file) =>
         file.area === 'staged'
@@ -192,7 +192,10 @@ describe('line staging in the workbench (rendered)', () => {
     await waitFor(() => {
       expect(screen.getAllByRole('button', { name: /^取消暂存此块：/ })).toHaveLength(2)
     })
-    expect(screen.queryByRole('button', { name: /^按行选择此块：/ })).toBeNull()
+    // 已暂存区域同时保留整块入口与按行入口；按行方向由区域决定（取消暂存）。
+    expect(screen.getAllByRole('button', { name: /^按行选择此块：/ })).toHaveLength(2)
+    await user.click(lineEntry('@@ -1,6 +1,6 @@'))
+    expect(screen.getByText('取消暂存所选行')).toBeInTheDocument()
   })
 
   it('does not offer line staging when the main process refused the diff', async () => {

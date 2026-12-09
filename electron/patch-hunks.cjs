@@ -35,7 +35,7 @@ const REASON_TRUNCATED = 'Diff 已截断，无法确认块的完整范围。请�
 const REASON_UNKNOWN_OUTPUT = '无法确认这段 Diff 的块范围。请刷新后重试，或使用整文件操作。'
 const REASON_ADDED_OR_DELETED = '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。'
 const REASON_MODE_CHANGE = '此文件同时包含权限变化与文本块，按块操作会连权限一起改动，首版不支持。请使用整文件操作。'
-// 按行暂存（首版只处理未暂存区域）的拒绝原因。选择由渲染层表达为「块内行号」，
+// 按行操作（暂存 / 取消暂存）的拒绝原因。选择由渲染层表达为「块内行号」，
 // 主进程重新读取 Diff 后逐条核对，任何不可靠的情况都走这里，绝不猜测。
 const REASON_LINE_SELECTION_EMPTY = '请先选择要暂存的新增行或删除行。'
 const REASON_LINE_SELECTION_INVALID = '所选行已变化或不属于这个 Diff 块，请刷新工作区后重试。'
@@ -44,6 +44,27 @@ const REASON_LINE_SELECTION_NEWLINE = '所选行依赖同一块中未选中的�
 // 一次请求的选择上限：行号清单来自主进程下发的块位置，超出范围说明请求是伪造或过期的。
 const MAX_SELECTED_LINES = 2000
 const REASON_LINE_SELECTION_LIMIT = `单次最多按行暂存 ${MAX_SELECTED_LINES} 行；请减少选择后重试。`
+// 取消暂存方向的选择语义相反（把索引里已暂存的改动撤回），原因文本必须说清方向，
+// 否则用户在已暂存区域看到的提示会指向相反的操作。
+const REASON_LINE_UNSELECTION_EMPTY = '请先选择要取消暂存的新增行或删除行。'
+const REASON_LINE_UNSELECTION_KIND = '只能选择新增行或删除行；上下文行不能单独取消暂存。'
+const REASON_LINE_UNSELECTION_NEWLINE = '所选行依赖同一块中未选中的换行改动，无法只取消暂存这一部分。请把这一行前后的改动一起选中，或整块取消暂存。'
+const REASON_LINE_UNSELECTION_LIMIT = `单次最多按行取消暂存 ${MAX_SELECTED_LINES} 行；请减少选择后重试。`
+
+/**
+ * 方向对应的按行拒绝原因。校验层与补丁构建层共用同一组文案，避免两处漂移。
+ * @param {'stage' | 'unstage'} direction
+ */
+function lineSelectionReasons(direction) {
+  const unstage = direction === 'unstage'
+  return {
+    empty: unstage ? REASON_LINE_UNSELECTION_EMPTY : REASON_LINE_SELECTION_EMPTY,
+    invalid: REASON_LINE_SELECTION_INVALID,
+    kind: unstage ? REASON_LINE_UNSELECTION_KIND : REASON_LINE_SELECTION_KIND,
+    newline: unstage ? REASON_LINE_UNSELECTION_NEWLINE : REASON_LINE_SELECTION_NEWLINE,
+    limit: unstage ? REASON_LINE_UNSELECTION_LIMIT : REASON_LINE_SELECTION_LIMIT,
+  }
+}
 
 /**
  * 一个 Diff 块：块头、位置、原样块体与内容摘要。`index` 是它在本次输出里的序号。
@@ -213,15 +234,24 @@ function hunkRange(hunk) {
 }
 
 /**
- * 按行选择构建补丁：只把选中的新增行/删除行写进索引，其余改动留在工作区。
+ * 按行选择构建补丁。方向决定补丁的相对语义，两者都只改动被选中的行：
  *
- * 语义（以「索引 → 工作区」的原始 Diff 为基准，正向应用）：
+ * 暂存（以「索引 → 工作区」的原始 Diff 为基准，正向应用进索引）：
  * - 选中的 `+` 行原样保留；
  * - 未选中的 `+` 行整行丢弃（索引里不该出现它）；
  * - 选中的 `-` 行原样保留（索引里删除它）；
  * - 未选中的 `-` 行改成上下文行（索引里保留它）。
  * 未选中的删除行改成上下文后，旧侧内容与原始 Diff 完全一致，`git apply --cached`
  * 因此只会改动选中行。新块头由这里重新计算，不复用原块头里的函数上下文。
+ *
+ * 取消暂存（以「HEAD → 索引」的原始 Diff 为基准，用 `-R` 反向应用进索引）：
+ * 反向应用时补丁的新侧（`+` 与上下文）必须与当前索引逐行一致，旧侧就是目标内容。
+ * - 选中的 `+` 行原样保留：反向应用会把它从索引里删掉（撤回新增）；
+ * - 未选中的 `+` 行改成上下文行：它留在索引两侧，不会被撤回；
+ * - 选中的 `-` 行原样保留：反向应用会把它写回索引（撤回删除）；
+ * - 未选中的 `-` 行整行丢弃：它仍然保持已删除，两侧都不出现。
+ * 因此块内只选替换的一侧时，索引会如实留下「删除仍在、新增已撤回」或相反的结果，
+ * 而不是把相邻的另一行一起改掉。
  *
  * 文件末尾无换行的标记行跟随它前面的那一行：该行被丢弃时标记一起丢弃；未选中的
  * 删除行改成上下文时，如果它原本是「无换行」的最后一行，新侧就不能再出现任何行，
@@ -230,21 +260,24 @@ function hunkRange(hunk) {
  * @param {ParsedPatch} parsed
  * @param {number} index
  * @param {number[]} selectedLines 块体内的行下标（不含块头；标记行可占下标但不可选）
+ * @param {'stage' | 'unstage'} [direction]
  * @returns {{ ok: boolean, reason: string, patch: string, oldStart: number, oldLines: number, newStart: number, newLines: number, oldSideLines: string[], newSideLines: string[], oldSideNoNewline: boolean, newSideNoNewline: boolean }}
  */
-function buildPartialHunkPatch(parsed, index, selectedLines) {
+function buildPartialHunkPatch(parsed, index, selectedLines, direction = 'stage') {
+  const unstage = direction === 'unstage'
+  const reasons = lineSelectionReasons(direction)
   const rejected = (reason) => ({ ok: false, reason, patch: '', oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, oldSideLines: [], newSideLines: [], oldSideNoNewline: false, newSideNoNewline: false })
   const hunk = parsed?.hunks?.[index]
   if (!hunk) return rejected('所选 Diff 块已不存在，请刷新后重试。')
-  if (!Array.isArray(selectedLines) || !selectedLines.length) return rejected(REASON_LINE_SELECTION_EMPTY)
-  if (selectedLines.length > MAX_SELECTED_LINES) return rejected(REASON_LINE_SELECTION_LIMIT)
+  if (!Array.isArray(selectedLines) || !selectedLines.length) return rejected(reasons.empty)
+  if (selectedLines.length > MAX_SELECTED_LINES) return rejected(reasons.limit)
   const body = hunk.lines.slice(1)
   const selected = new Set()
   for (const lineIndex of selectedLines) {
-    if (!Number.isSafeInteger(lineIndex) || lineIndex < 0 || lineIndex >= body.length) return rejected(REASON_LINE_SELECTION_INVALID)
-    if (selected.has(lineIndex)) return rejected(REASON_LINE_SELECTION_INVALID)
+    if (!Number.isSafeInteger(lineIndex) || lineIndex < 0 || lineIndex >= body.length) return rejected(reasons.invalid)
+    if (selected.has(lineIndex)) return rejected(reasons.invalid)
     const line = body[lineIndex]
-    if (!line.startsWith('+') && !line.startsWith('-')) return rejected(REASON_LINE_SELECTION_KIND)
+    if (!line.startsWith('+') && !line.startsWith('-')) return rejected(reasons.kind)
     selected.add(lineIndex)
   }
   /** @type {Array<{ kind: '+' | '-' | ' ', text: string, marker: string, converted: boolean }>} */
@@ -260,11 +293,16 @@ function buildPartialHunkPatch(parsed, index, selectedLines) {
     const marker = body[lineIndex + 1]?.startsWith('\\') ? body[lineIndex + 1] : ''
     if (line.startsWith('+')) {
       if (selected.has(lineIndex)) entries.push({ kind: '+', text: line, marker, converted: false })
+      // 取消暂存：未选中的新增行属于「仍然暂存在索引里」的改动，改成上下文后
+      // 反向应用不会删掉它。
+      else if (unstage) entries.push({ kind: ' ', text: ` ${line.slice(1)}`, marker, converted: true })
       continue
     }
     if (line.startsWith('-')) {
       if (selected.has(lineIndex)) entries.push({ kind: '-', text: line, marker, converted: false })
-      else entries.push({ kind: ' ', text: ` ${line.slice(1)}`, marker, converted: true })
+      // 暂存：未选中的删除行留在索引里，改成上下文。取消暂存：未选中的删除行
+      // 仍然是已暂存的删除，两侧都不出现。
+      else if (!unstage) entries.push({ kind: ' ', text: ` ${line.slice(1)}`, marker, converted: true })
       continue
     }
     entries.push({ kind: ' ', text: line, marker, converted: false })
@@ -276,19 +314,36 @@ function buildPartialHunkPatch(parsed, index, selectedLines) {
     const rest = entries.slice(entryIndex + 1)
     if (entry.kind === '+' && rest.length) return rejected(REASON_UNKNOWN_OUTPUT)
     if (entry.kind === ' ') {
-      if (rest.length) return rejected(entry.converted ? REASON_LINE_SELECTION_NEWLINE : REASON_UNKNOWN_OUTPUT)
+      if (rest.length) return rejected(entry.converted ? reasons.newline : REASON_UNKNOWN_OUTPUT)
     }
-    if (entry.kind === '-' && rest.some((next) => next.kind !== '+')) return rejected(REASON_UNKNOWN_OUTPUT)
+    if (entry.kind === '-' && rest.some((next) => next.kind !== '+')) {
+      // 取消暂存时，后面只可能剩下「改成上下文的未选中新增行」：恢复的行没有换行、
+      // 索引里后面却还有内容，属于同一类换行依赖。
+      const onlyConverted = rest.every((next) => next.kind === ' ' && next.converted)
+      return rejected(unstage && onlyConverted ? reasons.newline : REASON_UNKNOWN_OUTPUT)
+    }
   }
   const oldLines = entries.filter((entry) => entry.kind !== '+').length
   const newLines = entries.filter((entry) => entry.kind !== '-').length
-  if (!oldLines && !newLines) return rejected(REASON_LINE_SELECTION_INVALID)
-  const oldStart = hunk.oldStart
-  // -U3 下只有空文件会得到 0 行旧侧；其他「无上下文插入」无法与索引内容对照，拒绝。
-  if (oldLines === 0 && oldStart !== 0) return rejected(REASON_UNKNOWN_OUTPUT)
-  // 只包含这一块时，这一块之前的索引内容与目标内容相同，新侧起始行号就是旧侧起始行号；
-  // 空文件（旧侧起始为 0）和新侧为空（删掉整份内容）是两条需要单独归一化的边界。
-  const newStart = newLines === 0 ? Math.max(0, oldStart - 1) : oldStart === 0 ? 1 : oldStart
+  if (!oldLines && !newLines) return rejected(reasons.invalid)
+  let oldStart
+  let newStart
+  if (unstage) {
+    // 反向应用按补丁的新侧（索引行号）定位，块头的新侧起始行号就是原始 Diff 的
+    // 索引位置；旧侧是目标内容，替换区域之前两侧行数相同，因此起始行号一致。
+    newStart = hunk.newStart
+    if (newLines === 0 && newStart !== 0) return rejected(REASON_UNKNOWN_OUTPUT)
+    if (newLines > 0 && newStart < 1) return rejected(REASON_UNKNOWN_OUTPUT)
+    oldStart = oldLines === 0 ? Math.max(0, newStart - 1) : newStart || 1
+  } else {
+    oldStart = hunk.oldStart
+    // -U3 下只有空文件会得到 0 行旧侧；其他「无上下文插入」无法与索引内容对照，拒绝。
+    if (oldLines === 0 && oldStart !== 0) return rejected(REASON_UNKNOWN_OUTPUT)
+    if (oldLines > 0 && oldStart < 1) return rejected(REASON_UNKNOWN_OUTPUT)
+    // 只包含这一块时，这一块之前的索引内容与目标内容相同，新侧起始行号就是旧侧起始行号；
+    // 空文件（旧侧起始为 0）和新侧为空（删掉整份内容）是两条需要单独归一化的边界。
+    newStart = newLines === 0 ? Math.max(0, oldStart - 1) : oldStart === 0 ? 1 : oldStart
+  }
   const header = `@@ -${rangeSpan(oldStart, oldLines)} +${rangeSpan(newStart, newLines)} @@`
   const patch = [...parsed.header, header, ...entries.flatMap((entry) => (entry.marker ? [entry.text, entry.marker] : [entry.text]))].join('\n') + '\n'
   const oldSideEntries = entries.filter((entry) => entry.kind !== '+')
@@ -326,49 +381,59 @@ function splitFileContent(content) {
 }
 
 /**
- * 用当前索引的真实文件内容，独立计算「选中行暂存后」应有的完整索引内容。
- * 这里只按块头声明的旧行号做确定性替换，不依赖 git apply 的上下文/偏移匹配：
- * - 先核对旧行号范围内的内容与原始 Diff 的旧侧逐行一致；
- * - 再把旧侧范围替换成部分补丁的新侧（上下文 + 选中的新增行）；
+ * 用当前索引的真实文件内容，独立计算「按行操作后」应有的完整索引内容。
+ * 这里只按块头声明的行号做确定性替换，不依赖 git apply 的上下文/偏移匹配：
+ * - 先核对源行号范围内的内容与补丁源侧逐行一致；
+ * - 再把源范围替换成补丁目标侧；
  * - 文件末尾无换行标记决定最终内容是否带结尾换行。
- * 任何一处对不上都返回中文原因，调用方必须放弃这次暂存。
+ * 暂存时源侧是旧侧（索引当前内容）、目标侧是新侧；取消暂存走反向应用，
+ * 源侧是新侧（索引当前内容）、目标侧是旧侧。
+ * 任何一处对不上都返回中文原因，调用方必须放弃这次操作。
  *
  * @param {string} oldContent 当前索引中的完整文件内容
  * @param {ReturnType<typeof buildPartialHunkPatch>} partial
+ * @param {'stage' | 'unstage'} [direction]
  * @returns {{ ok: boolean, reason: string, content: string }}
  */
-function expectedIndexContent(oldContent, partial) {
+function expectedIndexContent(oldContent, partial, direction = 'stage') {
+  const unstage = direction === 'unstage'
   const mismatch = { ok: false, reason: '索引内容与 Diff 不一致，请刷新后重试。', content: '' }
   if (!partial?.ok) return { ok: false, reason: partial?.reason || '所选行已不存在，请刷新后重试。', content: '' }
   const { lines, endsWithNewline } = splitFileContent(oldContent)
-  const start = partial.oldLines === 0 ? 0 : partial.oldStart - 1
-  const end = start + partial.oldLines
+  const sourceLines = unstage ? partial.newSideLines : partial.oldSideLines
+  const targetLines = unstage ? partial.oldSideLines : partial.newSideLines
+  const sourceNoNewline = unstage ? partial.newSideNoNewline : partial.oldSideNoNewline
+  const targetNoNewline = unstage ? partial.oldSideNoNewline : partial.newSideNoNewline
+  const sourceStart = unstage ? partial.newStart : partial.oldStart
+  const sourceCount = unstage ? partial.newLines : partial.oldLines
+  const start = sourceCount === 0 ? 0 : sourceStart - 1
+  const end = start + sourceCount
   if (start < 0 || end > lines.length) return mismatch
-  if (partial.oldLines === 0) {
-    // 只有空文件会走到这里（builder 已拒绝非 0 起始的零行旧侧）。
+  if (sourceCount === 0) {
+    // 只有空文件会走到这里（builder 已拒绝非 0 起始的零行源侧）。
     if (lines.length) return mismatch
   } else {
     const region = lines.slice(start, end)
-    if (region.length !== partial.oldSideLines.length) return mismatch
+    if (region.length !== sourceLines.length) return mismatch
     for (let offset = 0; offset < region.length; offset += 1) {
-      if (region[offset] !== partial.oldSideLines[offset]) return mismatch
+      if (region[offset] !== sourceLines[offset]) return mismatch
     }
-    // 旧侧最后一行若带「无换行」标记，它必须同时是文件末尾且文件确实没有结尾换行。
-    if (partial.oldSideNoNewline) {
+    // 源侧最后一行若带「无换行」标记，它必须同时是文件末尾且文件确实没有结尾换行。
+    if (sourceNoNewline) {
       if (end !== lines.length || endsWithNewline) return mismatch
     } else if (end === lines.length && !endsWithNewline) {
       return mismatch
     }
   }
-  // 新侧声明「无换行」时，替换区域必须是文件末尾；否则补丁会声明一个中间行没有换行。
-  if (partial.newSideNoNewline && end < lines.length) return mismatch
+  // 目标侧声明「无换行」时，替换区域必须是文件末尾；否则补丁会声明一个中间行没有换行。
+  if (targetNoNewline && end < lines.length) return mismatch
   const prefix = lines.slice(0, start)
   const suffix = lines.slice(end)
-  const nextLines = [...prefix, ...partial.newSideLines, ...suffix]
+  const nextLines = [...prefix, ...targetLines, ...suffix]
   let nextEndsWithNewline
   if (!nextLines.length) nextEndsWithNewline = false
   else if (suffix.length) nextEndsWithNewline = endsWithNewline
-  else nextEndsWithNewline = !partial.newSideNoNewline
+  else nextEndsWithNewline = !targetNoNewline
   return { ok: true, reason: '', content: nextLines.join('\n') + (nextEndsWithNewline ? '\n' : '') }
 }
 
@@ -427,6 +492,11 @@ module.exports = {
   REASON_LINE_SELECTION_KIND,
   REASON_LINE_SELECTION_NEWLINE,
   REASON_LINE_SELECTION_LIMIT,
+  REASON_LINE_UNSELECTION_EMPTY,
+  REASON_LINE_UNSELECTION_KIND,
+  REASON_LINE_UNSELECTION_NEWLINE,
+  REASON_LINE_UNSELECTION_LIMIT,
+  lineSelectionReasons,
   hunkDiffArgs,
   hunkApplyArgs,
   hunkRange,

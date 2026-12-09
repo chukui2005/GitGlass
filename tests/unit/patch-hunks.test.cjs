@@ -1,5 +1,5 @@
 const { PATCH_ARGV, REASON_STALE_SNAPSHOT, MAX_SELECTED_LINES, hunkDiffArgs, hunkApplyArgs, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks } = require('../../electron/patch-hunks.cjs')
-const { normalizeHunkLocator, normalizeHunkLineLocator, diffIndexOldHash, isRepositoryRelativePath } = require('../../electron/repository-service.cjs')
+const { normalizeHunkLocator, normalizeHunkLineLocator, normalizeHunkLines, diffIndexOldHash, diffIndexNewHash, isRepositoryRelativePath } = require('../../electron/repository-service.cjs')
 
 // 两处相距足够远的改动 → 两个独立的 Diff 块（与真实 git diff 的输出形状一致）。
 const twoHunkDiff = [
@@ -647,5 +647,151 @@ describe('hunk line locator validation', () => {
     expect(normalizeHunkLineLocator({ ...valid, path: '../escape.txt' }).reason).toContain('相对路径')
     expect(normalizeHunkLineLocator({ ...valid, snapshot: 'nope' }).reason).toContain('Diff 版本标识')
     expect(normalizeHunkLineLocator(null)).toMatchObject({ ok: false, path: '', hunk: null, lines: [] })
+  })
+
+  it('names the unstaging direction in its validation messages', () => {
+    const valid = { path: 'src/app.js', snapshot, hunk, lines: [1] }
+    expect(normalizeHunkLineLocator({ ...valid, lines: [] }, 'unstage').reason).toContain('要取消暂存')
+    expect(normalizeHunkLineLocator({ ...valid, patch: 'x' }, 'unstage').reason).toContain('按行取消暂存请求')
+    expect(normalizeHunkLineLocator(null, 'unstage').reason).toContain('缺少按行取消暂存的选择')
+    expect(normalizeHunkLines(Array.from({ length: MAX_SELECTED_LINES + 1 }, (_, index) => index), 'unstage').reason).toContain('最多按行取消暂存')
+    expect(normalizeHunkLines([2, 1], 'unstage')).toEqual({ ok: true, reason: '', lines: [1, 2] })
+    // 暂存方向仍然使用原来的文案。
+    expect(normalizeHunkLineLocator({ ...valid, lines: [] }, 'stage').reason).toContain('要暂存的新增行')
+  })
+})
+
+describe('diff index new hash', () => {
+  it('extracts the abbreviated index-side object ID for the staged area', () => {
+    expect(diffIndexNewHash(['diff --git a/f b/f', 'index abc1234..def5678 100644', '--- a/f', '+++ b/f'])).toBe('def5678')
+    expect(diffIndexNewHash(['index 1111111..2222222 100644', 'x'])).toBe('2222222')
+    expect(diffIndexNewHash(['diff --git a/f b/f'])).toBe('')
+    expect(diffIndexNewHash(null)).toBe('')
+  })
+})
+
+describe('buildPartialHunkPatch (unstage direction)', () => {
+  it('withdraws only the selected addition and keeps unselected additions in the index', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    // 只选 +D：未选中的 -c 丢弃（删除仍然暂存），未选中的 +C 变成上下文（留在索引）。
+    const partial = buildPartialHunkPatch(parsed, 0, [4], 'unstage')
+    expect(partial).toMatchObject({ ok: true, reason: '', oldStart: 10, oldLines: 5, newStart: 10, newLines: 6 })
+    expect(bodyOf(partial.patch)).toEqual(['@@ -10,5 +10,6 @@', ' a', ' b', ' C', '+D', ' d', ' e', ''])
+    expect(partial.patch).not.toContain('+C')
+    expect(partial.patch).not.toContain('function keep')
+  })
+
+  it('restores only the selected deletion and keeps unselected additions staged', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const partial = buildPartialHunkPatch(parsed, 0, [2], 'unstage')
+    expect(bodyOf(partial.patch)).toEqual(['@@ -10,7 +10,6 @@', ' a', ' b', '-c', ' C', ' D', ' d', ' e', ''])
+  })
+
+  it('withdraws a selected addition beside its unselected deletion', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const partial = buildPartialHunkPatch(parsed, 0, [3], 'unstage')
+    expect(bodyOf(partial.patch)).toEqual(['@@ -10,5 +10,6 @@', ' a', ' b', '+C', ' D', ' d', ' e', ''])
+  })
+
+  it('produces the original body when every changed line is selected', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const partial = buildPartialHunkPatch(parsed, 0, [2, 3, 4], 'unstage')
+    expect(bodyOf(partial.patch)).toEqual(['@@ -10,5 +10,6 @@', ' a', ' b', '-c', '+C', '+D', ' d', ' e', ''])
+  })
+
+  it('keeps the no-newline marker with the side it belongs to', () => {
+    const parsed = parsePatchHunks([
+      'diff --git a/f.txt b/f.txt',
+      'index 1..2 100644',
+      '--- a/f.txt',
+      '+++ b/f.txt',
+      '@@ -1,2 +1,2 @@',
+      ' alpha',
+      '-beta',
+      '\\ No newline at end of file',
+      '+BETA',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n'))
+    // 只撤回新增的 BETA：beta 的删除仍然暂存，索引恢复成带结尾换行的 alpha。
+    const partial = buildPartialHunkPatch(parsed, 0, [3], 'unstage')
+    expect(partial).toMatchObject({ ok: true, oldLines: 1, newLines: 2 })
+    expect(partial.patch).toContain('+BETA\n\\ No newline at end of file')
+    expect(partial.patch).not.toContain('-beta')
+    // 只撤回删除的 beta：未选中的 +BETA 会变成「无换行」上下文，后面不能再有行。
+    const refused = buildPartialHunkPatch(parsed, 0, [1], 'unstage')
+    expect(refused.ok).toBe(false)
+    expect(refused.reason).toContain('换行')
+  })
+
+  it('uses the direction-specific rejection messages', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    expect(buildPartialHunkPatch(parsed, 0, [], 'unstage').reason).toContain('要取消暂存的新增行')
+    expect(buildPartialHunkPatch(parsed, 0, [0], 'unstage').reason).toContain('不能单独取消暂存')
+    expect(buildPartialHunkPatch(parsed, 0, [], 'stage').reason).toContain('要暂存的新增行')
+  })
+})
+
+describe('expectedIndexContent (unstage direction)', () => {
+  // 索引当前内容 = 已暂存的 a b C D d e（+D 与 +C 已暂存，c 已删除）。
+  const indexContent = [...Array.from({ length: 9 }, (_, index) => `x${index + 1}`), 'a', 'b', 'C', 'D', 'd', 'e'].join('\n') + '\n'
+  const prefix = Array.from({ length: 9 }, (_, index) => `x${index + 1}`)
+
+  it('computes the target from the index side, not from HEAD', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    // 撤回 +D：D 从索引消失，c 的删除仍然暂存。
+    expect(expectedIndexContent(indexContent, buildPartialHunkPatch(parsed, 0, [4], 'unstage'), 'unstage')).toMatchObject({
+      ok: true,
+      content: [...prefix, 'a', 'b', 'C', 'd', 'e'].join('\n') + '\n',
+    })
+    // 撤回 -c：c 回到索引，C 与 D 保持已暂存。
+    expect(expectedIndexContent(indexContent, buildPartialHunkPatch(parsed, 0, [2], 'unstage'), 'unstage').content)
+      .toBe([...prefix, 'a', 'b', 'c', 'C', 'D', 'd', 'e'].join('\n') + '\n')
+    // 撤回 +C：C 消失，D 保持已暂存。
+    expect(expectedIndexContent(indexContent, buildPartialHunkPatch(parsed, 0, [3], 'unstage'), 'unstage').content)
+      .toBe([...prefix, 'a', 'b', 'D', 'd', 'e'].join('\n') + '\n')
+  })
+
+  it('refuses a target when the index blob does not match the diff new side', () => {
+    const parsed = parsePatchHunks(replaceDiff)
+    const partial = buildPartialHunkPatch(parsed, 0, [4], 'unstage')
+    const drifted = indexContent.replace('\nD\n', '\nCHANGED\n')
+    expect(expectedIndexContent(drifted, partial, 'unstage')).toMatchObject({ ok: false, content: '' })
+    expect(expectedIndexContent(drifted, partial, 'unstage').reason).toContain('索引内容与 Diff 不一致')
+    // 暂存方向用同样的内容会先校验旧侧，同样拒绝。
+    expect(expectedIndexContent(indexContent, partial, 'stage').ok).toBe(false)
+  })
+
+  it('preserves the missing final newline when restoring the last line', () => {
+    const parsed = parsePatchHunks([
+      'diff --git a/no-eol.txt b/no-eol.txt',
+      'index 1..2 100644',
+      '--- a/no-eol.txt',
+      '+++ b/no-eol.txt',
+      '@@ -1,2 +1,2 @@',
+      ' gamma',
+      '-delta',
+      '\\ No newline at end of file',
+      '+DELTA',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n'))
+    // 撤回新增：索引变成带结尾换行的 gamma。
+    expect(expectedIndexContent('gamma\nDELTA', buildPartialHunkPatch(parsed, 0, [3], 'unstage'), 'unstage').content).toBe('gamma\n')
+    // 再撤回删除：delta 不带结尾换行地回到索引。
+    const restore = parsePatchHunks([
+      'diff --git a/no-eol.txt b/no-eol.txt',
+      'index 1..2 100644',
+      '--- a/no-eol.txt',
+      '+++ b/no-eol.txt',
+      '@@ -1,2 +1 @@',
+      ' gamma',
+      '-delta',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n'))
+    const partial = buildPartialHunkPatch(restore, 0, [1], 'unstage')
+    expect(partial.ok, partial.reason).toBe(true)
+    expect(expectedIndexContent('gamma\n', partial, 'unstage').content).toBe('gamma\ndelta')
   })
 })

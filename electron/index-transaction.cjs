@@ -9,8 +9,11 @@ const INDEX_OID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 // 已知的 index 扩展。link/sdir 表示首版无法可靠保留的索引格式；其余是 Git
 // 自带的缓存或解析信息，可以随索引字节原样复制。未知签名一律拒绝。
 const KNOWN_INDEX_EXTENSIONS = new Set(['TREE', 'REUC', 'UNTR', 'FSMN', 'EOIE', 'IEOT', 'link', 'sdir'])
-const REASON_SPLIT_INDEX = '仓库启用了 split index，按行暂存无法可靠保留该索引格式；请使用整文件操作。'
-const REASON_SPARSE_INDEX = '仓库启用了 sparse index，按行暂存无法可靠保留该索引格式；请使用整文件操作。'
+// 事务本身与方向无关，但拒绝原因要指向用户刚做的操作。默认保持「按行暂存」，
+// 取消暂存路径显式传入 unstage，得到方向正确的同一条说明。
+function operationLabel(options) {
+  return options?.operation === 'unstage' ? '按行取消暂存' : '按行暂存'
+}
 const REASON_INDEX_FORMAT = '无法可靠解析 Git 索引格式，请刷新后重试；如仍失败请使用整文件操作。'
 
 function indexEntryKey(filePath, stage) {
@@ -71,15 +74,17 @@ function indexLayout(bytes, hashLength) {
  * 扩展区由 4 字节签名、4 字节网络序长度和内容组成，最后是索引校验和。
  * @param {Buffer} bytes
  * @param {number} hashLength 20（SHA-1）或 32（SHA-256）
+ * @param {{ operation?: 'stage' | 'unstage' }} [options]
  * @returns {{ ok: boolean, reason: string, extensions: string[] }}
  */
-function inspectIndexBytes(bytes, hashLength) {
+function inspectIndexBytes(bytes, hashLength, options = {}) {
+  const operation = operationLabel(options)
   const malformed = { ok: false, reason: REASON_INDEX_FORMAT, extensions: [] }
   if (!Buffer.isBuffer(bytes) || bytes.length < 12 + hashLength) return malformed
   if (![20, 32].includes(hashLength)) return malformed
   if (bytes.subarray(0, 4).toString('ascii') !== 'DIRC') return malformed
   const version = bytes.readUInt32BE(4)
-  if (![2, 3, 4].includes(version)) return { ok: false, reason: '这个 Git 索引版本暂不支持按行暂存，请使用整文件操作。', extensions: [] }
+  if (![2, 3, 4].includes(version)) return { ok: false, reason: `这个 Git 索引版本暂不支持${operation}，请使用整文件操作。`, extensions: [] }
   const layout = indexLayout(bytes, hashLength)
   if (!layout) return malformed
   const extensions = []
@@ -99,10 +104,10 @@ function inspectIndexBytes(bytes, hashLength) {
     .update(bytes.subarray(0, layout.checksumOffset))
     .digest('hex')
   if (actual !== bytes.subarray(layout.checksumOffset).toString('hex')) return malformed
-  if (extensions.includes('link')) return { ok: false, reason: REASON_SPLIT_INDEX, extensions }
-  if (extensions.includes('sdir')) return { ok: false, reason: REASON_SPARSE_INDEX, extensions }
+  if (extensions.includes('link')) return { ok: false, reason: `仓库启用了 split index，${operation}无法可靠保留该索引格式；请使用整文件操作。`, extensions }
+  if (extensions.includes('sdir')) return { ok: false, reason: `仓库启用了 sparse index，${operation}无法可靠保留该索引格式；请使用整文件操作。`, extensions }
   const unknown = extensions.find((signature) => !KNOWN_INDEX_EXTENSIONS.has(signature))
-  if (unknown) return { ok: false, reason: 'Git 索引包含无法识别的扩展，按行暂存无法可靠保留；请使用整文件操作。', extensions }
+  if (unknown) return { ok: false, reason: `Git 索引包含无法识别的扩展，${operation}无法可靠保留；请使用整文件操作。`, extensions }
   return { ok: true, reason: '', extensions }
 }
 
@@ -190,9 +195,9 @@ function onlyTargetChanged(before, after, filePath) {
 
 /**
  * @param {{ runCapturingOutput: Function }} commands
- * @param {{ cwd: string, indexFile?: string }} options
+ * @param {{ cwd: string, indexFile?: string, operation?: 'stage' | 'unstage' }} options
  */
-async function readIndexEntries(commands, { cwd, indexFile = '' }) {
+async function readIndexEntries(commands, { cwd, indexFile = '', operation }) {
   const { record, stdout } = await commands.runCapturingOutput({
     argv: ['ls-files', '-s', '-z'],
     intent: 'Read index entries',
@@ -202,7 +207,7 @@ async function readIndexEntries(commands, { cwd, indexFile = '' }) {
     maxOutputBytes: INDEX_VERIFY_MAX_BYTES,
   })
   if (!record.ok) return { ok: false, reason: '无法读取 Git 索引条目，请刷新后重试。', entries: new Map(), record }
-  if (record.outputTruncated) return { ok: false, reason: 'Git 索引条目超出可验证上限，无法安全按行暂存。', entries: new Map(), record }
+  if (record.outputTruncated) return { ok: false, reason: `Git 索引条目超出可验证上限，无法安全${operationLabel({ operation })}。`, entries: new Map(), record }
   const parsed = parseIndexEntries(stdout)
   return { ...parsed, record }
 }
@@ -210,9 +215,9 @@ async function readIndexEntries(commands, { cwd, indexFile = '' }) {
 /**
  * 读取索引中某个 blob 的原始内容。调用方用它与预期内容逐字比较。
  * @param {{ runCapturingOutput: Function }} commands
- * @param {{ cwd: string, oid: string }} options
+ * @param {{ cwd: string, oid: string, operation?: 'stage' | 'unstage' }} options
  */
-async function readIndexBlob(commands, { cwd, oid }) {
+async function readIndexBlob(commands, { cwd, oid, operation }) {
   if (!INDEX_OID_PATTERN.test(String(oid))) return { ok: false, reason: '索引对象标识无效，请刷新后重试。', content: '', record: null }
   const { record, stdout } = await commands.runCapturingOutput({
     argv: ['cat-file', 'blob', oid],
@@ -224,7 +229,7 @@ async function readIndexBlob(commands, { cwd, oid }) {
     retainOutput: false,
   })
   if (!record.ok) return { ok: false, reason: '无法读取索引中的文件内容，请刷新后重试。', content: '', record }
-  if (record.outputTruncated) return { ok: false, reason: '文件内容超出按行暂存校验上限，请使用整文件操作。', content: '', record }
+  if (record.outputTruncated) return { ok: false, reason: `文件内容超出${operationLabel({ operation })}校验上限，请使用整文件操作。`, content: '', record }
   return { ok: true, reason: '', content: stdout, record }
 }
 
