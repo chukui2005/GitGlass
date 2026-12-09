@@ -566,3 +566,29 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 [data-theme="dark"] .accent-dot.teal{background:#5eead4}
 [data-theme="dark"] .accent-dot.violet{background:#c4b5fd}
 @media(max-width:1080px){.conflict-actions{flex-wrap:wrap}}
+
+/* 逐行历史（只读）：行号、归属提交、作者、时间与代码各自成列。代码列
+   保留原始空白并可横向滚动，元数据列固定宽度，避免长代码把提交信息挤走。 */
+.history-file-actions{display:flex;flex:none;align-items:center;gap:2px}
+.history-blame{height:100%;min-height:0;overflow:auto;padding:0 20px 16px}
+.blame-table{width:100%;min-width:680px;border-collapse:collapse;table-layout:fixed;font-size:var(--font-secondary)}
+.blame-table caption{padding:8px 0;color:var(--muted);font-size:var(--font-aux);line-height:var(--line-aux);text-align:left}
+.blame-table th{position:sticky;top:0;z-index:1;padding:6px;border-bottom:1px solid var(--line-strong);background:var(--surface);color:var(--muted);font-size:var(--font-aux);font-weight:600;text-align:left;white-space:nowrap}
+.blame-table th:nth-child(1){width:52px}
+.blame-table th:nth-child(2){width:88px}
+.blame-table th:nth-child(3){width:132px}
+.blame-table th:nth-child(4){width:112px}
+.blame-table td{padding:3px 6px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text)}
+.blame-table tbody tr:hover{background:var(--hover)}
+.blame-number{padding-right:4px!important;color:var(--faint)!important;font:var(--font-diff) var(--mono);text-align:right;white-space:nowrap}
+.blame-commit{white-space:nowrap}
+.blame-commit .parent-link{padding:1px 2px}
+.blame-commit code{font:var(--font-diff) var(--mono)}
+.blame-author span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.blame-time time{display:block;color:var(--muted);font-size:var(--font-aux);white-space:nowrap}
+.blame-code{min-width:0}
+.blame-code code{display:block;overflow-x:auto;color:var(--text);font:var(--font-diff)/1.6 var(--mono);white-space:pre}
+.history-blame-state{display:grid;place-content:center;justify-items:center;gap:7px;min-height:220px;padding:24px;color:var(--muted);text-align:center;font-size:var(--font-secondary)}
+.history-blame-state p{max-width:52ch;line-height:var(--line-secondary)}
+.history-blame-state .secondary-action{margin-top:4px}
+[data-theme="dark"] .blame-table th{background:var(--surface)}

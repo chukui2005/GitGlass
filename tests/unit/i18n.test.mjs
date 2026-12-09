@@ -42,6 +42,20 @@ describe('renderer translation catalog', () => {
     expect(translate('en-US', '5 个改动')).toBe('5 changes')
   })
 
+  it('translates blame labels and keeps paths, hashes and authors untouched', () => {
+    expect(translate('en-US', '逐行历史')).toBe('Blame')
+    expect(translate('en-US', '逐行历史内容')).toBe('Blame content')
+    expect(
+      translate('en-US', '查看 {path} 在提交 {hash} 中的逐行历史', {
+        path: 'src/配置 note.txt',
+        hash: 'abc1234',
+      }),
+    ).toBe('View blame for src/配置 note.txt in commit abc1234')
+    expect(translate('en-US', '文件超过 2000 行，逐行历史首版不读取这么大的文件。')).toBe(
+      'The file exceeds 2000 lines; the first-version blame view does not read files this large.',
+    )
+  })
+
   it('exposes small pure helpers for tests and call sites', () => {
     expect(hasChinese('设置')).toBe(true)
     expect(hasChinese('Settings')).toBe(false)

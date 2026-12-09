@@ -14,6 +14,7 @@ import {
   GitBranch,
   GitCommit,
   GitMerge,
+  ListNumbers,
   MagnifyingGlass,
   Trash,
   WarningCircle,
@@ -77,6 +78,7 @@ import {
   DiffContent,
   FileInspector,
   FileSection,
+  HistoryBlame,
   HistoryFilters,
   HistoryResult,
   HistorySearch,
@@ -242,6 +244,7 @@ export function App() {
     historyDetail,
     historyResult,
     historyFile,
+    historyBlame,
     historyCompare,
     historyDraft,
     historyApplied,
@@ -274,11 +277,13 @@ export function App() {
     selectHistoryCommit,
     selectHistoryRef,
     refreshHistoryRefs,
+    viewBlameCommit,
     viewParentCommit,
     readHistoryDiff,
     openCommitFileDiff,
     openFileEntryDiff,
     openFileHistory,
+    openFileBlame,
     pinCompare,
     swapCompare,
     readCompare,
@@ -1737,26 +1742,26 @@ export function App() {
                 {t("打开")}
               </button>
             )}
-            {historyResult?.record && (
+            {(historyResult?.record || historyBlame?.record) && (
               <button
                 type="button"
                 className="icon-button"
                 aria-label={t("复制真实 Git 命令")}
                 title={t("复制真实 Git 命令")}
-                onClick={() => navigator.clipboard?.writeText(historyResult.record?.displayCommand || "")}
+                onClick={() => navigator.clipboard?.writeText((historyResult?.record || historyBlame?.record)?.displayCommand || "")}
               >
                 <Copy size={15} aria-hidden="true" />
               </button>
             )}
-            {historyResult && (
+            {(historyResult || historyBlame) && (
               <button
                 type="button"
                 className="secondary-action"
-                aria-label={t("返回提交列表")}
-                title={t("返回提交列表")}
+                aria-label={historyBlame ? t("返回提交详情") : t("返回提交列表")}
+                title={historyBlame ? t("返回提交详情") : t("返回提交列表")}
                 onClick={dismissResult}
               >
-                {t("返回列表")}
+                {historyBlame ? t("返回提交详情") : t("返回列表")}
               </button>
             )}
           </div>
@@ -1764,6 +1769,8 @@ export function App() {
             <div className="history-view">
               {historyResult ? (
                 <HistoryResult result={historyResult} onBack={dismissResult} />
+              ) : historyBlame ? (
+                <HistoryBlame blame={historyBlame} onSelectCommit={viewBlameCommit} onBack={dismissResult} />
               ) : (
                 <div className="history-browser">
                   {!historyFile && (
@@ -1986,16 +1993,29 @@ export function App() {
                           </span>
                           <code>{file.path}</code>
                         </button>
-                        <button
-                          type="button"
-                          className="icon-button"
-                          aria-label={t("查看 {path} 的文件历史", { path: file.path })}
-                          title={t("查看 {path} 的文件历史", { path: file.path })}
-                          onClick={() => openFileHistory(file.path)}
-                          disabled={loading}
-                        >
-                          <GitCommit size={14} aria-hidden="true" />
-                        </button>
+                        <div className="history-file-actions">
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={t("查看 {path} 的文件历史", { path: file.path })}
+                            title={t("查看 {path} 的文件历史", { path: file.path })}
+                            onClick={() => openFileHistory(file.path)}
+                            disabled={loading}
+                          >
+                            <GitCommit size={14} aria-hidden="true" />
+                          </button>
+                          {/* 逐行历史是导航入口：读取中再点别的文件会取消旧视图，
+                              所以这里不随 loading 禁用。 */}
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={t("查看 {path} 在提交 {hash} 中的逐行历史", { path: file.path, hash: historySelected.shortHash })}
+                            title={t("查看 {path} 在提交 {hash} 中的逐行历史", { path: file.path, hash: historySelected.shortHash })}
+                            onClick={() => openFileBlame(historySelected, file.path)}
+                          >
+                            <ListNumbers size={14} aria-hidden="true" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })

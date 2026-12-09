@@ -1,5 +1,6 @@
 const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat } = require('./git-parsers.cjs')
 const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs')
+const { BLAME_MAX_FILE_BYTES, BLAME_MAX_LINES, BLAME_MAX_OUTPUT_BYTES, countBlameLines, parseBlameObjectInfo, parseBlamePorcelain } = require('./git-blame.cjs')
 const { NETWORK_TIMEOUT_MS } = require('./git-command-service.cjs')
 const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, REASON_LINE_SELECTION_EMPTY, REASON_LINE_SELECTION_INVALID, REASON_LINE_SELECTION_LIMIT, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
 const { indexEntryKey, inspectIndexBytes, clearIndexStat, sameIndexEntries, onlyTargetChanged, readIndexEntries, readIndexBlob, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
@@ -882,6 +883,85 @@ class RepositoryService {
     const record = await this.run(['show', '--no-ext-diff', '--format=', verified.hash, '--', filePath], 'Read historical file diff', 'background', undefined, undefined, 1024 * 1024)
     const binary = record.ok && /^Binary files .+ differ$/m.test(record.stdout)
     return { ok: record.ok, hash: verified.hash, path: filePath, record, diff: record.stdout, binary, truncated: record.outputTruncated, reason: record.ok ? '' : '无法读取文件历史差异。请返回文件历史后重试；诊断信息已保留在命令账本。' }
+  }
+
+  blameTooLarge(fields) {
+    return {
+      ok: false,
+      tooLarge: true,
+      binary: false,
+      reason: '文件超过逐行历史首版的读取上限，未读取完整内容。',
+      limit: { bytes: BLAME_MAX_FILE_BYTES, lines: BLAME_MAX_LINES },
+      ...fields,
+    }
+  }
+
+  // Blame reads one immutable file version, `<commit>:<path>`. The worktree is
+  // never consulted, so an uncommitted edit cannot leak into the result.
+  async fileBlame(hash, filePath) {
+    if (!isRepositoryRelativePath(filePath)) return { ok: false, reason: '文件路径必须是当前仓库中的相对路径。', path: filePath || '' }
+    const verified = await this.verifyHistoryCommit(hash)
+    if (!verified.ok) return { ok: false, reason: verified.reason, record: verified.record, hash: verified.hash || '', path: filePath }
+    const target = `${verified.hash}:${filePath}`
+    // Resolve the exact tree entry first: this rejects a path that does not
+    // exist in the selected commit and reports the real blob size before any
+    // content is read.
+    const info = await this.commands.runCapturingOutput({
+      argv: ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'],
+      intent: 'Verify historical file',
+      source: 'background',
+      cwd: this.cwd,
+      input: `${target}\n`,
+      retainOutput: false,
+      maxOutputBytes: 4096,
+    })
+    const object = parseBlameObjectInfo(info.stdout)
+    if (object.ok === false) return { ok: false, reason: object.reason, record: info.record, hash: verified.hash, path: filePath }
+    if (object.type !== 'blob') return { ok: false, reason: '所选路径在该提交中不是文件。', record: info.record, hash: verified.hash, path: filePath }
+    if (object.size > BLAME_MAX_FILE_BYTES) return this.blameTooLarge({ record: info.record, hash: verified.hash, path: filePath, bytes: object.size, lineCount: null })
+
+    // Read the version once for binary detection and the line limit. It stays
+    // local; neither the blob nor the blame rows are retained in the ledger.
+    const blob = await this.commands.runCapturingOutput({
+      argv: ['cat-file', 'blob', target],
+      intent: 'Read historical file header',
+      source: 'background',
+      cwd: this.cwd,
+      retainOutput: false,
+      maxOutputBytes: BLAME_MAX_FILE_BYTES + 1,
+    })
+    if (!blob.record.ok) return { ok: false, reason: '无法读取该提交中的文件内容。请确认文件仍可访问后重试。', record: blob.record, hash: verified.hash, path: filePath }
+    if (blob.record.outputTruncated) return this.blameTooLarge({ record: blob.record, hash: verified.hash, path: filePath, bytes: object.size, lineCount: null })
+    if (blob.stdout.includes('\0')) return { ok: false, binary: true, reason: '这是二进制文件，Git 无法提供可读的逐行历史。', record: blob.record, hash: verified.hash, path: filePath }
+    const lineCount = countBlameLines(blob.stdout)
+    if (lineCount > BLAME_MAX_LINES) return this.blameTooLarge({ record: blob.record, hash: verified.hash, path: filePath, bytes: object.size, lineCount })
+
+    const blame = await this.commands.runCapturingOutput({
+      // Fixed arguments: no revision from this read may be replaced by WORKTREE
+      // or the current branch, and `--` keeps the path from becoming an option.
+      argv: ['blame', '--root', '--porcelain', verified.hash, '--', filePath],
+      intent: 'Read file blame',
+      source: 'background',
+      cwd: this.cwd,
+      retainOutput: false,
+      maxOutputBytes: BLAME_MAX_OUTPUT_BYTES,
+    })
+    if (!blame.record.ok) return { ok: false, reason: '无法读取逐行历史。请返回提交详情后重试。', record: blame.record, hash: verified.hash, path: filePath }
+    if (blame.record.outputTruncated) return this.blameTooLarge({ record: blame.record, hash: verified.hash, path: filePath, bytes: object.size, lineCount })
+    const parsed = parseBlamePorcelain(blame.stdout, { maxLines: BLAME_MAX_LINES })
+    if (parsed.ok === false) return { ok: false, reason: parsed.reason, tooLarge: parsed.tooLarge === true, binary: false, record: blame.record, hash: verified.hash, path: filePath, limit: { bytes: BLAME_MAX_FILE_BYTES, lines: BLAME_MAX_LINES } }
+    if (parsed.lines.length !== lineCount) return { ok: false, reason: '逐行历史与文件行数不一致，请刷新后重试。', record: blame.record, hash: verified.hash, path: filePath }
+    return {
+      ok: true,
+      hash: verified.hash,
+      path: filePath,
+      lineCount,
+      lines: parsed.lines,
+      binary: false,
+      truncated: false,
+      limit: { bytes: BLAME_MAX_FILE_BYTES, lines: BLAME_MAX_LINES },
+      record: blame.record,
+    }
   }
 
   async remoteOverview() {
