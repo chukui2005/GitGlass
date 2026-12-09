@@ -51,6 +51,7 @@ function diffResult(overrides = {}) {
     path: 'app.js',
     snapshot: 'c'.repeat(64),
     hunkSupport: { ok: true, reason: '', hunks: APP_HUNKS },
+    lineSupport: { ok: true, reason: '' },
     ...overrides,
   }
 }

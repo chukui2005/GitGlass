@@ -18,6 +18,7 @@ const intentText = {
   'Stage diff hunk': '暂存此块',
   'Unstage diff hunk': '取消暂存此块',
   'Stage diff lines': '暂存所选行',
+  'Unstage diff lines': '取消暂存所选行',
   'Apply line patch to temporary index': '校验临时索引',
   'Read index entries': '读取索引条目',
   'Read index blob': '读取索引内容',

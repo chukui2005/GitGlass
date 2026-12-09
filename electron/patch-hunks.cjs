@@ -35,6 +35,27 @@ const REASON_TRUNCATED = 'Diff 已截断，无法确认块的完整范围。请�
 const REASON_UNKNOWN_OUTPUT = '无法确认这段 Diff 的块范围。请刷新后重试，或使用整文件操作。'
 const REASON_ADDED_OR_DELETED = '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。'
 const REASON_MODE_CHANGE = '此文件同时包含权限变化与文本块，按块操作会连权限一起改动，首版不支持。请使用整文件操作。'
+// 符号链接的「内容」是链接目标，按行改写它的文本没有安全语义；首版只允许普通文件
+// 按行操作，整块与整文件入口保持不变。
+const REASON_LINE_SYMLINK = '符号链接不支持按行操作。请使用整块或整文件操作。'
+// gitlink（子模块）等其他条目类型同样不是普通文本文件。
+const REASON_LINE_NON_REGULAR = '只有普通文件支持按行操作。请使用整块或整文件操作。'
+const REASON_LINE_TYPE_UNKNOWN = '无法确认这个文件是否是普通文件，请刷新后重试。'
+// 索引模式决定条目类型：100644/100755 是普通文件，120000 是符号链接，
+// 160000 是 gitlink（子模块）。
+const REGULAR_FILE_MODES = new Set(['100644', '100755'])
+
+/**
+ * 按行入口只对普通文件开放。返回空串表示允许，否则是可以直接展示的原因。
+ * @param {string} mode
+ * @returns {string}
+ */
+function lineSupportReason(mode) {
+  if (mode === '120000') return REASON_LINE_SYMLINK
+  if (!mode) return REASON_LINE_TYPE_UNKNOWN
+  if (!REGULAR_FILE_MODES.has(mode)) return REASON_LINE_NON_REGULAR
+  return ''
+}
 // 按行操作（暂存 / 取消暂存）的拒绝原因。选择由渲染层表达为「块内行号」，
 // 主进程重新读取 Diff 后逐条核对，任何不可靠的情况都走这里，绝不猜测。
 const REASON_LINE_SELECTION_EMPTY = '请先选择要暂存的新增行或删除行。'
@@ -121,13 +142,19 @@ function hunkDiffArgs(area, filePath) {
 }
 
 /**
- * 「哪一次读取」的标识：仓库路径、区域、文件路径与原始 Diff 字节共同决定。
- * 切换仓库、切换区域、文件变化、索引变化都会得到不同的值，旧请求因此被拒绝。
- * @param {{ cwd: string, area: string, filePath: string, raw: string }} input
+ * 「哪一次读取」的标识：仓库路径、区域、文件路径、生成 Diff 的 HEAD 与原始 Diff
+ * 字节共同决定。切换仓库、切换区域、文件变化、索引变化、HEAD 变化都会得到不同的值，
+ * 旧请求因此被拒绝。
+ *
+ * 已暂存 Diff 是「HEAD → 索引」：HEAD 换成另一棵树完全相同的提交时，Diff 字节可以
+ * 一字不差，但用户看到的改动已经属于另一次提交。把 HEAD 的对象 ID 一起绑定进快照，
+ * 操作时重新读取的 HEAD 不同就必然对不上，不会把选择应用到新的提交基线上。
+ *
+ * @param {{ cwd: string, area: string, filePath: string, raw: string, head?: string }} input
  * @returns {string}
  */
-function diffSnapshot({ cwd, area, filePath, raw }) {
-  return sha256([cwd, area, filePath, raw].join('\u0000'))
+function diffSnapshot({ cwd, area, filePath, raw, head = '' }) {
+  return sha256([cwd, area, filePath, head, raw].join('\u0000'))
 }
 
 /**
@@ -492,6 +519,10 @@ module.exports = {
   REASON_LINE_SELECTION_KIND,
   REASON_LINE_SELECTION_NEWLINE,
   REASON_LINE_SELECTION_LIMIT,
+  REASON_LINE_SYMLINK,
+  REASON_LINE_NON_REGULAR,
+  REASON_LINE_TYPE_UNKNOWN,
+  lineSupportReason,
   REASON_LINE_UNSELECTION_EMPTY,
   REASON_LINE_UNSELECTION_KIND,
   REASON_LINE_UNSELECTION_NEWLINE,

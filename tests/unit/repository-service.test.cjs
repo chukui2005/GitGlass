@@ -50,17 +50,24 @@ describe('Diff read contract for hunk operations', () => {
 
   function stubCommands({ stdout = twoHunks, rawStdout = null, outputTruncated = false, ok = true } = {}) {
     const requests = []
+    // 展示读取会先问 HEAD（已暂存区域）与索引条目模式；按命令返回形状正确的最小输出。
+    const stdoutFor = (request) => {
+      const [command] = request.argv
+      if (command === 'rev-parse') return `${'a'.repeat(40)}\n`
+      if (command === 'ls-files') return `100644 ${'a'.repeat(40)} 0\tsrc/app.js\u0000`
+      return stdout
+    }
     const recordFor = (request) => ({ ...request, id: 'record', operationId: 'operation', argv: ['git', ...request.argv], displayCommand: `git ${request.argv.join(' ')}`, stdout, stderr: '', exitCode: ok ? 0 : 1, ok, outputTruncated })
     return {
       requests,
       run: async (request) => {
         requests.push(request)
-        return recordFor(request)
+        return { ...recordFor(request), stdout: stdoutFor(request) }
       },
       // 真实实现里 runCapturingOutput 额外返回脱敏前的 stdout；快照与块清单必须用它。
       runCapturingOutput: async (request) => {
         requests.push(request)
-        return { record: recordFor(request), stdout: rawStdout ?? stdout }
+        return { record: recordFor(request), stdout: rawStdout ?? stdoutFor(request) }
       },
       recordRejection: (request) => ({ ...request, rejected: true, ok: false, exitCode: null, argv: ['git', ...request.argv] }),
     }
@@ -70,14 +77,21 @@ describe('Diff read contract for hunk operations', () => {
     const commands = stubCommands()
     const repo = new RepositoryService(commands, () => 'D:/repo')
     const result = await repo.diff({ path: 'src/app.js', area: 'staged' })
-    expect(commands.requests[0].argv).toEqual(['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--inter-hunk-context=0', '--', 'src/app.js'])
+    // 已暂存 Diff 先把快照绑定到生成它的 HEAD，再读取补丁，最后确认条目是普通文件。
+    expect(commands.requests[0].argv).toEqual(['rev-parse', '--verify', '--quiet', 'HEAD'])
+    expect(commands.requests[1].argv).toEqual(['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--inter-hunk-context=0', '--', 'src/app.js'])
     // 展示读取的预算仍放宽到 1 MiB，并保留原有的记录字段。
-    expect(commands.requests[0].maxOutputBytes).toBe(1024 * 1024)
+    expect(commands.requests[1].maxOutputBytes).toBe(1024 * 1024)
+    expect(commands.requests[2].argv).toEqual(['ls-files', '-s', '-z', '--', 'src/app.js'])
     expect(result).toMatchObject({ ok: true, area: 'staged', path: 'src/app.js' })
     expect(result.snapshot).toMatch(/^[0-9a-f]{64}$/)
+    // 快照包含 HEAD：同树新提交也会让旧选择失效。
+    expect(result.snapshot).toBe(diffSnapshot({ cwd: 'D:/repo', area: 'staged', filePath: 'src/app.js', raw: twoHunks, head: 'a'.repeat(40) }))
     expect(result.hunkSupport.hunks.map((hunk) => hunk.range)).toEqual(['@@ -1,6 +1,6 @@', '@@ -28,7 +28,7 @@'])
     // 块头原文（可能带函数上下文）不下发，只给范围与内容摘要。
     expect(result.hunkSupport.hunks.every((hunk) => !('header' in hunk))).toBe(true)
+    // 普通文件：按行入口可用。
+    expect(result.lineSupport).toEqual({ ok: true, reason: '' })
     expect(result.stdout).toBe(twoHunks)
   })
 

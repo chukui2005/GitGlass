@@ -136,6 +136,30 @@ class HookedAfterTemporaryApply extends GitCommandService {
   }
 }
 
+// 在「索引路径解析」返回后切库：按行暂存与按行取消暂存共用同一条事务，
+// 这里验证暂存方向同样固定在请求开始时的仓库上。
+class HookedAfterIndexPathRead extends GitCommandService {
+  constructor() {
+    super()
+    this.hook = null
+  }
+  async execute(request) {
+    const result = await super.execute(request)
+    if (request.intent === 'Resolve Git index path' && this.hook) {
+      const hook = this.hook
+      this.hook = null
+      await hook()
+    }
+    return result
+  }
+}
+
+const referenceLocks = (directory) => ({
+  head: fs.existsSync(path.join(directory, '.git', 'HEAD.lock')),
+  branch: fs.existsSync(path.join(directory, '.git', 'refs', 'heads', 'main.lock')),
+  index: fs.existsSync(path.join(directory, '.git', 'index.lock')),
+})
+
 async function statusPaths(run) {
   const raw = await git(run, ['status', '--porcelain=v1', '-z'])
   return raw.split('\0').filter(Boolean).map((record) => record.slice(3))
@@ -1088,4 +1112,44 @@ describe('line staging (real Git)', () => {
     expect(cached).toContain('+line 3 first edit')
     expect(cached).toContain('+line 31 second edit')
   }, 25_000)
+
+  it('rejects a repository switch after the index path is resolved and leaves both clones untouched', async () => {
+    const commands = new HookedAfterIndexPathRead()
+    const { run, repository, useRepository } = await setup({ commands })
+    const base = lines(30)
+    writeFile('app.txt', `${base.join('\n')}\n`)
+    await git(run, ['add', '--', 'app.txt'])
+    await git(run, ['commit', '-m', 'chore: seed clone source'])
+    const edited = [...base]
+    edited[10] = 'line 11 unstaged'
+    writeFile('app.txt', `${edited.join('\n')}\n`)
+
+    // B 是 A 的克隆，工作区改动完全相同；两边索引都等于 HEAD。
+    secondCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-line-stage-clone-'))
+    await git(run, ['clone', '-q', cwd, secondCwd])
+    const other = await initRepository(secondCwd)
+    writeFile('app.txt', `${edited.join('\n')}\n`, secondCwd)
+
+    const read = await readDiff(repository)
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+line 11 unstaged')
+    const aIndex = fs.readFileSync(path.join(cwd, '.git', 'index'))
+    const bIndex = fs.readFileSync(path.join(secondCwd, '.git', 'index'))
+    const aWorktree = readBytes('app.txt')
+    const bWorktree = readBytes('app.txt', secondCwd)
+
+    commands.hook = async () => { useRepository(secondCwd) }
+    const failed = await repository.stageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(failed.ok).toBe(false)
+    expect(failed.reason).toContain('仓库在操作期间发生了切换')
+    expect(failed.record.cwd).toBe(cwd)
+    // 两个克隆的索引、工作区与锁状态都不变：A 的补丁没有写进 B。
+    expect(Buffer.compare(aIndex, fs.readFileSync(path.join(cwd, '.git', 'index')))).toBe(0)
+    expect(Buffer.compare(bIndex, fs.readFileSync(path.join(secondCwd, '.git', 'index')))).toBe(0)
+    expect(Buffer.compare(aWorktree, readBytes('app.txt'))).toBe(0)
+    expect(Buffer.compare(bWorktree, readBytes('app.txt', secondCwd))).toBe(0)
+    expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe('')
+    expect(await git(other.run, ['diff', '--cached', '--', 'app.txt'])).toBe('')
+    expect(referenceLocks(cwd)).toEqual({ head: false, branch: false, index: false })
+    expect(referenceLocks(secondCwd)).toEqual({ head: false, branch: false, index: false })
+  }, 30_000)
 })

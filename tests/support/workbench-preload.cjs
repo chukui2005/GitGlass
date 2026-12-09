@@ -6,7 +6,7 @@ const { contextBridge } = require('electron')
 const { execFileSync } = require('node:child_process')
 const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat, parseNameStatusZ } = require('../../electron/git-parsers.cjs')
 const { REF_ARGV, parseRefs, buildHead } = require('../../electron/git-refs.cjs')
-const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, locateHunk } = require('../../electron/patch-hunks.cjs')
+const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, locateHunk, lineSupportReason } = require('../../electron/patch-hunks.cjs')
 
 const repository = process.env.GITGLASS_WORKBENCH_REPO || ''
 const records = []
@@ -72,11 +72,32 @@ function repositoryState() {
   }
 }
 
+const readHeadOid = () => {
+  const { result } = execute(['rev-parse', '--verify', '--quiet', 'HEAD'], 'Read HEAD for staged diff')
+  return result.ok ? result.stdout.trim() : ''
+}
+
+// 与产品同一条判断：索引模式 120000 是符号链接，按行入口不开放；整块入口照旧。
+const indexMode = (filePath) => {
+  const { result } = execute(['ls-files', '-s', '-z', '--', filePath], 'Read index entry mode')
+  const entry = result.stdout.split('\0').find(Boolean)
+  const tab = entry ? entry.indexOf('\t') : -1
+  return tab > 0 ? entry.slice(0, tab).split(' ')[0] : ''
+}
+
 const fileDiff = (file) => {
   const area = file.area === 'staged' ? 'staged' : 'unstaged'
   const { result } = execute(hunkDiffArgs(area, file.path), 'Read file diff')
-  const snapshot = diffSnapshot({ cwd: repository, area, filePath: file.path, raw: result.stdout })
+  const head = area === 'staged' ? readHeadOid() : ''
+  const snapshot = diffSnapshot({ cwd: repository, area, filePath: file.path, raw: result.stdout, head })
   const parsed = parsePatchHunks(result.stdout)
+  const mode = parsed.ok ? indexMode(file.path) : ''
+  const typeReason = parsed.ok ? lineSupportReason(mode) : ''
+  const lineSupport = !parsed.ok
+    ? { ok: false, reason: parsed.reason }
+    : typeReason
+      ? { ok: false, reason: typeReason }
+      : { ok: true, reason: '' }
   return {
     ...result,
     area,
@@ -85,6 +106,7 @@ const fileDiff = (file) => {
     hunkSupport: parsed.ok
       ? { ok: true, reason: '', hunks: parsed.hunks.map((hunk) => ({ index: hunk.index, range: hunkRange(hunk), oldStart: hunk.oldStart, oldLines: hunk.oldLines, newStart: hunk.newStart, newLines: hunk.newLines, contentHash: hunk.contentHash })) }
       : { ok: false, reason: parsed.reason, hunks: [] },
+    lineSupport,
   }
 }
 
@@ -95,7 +117,8 @@ function applyHunkLocator(direction, locator) {
   const reject = (reason) => ({ ok: false, direction, area, path: locator?.path || '', hunk: locator?.hunk || null, execution: null, record: null, state: repositoryState(), reason })
   const read = execute(hunkDiffArgs(area, locator?.path || ''), 'Read hunk patch')
   if (!read.result.ok) return reject('无法读取此文件的差异，请刷新工作区后重试；诊断信息已保留在命令账本。')
-  if (diffSnapshot({ cwd: repository, area, filePath: locator.path, raw: read.result.stdout }) !== locator.snapshot) return reject('Diff 已过期：读取之后工作区或仓库发生了变化，请刷新后重试。')
+  const head = area === 'staged' ? readHeadOid() : ''
+  if (diffSnapshot({ cwd: repository, area, filePath: locator.path, raw: read.result.stdout, head }) !== locator.snapshot) return reject('Diff 已过期：读取之后工作区或仓库发生了变化，请刷新后重试。')
   const parsed = parsePatchHunks(read.result.stdout)
   if (!parsed.ok) return reject(parsed.reason)
   const located = locateHunk(parsed, locator.hunk)
