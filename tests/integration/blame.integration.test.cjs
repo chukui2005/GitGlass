@@ -112,6 +112,7 @@ describe('real Git blame integration', () => {
     expect(blameRecords[0].argv).toEqual([
       'git',
       'blame',
+      '--no-textconv',
       '--root',
       '--porcelain',
       commits.third,
@@ -150,6 +151,140 @@ describe('real Git blame integration', () => {
     const newPathBeforeRename = await repository.fileBlame(commits.second, NEW_PATH)
     expect(newPathBeforeRename.ok).toBe(false)
     expect(newPathBeforeRename.reason).toContain('不存在')
+  }, 30_000)
+
+  it('passes commitDetail paths straight to blame with quotePath enabled', async () => {
+    const commits = await setup()
+
+    const addDetail = await repository.commitDetail(commits.first)
+    const added = addDetail.changedFiles.find((entry) => entry.path === OLD_PATH)
+    expect(added).toMatchObject({ status: 'A', path: OLD_PATH, oldPath: null })
+    const addedBlame = await repository.fileBlame(commits.first, added.path)
+    expect(addedBlame).toMatchObject({ ok: true, path: OLD_PATH })
+    expect(addedBlame.lines.map((line) => line.content)).toEqual(['alpha', 'beta', 'gamma'])
+
+    const modifiedDetail = await repository.commitDetail(commits.second)
+    const modified = modifiedDetail.changedFiles.find((entry) => entry.path === OLD_PATH)
+    expect(modified).toMatchObject({ status: 'M', path: OLD_PATH, oldPath: null })
+    const modifiedBlame = await repository.fileBlame(commits.second, modified.path)
+    expect(modifiedBlame).toMatchObject({ ok: true, path: OLD_PATH })
+    expect(modifiedBlame.lines.map((line) => line.content)).toEqual(['alpha', 'beta changed', 'gamma'])
+
+    // Rename records keep the old path separately and expose the new path as
+    // `path`, exactly what fileBlame needs at the rename commit.
+    const renameDetail = await repository.commitDetail(commits.renamed)
+    expect(renameDetail.files.argv).toEqual([
+      'git',
+      'show',
+      '--no-ext-diff',
+      '--format=',
+      '--name-status',
+      '-z',
+      '--find-renames',
+      commits.renamed,
+    ])
+    const renamed = renameDetail.changedFiles.find((entry) => entry.path === NEW_PATH)
+    expect(renamed).toMatchObject({ path: NEW_PATH, oldPath: OLD_PATH })
+    expect(renamed.status).toMatch(/^R/)
+    const renamedBlame = await repository.fileBlame(commits.renamed, renamed.path)
+    expect(renamedBlame).toMatchObject({ ok: true, path: NEW_PATH })
+    expect(renamedBlame.lines.map((line) => line.content)).toEqual([
+      'alpha',
+      'beta changed',
+      'gamma',
+      'delta',
+    ])
+
+    // Deletion keeps the deleted path in `path`, not in `oldPath`.
+    fs.rmSync(path.join(cwd, NEW_PATH))
+    const deletedCommit = await commit('test: delete 配置 note', 'Delete Author <delete@example.test>', '2020-09-09T18:00:00+08:00')
+    const deleteDetail = await repository.commitDetail(deletedCommit)
+    expect(deleteDetail.changedFiles.find((entry) => entry.path === NEW_PATH)).toMatchObject({
+      status: 'D',
+      path: NEW_PATH,
+      oldPath: null,
+    })
+  }, 30_000)
+
+  it('does not apply textconv drivers or change their cache notes', async () => {
+    await setup()
+    await write('.gitattributes', 'sample.text diff=rewrite\n')
+    await write('sample.text', 'alpha\nbeta\n')
+    const sampleCommit = await commit('test: add textconv sample', 'Textconv Author <textconv@example.test>', '2020-10-10T19:00:00+08:00')
+
+    // The driver is created after the commit so it stays untracked and cannot
+    // affect the fixture. It logs every invocation to prove blame skipped it.
+    const driver = path.join(cwd, 'textconv-driver.cjs')
+    const invocationLog = path.join(cwd, 'textconv-invocations.log')
+    fs.writeFileSync(driver, [
+      "const fs = require('node:fs')",
+      `fs.appendFileSync(${JSON.stringify(invocationLog)}, 'x')`,
+      'process.stdout.write(fs.readFileSync(process.argv[2], "utf8").replace(/alpha/g, "REWRITTEN"))',
+    ].join('\n'), 'utf8')
+    await run(['config', 'diff.rewrite.textconv', `node "${driver.replace(/\\/g, '/')}"`])
+    await run(['config', 'diff.rewrite.cachetextconv', 'true'])
+
+    // Prove the driver is active: --textconv rewrites alpha and writes a cache note.
+    const rewritten = await run(['cat-file', '--textconv', `${sampleCommit}:sample.text`])
+    expect(rewritten.stdout).toContain('REWRITTEN')
+    const refsBefore = (await run(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/notes/textconv/'])).stdout
+    const logBefore = fs.readFileSync(invocationLog, 'utf8')
+
+    const result = await repository.fileBlame(sampleCommit, 'sample.text')
+    expect(result.ok).toBe(true)
+    expect(result.lines.map((line) => line.content)).toEqual(['alpha', 'beta'])
+    expect((await run(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/notes/textconv/'])).stdout).toBe(refsBefore)
+    expect(fs.readFileSync(invocationLog, 'utf8')).toBe(logBefore)
+  }, 30_000)
+
+  it('loads a real blamed commit that sits outside the 80-row history page', async () => {
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-blame-outside-'))
+    commands = new GitCommandService()
+    repository = new RepositoryService(commands, () => cwd)
+    await run(['init', '-b', 'main'])
+    await run(['config', 'core.autocrlf', 'false'])
+    await run(['config', 'user.name', 'Fixture Committer'])
+    await run(['config', 'user.email', 'fixture@example.test'])
+    await write('outside.txt', 'outside page line\n')
+    const outsideCommit = await commit('feat: outside page', 'Outside Author <outside@example.test>', '2020-12-12T21:00:00+08:00')
+    for (let index = 0; index < 80; index += 1) {
+      expect((await run(['commit', '--allow-empty', '-m', `chore: page filler ${index}`])).ok).toBe(true)
+    }
+
+    const page = await repository.commits()
+    expect(page.commits).toHaveLength(80)
+    expect(page.commits.some((entry) => entry.hash === outsideCommit)).toBe(false)
+
+    const blame = await repository.fileBlame(outsideCommit, 'outside.txt')
+    expect(blame.ok).toBe(true)
+    expect(blame.lines[0].hash).toBe(outsideCommit)
+
+    // The renderer jump uses history:commit / history:detail by full ID; both
+    // must resolve a commit that the current page never contained.
+    const loaded = await repository.commitBySha(outsideCommit)
+    expect(loaded).toMatchObject({ ok: true, commit: { hash: outsideCommit, subject: 'feat: outside page' } })
+    const detail = await repository.commitDetail(outsideCommit)
+    expect(detail).toMatchObject({
+      ok: true,
+      hash: outsideCommit,
+      subject: 'feat: outside page',
+      authorName: 'Outside Author',
+    })
+    expect(detail.changedFiles).toContainEqual({ status: 'A', path: 'outside.txt', oldPath: null })
+  }, 30_000)
+
+  it('reads a real Chinese history file line by line without decoding damage', async () => {
+    await setup()
+    const expected = Array.from({ length: 800 }, (_, index) => `第 ${index + 1} 行：逐行历史正文，保留中文与空格。`)
+    await write('正文 中文.txt', `${expected.join('\n')}\n`)
+    const textCommit = await commit('test: add Chinese body', 'Chinese Author <chinese@example.test>', '2020-11-11T20:00:00+08:00')
+
+    const result = await repository.fileBlame(textCommit, '正文 中文.txt')
+    expect(result.ok).toBe(true)
+    expect(result.lineCount).toBe(expected.length)
+    expect(result.lines.map((line) => line.line)).toEqual(expected.map((_, index) => index + 1))
+    expect(result.lines.map((line) => line.content)).toEqual(expected)
+    expect(result.lines.some((line) => line.content.includes('\ufffd'))).toBe(false)
   }, 30_000)
 
   it('rejects invalid commits and paths without reading content', async () => {

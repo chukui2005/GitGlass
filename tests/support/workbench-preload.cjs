@@ -4,7 +4,7 @@
 // 只用于 tests/support 的探针窗口，不进入产品构建；产品 preload 仍然只走 IPC。
 const { contextBridge } = require('electron')
 const { execFileSync } = require('node:child_process')
-const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat } = require('../../electron/git-parsers.cjs')
+const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat, parseNameStatusZ } = require('../../electron/git-parsers.cjs')
 const { REF_ARGV, parseRefs, buildHead } = require('../../electron/git-refs.cjs')
 const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, locateHunk } = require('../../electron/patch-hunks.cjs')
 
@@ -263,15 +263,12 @@ contextBridge.exposeInMainWorld('gitglass', {
   getCommitDetail: async (hash) => {
     const detail = execute(['show', '--no-ext-diff', '--format=%B%x1e%an%x1f%ae%x1f%aI', '--shortstat', hash], 'Read commit detail and statistics')
     if (!detail.result.ok) return { ok: false }
-    const changed = execute(['show', '--no-ext-diff', '--format=', '--name-status', hash], 'Read commit changed files')
+    const changed = execute(['show', '--no-ext-diff', '--format=', '--name-status', '-z', hash], 'Read commit changed files')
     return {
       ok: true,
       hash,
       ...parseCommitDetail(detail.result.stdout),
-      changedFiles: changed.result.stdout.split('\n').filter(Boolean).map((line) => {
-        const [status, ...rest] = line.split('\t')
-        return { status, path: rest.join('\t') }
-      }),
+      changedFiles: parseNameStatusZ(changed.result.stdout),
     }
   },
   getCommitDiff: async (hash) => {

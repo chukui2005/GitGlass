@@ -1,4 +1,4 @@
-const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat } = require('./git-parsers.cjs')
+const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat, parseNameStatusZ } = require('./git-parsers.cjs')
 const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs')
 const { BLAME_MAX_FILE_BYTES, BLAME_MAX_LINES, BLAME_MAX_OUTPUT_BYTES, countBlameLines, parseBlameObjectInfo, parseBlamePorcelain } = require('./git-blame.cjs')
 const { NETWORK_TIMEOUT_MS } = require('./git-command-service.cjs')
@@ -826,9 +826,11 @@ class RepositoryService {
       // 结构化格式：完整提交说明（%B）与 作者/邮箱/时间 用分隔符隔开，
       // --shortstat 提供变更统计行；仍是一条真实命令，账本可审计。
       this.run(['show', '--no-ext-diff', '--format=%B%x1e%an%x1f%ae%x1f%aI', '--shortstat', '--find-renames', verified.hash], 'Read commit detail and statistics'),
-      this.run(['show', '--no-ext-diff', '--format=', '--name-status', '--find-renames', verified.hash], 'Read commit changed files'),
+      // -z keeps paths byte-exact under core.quotePath=true: a Chinese or
+      // space-containing path cannot be confused with the status separator.
+      this.run(['show', '--no-ext-diff', '--format=', '--name-status', '-z', '--find-renames', verified.hash], 'Read commit changed files'),
     ])
-    const changedFiles = files.ok ? files.stdout.split(/\r?\n/).filter(Boolean).map((line) => { const [status, ...paths] = line.split('\t'); return { status, path: paths.at(-1) || '', oldPath: paths.length > 1 ? paths[0] : null } }).filter((file) => file.path) : []
+    const changedFiles = files.ok ? parseNameStatusZ(files.stdout) : []
     const summary = detail.ok ? parseCommitDetail(detail.stdout) : null
     return {
       ok: detail.ok,
@@ -938,8 +940,10 @@ class RepositoryService {
 
     const blame = await this.commands.runCapturingOutput({
       // Fixed arguments: no revision from this read may be replaced by WORKTREE
-      // or the current branch, and `--` keeps the path from becoming an option.
-      argv: ['blame', '--root', '--porcelain', verified.hash, '--', filePath],
+      // or the current branch, `--` keeps the path from becoming an option, and
+      // --no-textconv keeps a repository's textconv driver (and its cache notes)
+      // out of the attribution/body shown as the historical file version.
+      argv: ['blame', '--no-textconv', '--root', '--porcelain', verified.hash, '--', filePath],
       intent: 'Read file blame',
       source: 'background',
       cwd: this.cwd,

@@ -27,6 +27,14 @@ const PREVIOUS_COMMIT = commitFixture({
   parents: ['3333333333333333333333333333333333333333'],
   authoredAt: minutesAgo(90),
 })
+// A real-looking full commit id deliberately absent from the history page.
+const OUTSIDE_COMMIT = commitFixture({
+  hash: '7777777777777777777777777777777777777777',
+  shortHash: '7777777',
+  subject: 'Earlier commit outside the page',
+  parents: ['8888888888888888888888888888888888888888'],
+  authoredAt: minutesAgo(200),
+})
 
 function blameFixture(overrides = {}) {
   return {
@@ -250,6 +258,79 @@ describe('blame UI (rendered)', () => {
     })
     expect(screen.getByText('第二份文件的内容')).toBeInTheDocument()
     expect(container.querySelector('.main-toolbar')).toHaveTextContent('docs/design.md @ 1111111')
+  })
+
+  it('loads an out-of-page blamed commit by full ID and uses blame wording in English', async () => {
+    const stub = historyStub({
+      getLanguage: async () => ({
+        ok: true,
+        language: { locale: 'en-US' },
+        effectiveLanguage: 'en-US',
+        systemLanguage: 'en-US',
+      }),
+      getCommits: vi.fn(async () => ({ commits: [HEAD_COMMIT] })),
+      getCommit: vi.fn(async () => ({ ok: true, commit: OUTSIDE_COMMIT })),
+      getCommitDetail: vi.fn(async (hash) =>
+        commitDetailFixture({
+          hash,
+          subject: hash === OUTSIDE_COMMIT.hash ? OUTSIDE_COMMIT.subject : HEAD_COMMIT.subject,
+          changedFiles:
+            hash === OUTSIDE_COMMIT.hash ? [] : [{ status: 'M', path: 'src/main.jsx' }],
+        }),
+      ),
+      getCommitBlame: vi.fn(async () =>
+        blameFixture({
+          lineCount: 1,
+          lines: [
+            {
+              line: 1,
+              content: 'outside page line',
+              hash: OUTSIDE_COMMIT.hash,
+              shortHash: OUTSIDE_COMMIT.shortHash,
+              author: 'Outside Author',
+              authorEmail: 'outside@example.com',
+              authoredAt: OUTSIDE_COMMIT.authoredAt,
+              summary: OUTSIDE_COMMIT.subject,
+            },
+          ],
+        }),
+      ),
+    })
+    const view = renderApp(stub)
+    const user = userEvent.setup()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Workspace' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'History' }))
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'Search commit history' })).toBeInTheDocument()
+    })
+    await user.click(await screen.findByRole('button', { name: `View commit ${HEAD_COMMIT.subject}` }))
+
+    const entry = await screen.findByRole('button', {
+      name: `View blame for src/main.jsx in commit ${HEAD_COMMIT.shortHash}`,
+    })
+    await user.click(entry)
+    const jump = await screen.findByRole('button', {
+      name: `View blamed commit ${OUTSIDE_COMMIT.shortHash}`,
+    })
+    await user.click(jump)
+
+    await waitFor(() => {
+      expect(stub.getCommit).toHaveBeenCalledWith(OUTSIDE_COMMIT.hash)
+      expect(stub.getCommitDetail).toHaveBeenCalledWith(OUTSIDE_COMMIT.hash)
+    })
+    // The page contained only HEAD; the outside commit was read by full ID.
+    expect((await stub.getCommits()).commits).toHaveLength(1)
+    expect(
+      await screen.findByText(
+        `Blame commit ${OUTSIDE_COMMIT.shortHash} was not in the current list; it was read and selected by full ID.`,
+      ),
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(view.container.querySelector('.file-facts')).toHaveTextContent(OUTSIDE_COMMIT.hash)
+    })
+    expect(view.container.querySelector('.file-facts')).not.toHaveTextContent(HEAD_COMMIT.hash)
   })
 
   it.each([
