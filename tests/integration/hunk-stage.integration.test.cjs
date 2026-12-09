@@ -76,8 +76,9 @@ describe('v0.6.9 hunk staging (real Git)', () => {
 
     const read = await repository.diff({ path: 'app.txt', area: 'unstaged' })
     expect(read.ok).toBe(true)
-    // 展示读取的补丁参数是固定的：操作重读必须得到同一份输出。
-    expect(read.argv).toEqual(['git', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--inter-hunk-context=0', '--', 'app.txt'])
+    // 展示读取的补丁参数是固定的：操作重读必须得到同一份输出。路径按字面处理，
+    // 避免 `file[1].txt` 之类的名字被当成 glob。
+    expect(read.argv).toEqual(['git', '--literal-pathspecs', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--inter-hunk-context=0', '--', 'app.txt'])
     expect(read.snapshot).toMatch(/^[0-9a-f]{64}$/)
     expect(read.hunkSupport.ok).toBe(true)
     expect(read.hunkSupport.hunks).toHaveLength(2)

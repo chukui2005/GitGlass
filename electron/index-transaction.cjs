@@ -234,6 +234,61 @@ async function readIndexBlob(commands, { cwd, oid, operation }) {
 }
 
 /**
+ * 解析 `git ls-files -s -v -z` 的条目：`<tag> <mode> <oid> <stage>\t<path>`。
+ * `-v` 的大小写编码了条目自身的标志：`H` 普通、`h` assume-unchanged、
+ * `S` skip-worktree、`s` 两者都有。这里只接受指定路径的 stage 0 条目。
+ * @param {string} raw
+ * @param {string} filePath
+ * @returns {{ tag: string, mode: string, oid: string } | null}
+ */
+function parseTaggedIndexEntry(raw, filePath) {
+  for (const record of String(raw ?? '').split('\0')) {
+    if (!record) continue
+    const tab = record.indexOf('\t')
+    if (tab <= 0) continue
+    if (record.slice(tab + 1) !== filePath) continue
+    const [tag, mode, oid, stage] = record.slice(0, tab).split(' ')
+    if (!tag || !mode || !oid || stage !== '0') continue
+    return { tag, mode, oid }
+  }
+  return null
+}
+
+/**
+ * 读取指定路径在索引里的条目标志。路径必须是字面路径：`file[1].txt` 不能
+ * 退化成匹配 `file1.txt` 的 glob，也不接受未合并索引的其他 stage。
+ * @param {{ runCapturingOutput: Function }} commands
+ * @param {{ cwd: string, indexFile?: string, filePath: string }} options
+ */
+async function readIndexEntryTag(commands, { cwd, indexFile = '', filePath }) {
+  const { record, stdout } = await commands.runCapturingOutput({
+    argv: ['--literal-pathspecs', 'ls-files', '-s', '-v', '-z', '--', filePath],
+    intent: 'Read index entry flags',
+    source: 'background',
+    cwd,
+    env: indexFile ? { GIT_INDEX_FILE: indexFile } : null,
+    maxOutputBytes: 4096,
+  })
+  if (!record.ok) return { ok: false, reason: '无法读取 Git 索引条目标志，请刷新后重试。', tag: '', oid: '' }
+  if (record.outputTruncated) return { ok: false, reason: 'Git 索引条目标志超出可读取上限。', tag: '', oid: '' }
+  const entry = parseTaggedIndexEntry(stdout, filePath)
+  if (!entry) return { ok: false, reason: '所选文件不在 Git 索引中，请刷新后重试。', tag: '', oid: '' }
+  return { ok: true, reason: '', tag: entry.tag, oid: entry.oid }
+}
+
+/**
+ * 条目标志：`git apply` 会重建被修改的条目并丢掉这两个位，因此临时索引必须
+ * 在 apply 之后把它们恢复回去。
+ * @param {string} tag
+ */
+function indexEntryFlags(tag) {
+  return {
+    assumeUnchanged: tag === 'h' || tag === 's',
+    skipWorktree: tag === 'S' || tag === 's',
+  }
+}
+
+/**
  * 把当前真实索引文件复制到同目录的临时文件。apply 会在临时索引上运行，
  * 真实索引在整个校验阶段完全不被触碰。
  * @param {string} indexPath
@@ -309,6 +364,9 @@ module.exports = {
   inspectIndexBytes,
   clearIndexStat,
   parseIndexEntries,
+  parseTaggedIndexEntry,
+  readIndexEntryTag,
+  indexEntryFlags,
   sameIndexEntries,
   onlyTargetChanged,
   readIndexEntries,

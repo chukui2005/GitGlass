@@ -30,11 +30,12 @@ const twoHunkDiff = [
 describe('hunk patch arguments', () => {
   it('pins prefix, context, colour, external diff and textconv for both areas', () => {
     // 展示与操作必须读到同一份补丁：这些参数就是「同一块」的定义。
+    // 路径按字面处理：`file[1].txt` 不能退化成匹配 `file1.txt` 的 glob。
     expect(hunkDiffArgs('unstaged', 'src/app.js')).toEqual([
-      'diff', ...PATCH_ARGV, '--', 'src/app.js',
+      '--literal-pathspecs', 'diff', ...PATCH_ARGV, '--', 'src/app.js',
     ])
     expect(hunkDiffArgs('staged', 'src/app.js')).toEqual([
-      'diff', '--cached', ...PATCH_ARGV, '--', 'src/app.js',
+      '--literal-pathspecs', 'diff', '--cached', ...PATCH_ARGV, '--', 'src/app.js',
     ])
     expect(PATCH_ARGV).toEqual(['--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--inter-hunk-context=0'])
     // 路径始终在 -- 之后逐项传递，不拼接成命令字符串。
