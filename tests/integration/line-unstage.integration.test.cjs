@@ -2,6 +2,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
+const { spawn } = require('node:child_process')
+const { EventEmitter } = require('node:events')
 const { GitCommandService } = require('../../electron/git-command-service.cjs')
 const { RepositoryService } = require('../../electron/repository-service.cjs')
 const { parsePatchHunks } = require('../../electron/patch-hunks.cjs')
@@ -14,9 +16,10 @@ afterEach(() => {
   secondCwd = null
 })
 
-async function initRepository(directory, commands = new GitCommandService()) {
+async function initRepository(directory, commands = new GitCommandService(), options = {}) {
   const run = (argv) => commands.run({ argv, intent: 'Fixture', source: 'background', cwd: directory })
-  for (const argv of [['init', '-b', 'main'], ['config', 'user.name', 'Line Unstage Test'], ['config', 'user.email', 'line-unstage@test.local'], ['config', 'core.autocrlf', 'false']]) {
+  const initArgs = ['init', '-b', 'main', ...(options.refFormat ? [`--ref-format=${options.refFormat}`] : [])]
+  for (const argv of [initArgs, ['config', 'user.name', 'Line Unstage Test'], ['config', 'user.email', 'line-unstage@test.local'], ['config', 'core.autocrlf', 'false']]) {
     expect((await run(argv)).ok, argv.join(' ')).toBe(true)
   }
   return { commands, run }
@@ -25,7 +28,7 @@ async function initRepository(directory, commands = new GitCommandService()) {
 async function setup(options = {}) {
   cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-line-unstage-'))
   const commands = options.commands || new GitCommandService()
-  const { run } = await initRepository(cwd, commands)
+  const { run } = await initRepository(cwd, commands, options)
   const target = { root: cwd }
   const repository = new RepositoryService(commands, () => target.root)
   return { commands, run, repository, useRepository: (root) => { target.root = root } }
@@ -48,6 +51,13 @@ const gitBlobHash = (content) => {
   return createHash('sha1').update(`blob ${buffer.length}\0`).update(buffer).digest('hex')
 }
 const indexBlobHash = async (run, name) => (await git(run, ['rev-parse', `:${name}`])).trim()
+// 读取索引里某个字面路径 stage 0 条目的对象 ID（不经过 pathspec glob）。
+const literalIndexOid = async (run, name) => {
+  const raw = await git(run, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', name])
+  const entry = raw.split('\0').find(Boolean) || ''
+  const tab = entry.indexOf('\t')
+  return tab > 0 ? entry.slice(0, tab).split(' ')[1] : ''
+}
 
 // 用主进程同一份解析结果定位块体内行下标：测试不猜下标，也不依赖展示文本。
 function bodyIndexes(raw, hunkIndex, predicate) {
@@ -135,6 +145,25 @@ const referenceLocks = (directory) => ({
   branch: fs.existsSync(path.join(directory, '.git', 'refs', 'heads', 'main.lock')),
   index: fs.existsSync(path.join(directory, '.git', 'index.lock')),
 })
+
+// 只吞掉 update-ref 的 stdout：真实 Git 仍会 prepare 并持锁，服务端永远等不到
+// `prepare: ok`，于是超时路径被真实触发（用于仓库层的事务超时用例）。
+function spawnWithSilentStdout(spawnImpl) {
+  return (command, args, options) => {
+    const child = spawnImpl(command, args, options)
+    if (args[0] !== 'update-ref') return child
+    child.stdout?.on('data', () => {})
+    return {
+      stdin: child.stdin,
+      stdout: new EventEmitter(),
+      stderr: child.stderr,
+      on: (...listenerArgs) => child.on(...listenerArgs),
+      kill: (...killArgs) => child.kill(...killArgs),
+      get exitCode() { return child.exitCode },
+      get signalCode() { return child.signalCode },
+    }
+  }
+}
 
 describe('line unstaging (real Git)', () => {
   it('unstages only the selected addition and keeps the rest of the staged change', async () => {
@@ -857,5 +886,145 @@ describe('line unstaging (real Git)', () => {
     expect(hunk.ok, hunk.reason).toBe(true)
     expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe('')
     expect(await git(run, ['diff', '--', 'app.txt'])).toContain('+line 3 unstaged')
+  }, 30_000)
+
+  it('refuses the write when an external reference lock already exists', async () => {
+    const { commands, run, repository } = await setup()
+    const base = lines(30)
+    const staged = [...base]
+    staged[10] = 'line 11 staged'
+    await seedStaged(run, 'app.txt', `${base.join('\n')}\n`, `${staged.join('\n')}\n`)
+    const read = await readDiff(repository)
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+line 11 staged')
+    const indexBytes = fs.readFileSync(path.join(cwd, '.git', 'index'))
+    const lockPath = path.join(cwd, '.git', 'HEAD.lock')
+    fs.writeFileSync(lockPath, 'external-lock')
+
+    const failed = await repository.unstageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(failed.ok).toBe(false)
+    expect(failed.reason).toContain('无法锁定 HEAD 引用')
+    expect(failed.execution).toMatchObject({ ok: false, failed: true, intent: 'Unstage diff lines' })
+    expect(failed.execution.rejected).toBeUndefined()
+    // 外部锁原样保留；索引字节与已暂存内容不变；没有成功记录。
+    expect(fs.readFileSync(lockPath, 'utf8')).toBe('external-lock')
+    expect(Buffer.compare(indexBytes, fs.readFileSync(path.join(cwd, '.git', 'index')))).toBe(0)
+    expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toContain('+line 11 staged')
+    expect(fs.existsSync(path.join(cwd, '.git', 'index.lock'))).toBe(false)
+    expect(commands.history().filter((record) => record.intent === 'Unstage diff lines' && record.ok)).toHaveLength(0)
+    // 引用事务本身进入账本：真实 argv、失败的退出码与 stderr 都在。
+    const transaction = commands.history().find((record) => record.intent === 'Hold HEAD for index write')
+    expect(transaction).toMatchObject({ source: 'background', ok: false, target: 'app.txt', hunk: read.hunkSupport.hunks[0].range })
+    expect(transaction.stdout).not.toContain('prepare: ok')
+    fs.rmSync(lockPath)
+  }, 30_000)
+
+  it('times out waiting for prepare: ok without touching the index and releases its locks', async () => {
+    const commands = new GitCommandService({ spawnImpl: spawnWithSilentStdout(spawn) })
+    const { run, repository } = await setup({ commands })
+    const base = lines(30)
+    const staged = [...base]
+    staged[10] = 'line 11 staged'
+    await seedStaged(run, 'app.txt', `${base.join('\n')}\n`, `${staged.join('\n')}\n`)
+    const read = await readDiff(repository)
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '+line 11 staged')
+    const indexBytes = fs.readFileSync(path.join(cwd, '.git', 'index'))
+
+    const failed = await repository.unstageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(failed.ok).toBe(false)
+    expect(failed.reason).toContain('等待 HEAD 引用锁超时')
+    expect(Buffer.compare(indexBytes, fs.readFileSync(path.join(cwd, '.git', 'index')))).toBe(0)
+    expect(await git(run, ['show', ':app.txt'])).toBe(`${staged.join('\n')}\n`)
+    expect(referenceLocks(cwd)).toEqual({ head: false, branch: false, index: false })
+    expect(commands.history().filter((record) => record.intent === 'Unstage diff lines' && record.ok)).toHaveLength(0)
+    const transaction = commands.history().find((record) => record.intent === 'Hold HEAD for index write')
+    expect(transaction).toMatchObject({ ok: false, timedOut: true })
+    // 超时失败后外部 Git 仍然可以移动 HEAD。
+    const head = (await git(run, ['rev-parse', 'HEAD'])).trim()
+    expect((await run(['update-ref', 'HEAD', head])).ok).toBe(true)
+  }, 40_000)
+
+  it('holds the HEAD reference transaction in a reftable repository', async () => {
+    const { commands, run, repository } = await setup({ refFormat: 'reftable' })
+    expect(fs.existsSync(path.join(cwd, '.git', 'reftable'))).toBe(true)
+    const base = lines(30)
+    const staged = [...base]
+    staged[10] = 'line 11 staged'
+    await seedStaged(run, 'app.txt', `${base.join('\n')}\n`, `${staged.join('\n')}\n`)
+    const read = await readDiff(repository)
+    const selected = bodyIndexes(read.stdout, 0, (line) => line === '-line 11' || line === '+line 11 staged')
+    expect(selected).toHaveLength(2)
+    const result = await repository.unstageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
+    expect(result.ok, result.reason).toBe(true)
+    expect(await git(run, ['show', ':app.txt'])).toBe(`${base.join('\n')}\n`)
+    const transaction = commands.history().find((record) => record.intent === 'Hold HEAD for index write')
+    expect(transaction).toMatchObject({ ok: true })
+    expect(transaction.stdout).toContain('prepare: ok')
+    expect(transaction.stdout).toContain('abort: ok')
+  }, 30_000)
+
+  for (const item of [
+    { label: 'assume-unchanged', commands: [['--assume-unchanged']], tag: 'h' },
+    { label: 'skip-worktree', commands: [['--skip-worktree']], tag: 'S' },
+    { label: 'assume-unchanged and skip-worktree together', commands: [['--skip-worktree'], ['--assume-unchanged']], tag: 's' },
+  ]) {
+    it(`preserves ${item.label} on the selected file across the transaction`, async () => {
+      const { run, repository } = await setup()
+      await seedStaged(run, 'app.txt', 'one\ntwo\nthree\n', 'one\nTWO\nthree\n')
+      for (const flag of item.commands) await git(run, ['update-index', ...flag, '--', 'app.txt'])
+      expect((await git(run, ['ls-files', '-v', '--', 'app.txt'])).trim()).toBe(`${item.tag} app.txt`)
+      const before = readBytes('app.txt')
+
+      const read = await readDiff(repository)
+      expect(read.hunkSupport.ok, read.hunkSupport.reason).toBe(true)
+      const both = bodyIndexes(read.stdout, 0, (line) => line === '-two' || line === '+TWO')
+      expect(both).toHaveLength(2)
+      const result = await repository.unstageHunkLines({ path: 'app.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: both })
+      expect(result.ok, result.reason).toBe(true)
+      // 索引内容回到 HEAD，条目标志原样保留，工作区字节不变。
+      expect(await git(run, ['show', ':app.txt'])).toBe('one\ntwo\nthree\n')
+      expect((await git(run, ['ls-files', '-v', '--', 'app.txt'])).trim()).toBe(`${item.tag} app.txt`)
+      expect(Buffer.compare(before, readBytes('app.txt'))).toBe(0)
+      expect(await git(run, ['diff', '--cached', '--', 'app.txt'])).toBe('')
+    }, 30_000)
+  }
+
+  it('queries entry types by literal path so file[1].txt and file1.txt stay distinct', async () => {
+    const { commands, run, repository } = await setup()
+    writeFile('file1.txt', 'a\nb\n')
+    writeFile('file[1].txt', 'one\ntwo\n')
+    await git(run, ['add', '--', 'file1.txt', 'file[1].txt'])
+    await git(run, ['commit', '-m', 'chore: seed lookalike files'])
+    // file[1].txt 是符号链接；file1.txt 是普通文件。
+    const targetOne = await hashBlob(commands, cwd, 'target-one')
+    await git(run, ['update-index', '--add', '--cacheinfo', '120000', targetOne, 'file[1].txt'])
+    await git(run, ['commit', '-m', 'chore: symlink entry'])
+    const targetTwo = await hashBlob(commands, cwd, 'target-two')
+    await git(run, ['update-index', '--cacheinfo', '120000', targetTwo, 'file[1].txt'])
+    writeFile('file1.txt', 'a\nB\n')
+    await git(run, ['add', '--', 'file1.txt'])
+
+    const regular = await readDiff(repository, 'file1.txt')
+    expect(regular.lineSupport).toEqual({ ok: true, reason: '' })
+    expect(regular.hunkSupport.hunks).toHaveLength(1)
+    // 无字面路径时 file[1].txt 会 glob 到 file1.txt（甚至两份 Diff）；这里必须是
+    // 它自己的符号链接条目，因此没有按行入口。
+    const link = await readDiff(repository, 'file[1].txt')
+    expect(link.hunkSupport.ok, link.hunkSupport.reason).toBe(true)
+    expect(link.hunkSupport.hunks).toHaveLength(1)
+    expect(link.lineSupport.ok).toBe(false)
+    expect(link.lineSupport.reason).toContain('符号链接')
+
+    // 普通文件按行撤销只动它自己。
+    const both = bodyIndexes(regular.stdout, 0, (line) => line === '-b' || line === '+B')
+    expect(both).toHaveLength(2)
+    const unstaged = await repository.unstageHunkLines({ path: 'file1.txt', snapshot: regular.snapshot, hunk: regular.hunkSupport.hunks[0], lines: both })
+    expect(unstaged.ok, unstaged.reason).toBe(true)
+    expect(await git(run, ['show', ':file1.txt'])).toBe('a\nb\n')
+    expect(await literalIndexOid(run, 'file[1].txt')).toBe(targetTwo)
+
+    // 符号链接仍可整块撤回。
+    const whole = await repository.unstageHunk({ path: 'file[1].txt', snapshot: link.snapshot, hunk: link.hunkSupport.hunks[0] })
+    expect(whole.ok, whole.reason).toBe(true)
+    expect(await literalIndexOid(run, 'file[1].txt')).toBe(targetOne)
   }, 30_000)
 })

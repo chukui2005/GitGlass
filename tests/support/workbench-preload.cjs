@@ -78,11 +78,18 @@ const readHeadOid = () => {
 }
 
 // 与产品同一条判断：索引模式 120000 是符号链接，按行入口不开放；整块入口照旧。
+// 路径按字面处理，只接受这个路径自己的 stage 0 条目。
 const indexMode = (filePath) => {
-  const { result } = execute(['ls-files', '-s', '-z', '--', filePath], 'Read index entry mode')
-  const entry = result.stdout.split('\0').find(Boolean)
-  const tab = entry ? entry.indexOf('\t') : -1
-  return tab > 0 ? entry.slice(0, tab).split(' ')[0] : ''
+  const { result } = execute(['--literal-pathspecs', 'ls-files', '-s', '-z', '--', filePath], 'Read index entry mode')
+  for (const entry of result.stdout.split('\0')) {
+    if (!entry) continue
+    const tab = entry.indexOf('\t')
+    if (tab <= 0 || entry.slice(tab + 1) !== filePath) continue
+    const [mode, oid, stage] = entry.slice(0, tab).split(' ')
+    if (!mode || !oid || stage !== '0') continue
+    return mode
+  }
+  return ''
 }
 
 const fileDiff = (file) => {

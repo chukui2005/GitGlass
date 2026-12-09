@@ -3,8 +3,7 @@ const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs
 const { BLAME_MAX_FILE_BYTES, BLAME_MAX_LINES, BLAME_MAX_OUTPUT_BYTES, countBlameLines, parseBlameObjectInfo, parseBlamePorcelain } = require('./git-blame.cjs')
 const { NETWORK_TIMEOUT_MS } = require('./git-command-service.cjs')
 const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, lineSelectionReasons, lineSupportReason, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
-const { indexEntryKey, inspectIndexBytes, clearIndexStat, sameIndexEntries, onlyTargetChanged, readIndexEntries, readIndexBlob, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
-const { acquireHeadLock } = require('./ref-lock.cjs')
+const { indexEntryKey, inspectIndexBytes, clearIndexStat, sameIndexEntries, onlyTargetChanged, readIndexEntries, readIndexBlob, readIndexEntryTag, indexEntryFlags, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
 // 地址策略与占位符脱敏只有一份实现：远程 URL 与克隆地址用同一条白名单和同一套拦截。
 const { classifyCloneSource, redactCloneSource, redactCloneOutput } = require('./repository-cloner.cjs')
 const fs = require('node:fs')
@@ -193,10 +192,16 @@ const REASON_INDEX_LOCATION = '所选行未命中预期位置，已取消这次�
 const REASON_INDEX_CHANGED_UNSTAGE = '索引在操作期间发生了变化，已取消这次按行取消暂存；外部改动保持不变。请刷新后重试。'
 const REASON_INDEX_LOCATION_UNSTAGE = '所选行未命中预期位置，已取消这次按行取消暂存；真实索引未改动。请刷新后重试。'
 const REASON_HEAD_CHANGED = 'HEAD 在操作期间发生了变化，已取消这次按行取消暂存；真实索引未改动。请刷新后重试。'
+// 引用事务没有给出 prepare: ok 时的方向化说明：外部锁占用、超时与无法确认 HEAD
+// 是三种需要不同下一步的情况，不能混成一条。
+const REASON_HEAD_LOCK = '无法锁定 HEAD 引用，真实索引未改动。请刷新后重试。'
+const REASON_HEAD_LOCK_TIMEOUT = '等待 HEAD 引用锁超时，真实索引未改动。请稍后重试。'
+const REASON_HEAD_INVALID = '无法确认当前 HEAD，真实索引未改动。请刷新后重试。'
 // 事务一旦开始就固定在打开时的仓库上：切换仓库后旧请求不能落到新仓库的索引。
 const REASON_REPOSITORY_CHANGED = '仓库在操作期间发生了切换，已取消这次按行暂存；两个仓库都未改动。请刷新后重试。'
 const REASON_REPOSITORY_CHANGED_UNSTAGE = '仓库在操作期间发生了切换，已取消这次按行取消暂存；两个仓库都未改动。请刷新后重试。'
 const REASON_INDEX_FORMAT = '无法确认 Git 索引格式，请刷新后重试；如仍失败请使用整文件操作。'
+const REASON_INDEX_FLAGS = '临时索引没有保留所选文件的索引标志（assume-unchanged / skip-worktree），真实索引未改动。请刷新后重试。'
 const INDEX_TRANSACTION_NOTE = '索引事务未完成，真实索引未改动'
 const INDEX_TRANSACTION_SUCCESS_NOTE = '索引事务完成：临时索引校验通过，真实索引已原子替换'
 const INDEX_TEMP_APPLY_FAILED_NOTE = '临时索引校验失败，真实索引未改动'
@@ -271,20 +276,29 @@ class RepositoryService {
     const record = await this.runIn(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'], intent)
     return record.ok ? record.stdout.trim() : ''
   }
-  // 索引里这个路径只有一个条目时，模式就是文件类型：120000 是符号链接。
+  // 索引里这个路径只有一个 stage 0 条目时，模式就是文件类型：120000 是符号链接。
+  // 路径按字面处理（`file[1].txt` 不能匹配 `file1.txt`），并且只接受输出里
+  // 与请求路径完全相同、stage 0 的那一条；未合并索引的其他 stage 不算。
   // 读取失败返回空串，调用方按「无法确认」拒绝按行入口，而不是猜。
   async indexMode(cwd, filePath) {
     const { record, stdout } = await this.commands.runCapturingOutput({
-      argv: ['ls-files', '-s', '-z', '--', filePath],
+      argv: ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', filePath],
       intent: 'Read index entry mode',
       source: 'background',
       cwd,
       maxOutputBytes: 4096,
     })
     if (!record.ok || record.outputTruncated) return ''
-    const entry = stdout.split('\0').find(Boolean)
-    const tab = entry ? entry.indexOf('\t') : -1
-    return tab > 0 ? entry.slice(0, tab).split(' ')[0] : ''
+    for (const entry of stdout.split('\0')) {
+      if (!entry) continue
+      const tab = entry.indexOf('\t')
+      if (tab <= 0) continue
+      if (entry.slice(tab + 1) !== filePath) continue
+      const [mode, oid, stage] = entry.slice(0, tab).split(' ')
+      if (!mode || !oid || stage !== '0') continue
+      return mode
+    }
+    return ''
   }
   plan(argv, intent, operationId) { return this.commands.plan({ argv, intent, cwd: this.cwd, operationId }) }
 
@@ -471,11 +485,6 @@ class RepositoryService {
     const target = state.files.find((file) => file.path === filePath && file.area === area)
     if (!target) return this.rejectedHunkLines({ cwd, direction, reason: stage ? '所选文件已不在未暂存区，请刷新后重试。' : '所选文件已不在已暂存区，请刷新后重试。', path: filePath, hunk: normalized.hunk })
     if (target.status !== 'modified') return this.rejectedHunkLines({ cwd, direction, reason: '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。', path: filePath, hunk: normalized.hunk })
-    // 按行入口只对普通文件开放：符号链接的「内容」是链接目标，子模块（gitlink）
-    // 也不是文本文件，按行改写都没有安全语义。整块/整文件入口继续按 hunkSupport
-    // 工作，不受这里影响。
-    const lineTypeReason = lineSupportReason(await this.indexMode(cwd, filePath))
-    if (lineTypeReason) return this.rejectedHunkLines({ cwd, direction, reason: lineTypeReason, path: filePath, hunk: normalized.hunk })
     // 已暂存方向绑定生成 Diff 时的 HEAD：同树新提交也会让旧快照失效。
     let headOid = ''
     if (!stage) {
@@ -494,6 +503,11 @@ class RepositoryService {
     }
     const parsed = parsePatchHunks(stdout)
     if (!parsed.ok) return this.rejectedHunkLines({ cwd, direction, reason: parsed.reason, path: filePath, hunk: normalized.hunk })
+    // 按行入口只对普通文件开放：符号链接的「内容」是链接目标，子模块（gitlink）
+    // 也不是文本文件，按行改写都没有安全语义。整块/整文件入口继续按 hunkSupport
+    // 工作，不受这里影响。放在解析之后，未合并/二进制等更具体的原因优先展示。
+    const lineTypeReason = lineSupportReason(await this.indexMode(cwd, filePath))
+    if (lineTypeReason) return this.rejectedHunkLines({ cwd, direction, reason: lineTypeReason, path: filePath, hunk: normalized.hunk })
     const located = locateHunk(parsed, normalized.hunk)
     if (!located.ok || !located.hunk) return this.rejectedHunkLines({ cwd, direction, reason: located.reason, path: filePath, hunk: normalized.hunk })
     const locatedHunk = located.hunk
@@ -517,7 +531,7 @@ class RepositoryService {
     if (!hashLength) return this.rejectedHunkLines({ cwd, direction, reason: REASON_INDEX_FORMAT, path: filePath, hunk: normalized.hunk })
     let tempPath = ''
     let lock = null
-    let headLock = null
+    let headTransaction = null
     try {
       // 真实索引只做一次原子读取（Git 通过 rename 写索引，读到的总是完整文件），
       // 随后复制到同目录的临时索引；所有 apply 都只作用于这份副本。
@@ -549,6 +563,10 @@ class RepositoryService {
       // 从真实索引内容独立算出目标内容：按块头行号做确定性替换，不经过 git apply 的匹配。
       const expected = expectedIndexContent(oldBlob.content, partial, direction)
       if (!expected.ok) return this.rejectedHunkLines({ cwd, direction, reason: expected.reason, path: filePath, hunk: normalized.hunk })
+      // 所选文件自身的 assume-unchanged / skip-worktree 属于用户的索引状态。
+      // 先记下临时索引里的原值，apply 之后再恢复并逐项复核。
+      const baselineFlags = await readIndexEntryTag(this.commands, { cwd, indexFile: tempPath, filePath })
+      if (!baselineFlags.ok) return this.rejectedHunkLines({ cwd, direction, reason: baselineFlags.reason, path: filePath, hunk: normalized.hunk })
 
       // 1) 在临时索引上运行固定参数的 apply；真实索引此时没有被写过。
       const appliedRecord = await this.runIn(cwd,
@@ -593,11 +611,33 @@ class RepositoryService {
       if (appliedBlob.content !== expected.content) {
         return this.hunkLineOutcomeFailure({ cwd, direction, reason: indexLocationReason, path: filePath, hunk: normalized.hunk })
       }
+      // `git apply` 重建目标条目时会丢掉 assume-unchanged / skip-worktree；
+      // 在临时索引上把它们恢复回用户的原始状态，写回真实索引时一并保留。
+      // 两个标志分开执行：同一条 update-index 同时给两个开关只会留下一个。
+      const desiredFlags = indexEntryFlags(baselineFlags.tag)
+      const flagArgs = []
+      if (desiredFlags.assumeUnchanged) flagArgs.push('--assume-unchanged')
+      if (desiredFlags.skipWorktree) flagArgs.push('--skip-worktree')
+      for (const flag of flagArgs) {
+        const restored = await this.runIn(cwd, ['update-index', flag, '--', filePath], 'Restore temporary index flags', 'background', undefined, undefined, undefined, undefined, { env: { GIT_INDEX_FILE: tempPath }, target: filePath, hunk: range })
+        if (!restored.ok) {
+          return this.hunkLineOutcomeFailure({ cwd, direction, reason: '无法恢复临时索引中的文件标志，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
+        }
+      }
       // git apply 会刷新临时索引里无关条目的 stat 缓存；如果原样写回，旧对象 ID +
       // 新 size/mtime 可能让 git diff 误以为文件未修改。先清零临时索引的 stat，
       // 再让 Git 在临时索引上刷新：干净文件重新写入有效缓存，已修改文件保持失效。
       // 只多一次扫描，之后只读 status 不再全量重扫；真实索引始终未被写入。
-      const cleared = clearIndexStat(tempBytes, hashLength)
+      // 恢复标志会重写临时索引，因此清零必须基于恢复之后重新读取的字节。
+      let statSourceBytes = tempBytes
+      if (flagArgs.length) {
+        try {
+          statSourceBytes = fs.readFileSync(tempPath)
+        } catch {
+          return this.hunkLineOutcomeFailure({ cwd, direction, reason: '无法读取临时索引，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
+        }
+      }
+      const cleared = clearIndexStat(statSourceBytes, hashLength)
       if (!cleared.ok || !cleared.bytes) return this.hunkLineOutcomeFailure({ cwd, direction, reason: cleared.reason, path: filePath, hunk: normalized.hunk })
       try {
         fs.writeFileSync(tempPath, cleared.bytes)
@@ -636,6 +676,12 @@ class RepositoryService {
       if (!sameIndexEntries(appliedEntries.entries, refreshedEntries.entries)) {
         return this.hunkLineOutcomeFailure({ cwd, direction, reason: '临时索引缓存刷新改变了索引条目，真实索引未改动。请刷新后重试。', path: filePath, hunk: normalized.hunk })
       }
+      // stat 缓存重建之后再次复核条目标志：恢复必须原样保留到写回前一刻。
+      const refreshedFlags = await readIndexEntryTag(this.commands, { cwd, indexFile: tempPath, filePath })
+      if (!refreshedFlags.ok) return this.hunkLineOutcomeFailure({ cwd, direction, reason: refreshedFlags.reason, path: filePath, hunk: normalized.hunk })
+      if (refreshedFlags.tag !== baselineFlags.tag) {
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: REASON_INDEX_FLAGS, path: filePath, hunk: normalized.hunk })
+      }
 
       // 3) 取得 Git 的 index.lock，在锁内再次确认索引条目与基线一致，再原子替换。
       // 外部 Git 写入在锁被持有期间会失败；在锁之前完成的写入会被条目比较发现。
@@ -670,24 +716,41 @@ class RepositoryService {
       // 事务里完成「HEAD 仍是生成 Diff 时那一个」的检查并持有 HEAD/当前分支的引用锁，
       // 覆盖索引原子替换的写回窗口；临时 apply 与缓存扫描都已在此前完成，
       // 锁只覆盖真正写索引的一小段。外部提交需要 index.lock，外部 update-ref 需要
-      // 这把引用锁，两者都无法插进复核与写回之间。
+      // 这把引用锁，两者都无法插进复核与写回之间。许可只来自这条 Git 子进程
+      // 自己输出的完整 `prepare: ok`（同时进入命令账本审计）。
       if (!stage) {
-        headLock = await acquireHeadLock({ cwd, headOid, indexPath })
-        if (!headLock.ok) {
-          // ref-lock 只给出通用的失败原因；方向化的说明在这里补齐，账本与横幅
-          // 才说得清这次是「取消暂存」被取消。
-          const reason = headLock.code === 'head-changed' ? REASON_HEAD_CHANGED : headLock.reason
+        headTransaction = await this.commands.beginHeadTransaction({
+          cwd,
+          headOid,
+          intent: 'Hold HEAD for index write',
+          source: 'background',
+          target: filePath,
+          hunk: range,
+        })
+        if (!headTransaction.ok) {
+          const reason = headTransaction.code === 'head-changed' ? REASON_HEAD_CHANGED
+            : headTransaction.code === 'timeout' ? REASON_HEAD_LOCK_TIMEOUT
+              : headTransaction.code === 'invalid-head' ? REASON_HEAD_INVALID
+                : REASON_HEAD_LOCK
           return this.hunkLineOutcomeFailure({ cwd, direction, reason, path: filePath, hunk: normalized.hunk })
+        }
+        // prepare: ok 之后进程若已死亡，引用锁也随之消失；这种许可不能用于写回。
+        if (typeof headTransaction.isHeld === 'function' && !headTransaction.isHeld()) {
+          return this.hunkLineOutcomeFailure({ cwd, direction, reason: REASON_HEAD_LOCK, path: filePath, hunk: normalized.hunk })
         }
       }
       // 最后一次复核放在同步写回之前：加锁期间用户可能已经切换仓库。
       if (this.getRepoPath() !== cwd) {
         return this.hunkLineOutcomeFailure({ cwd, direction, reason: repositoryChangedReason, path: filePath, hunk: normalized.hunk })
       }
+      if (headTransaction && typeof headTransaction.isHeld === 'function' && !headTransaction.isHeld()) {
+        return this.hunkLineOutcomeFailure({ cwd, direction, reason: REASON_HEAD_LOCK, path: filePath, hunk: normalized.hunk })
+      }
       const committed = writeCommittedIndex({ indexPath, tempPath, lock, bytes: refreshedBytes })
-      if (headLock) {
-        await headLock.release()
-        headLock = null
+      if (headTransaction) {
+        // 写回后用 abort 释放引用锁；不改任何引用，也不把锁带进状态刷新。
+        await headTransaction.release()
+        headTransaction = null
       }
       if (!committed.ok) return this.hunkLineOutcomeFailure({ cwd, direction, reason: committed.reason, path: filePath, hunk: normalized.hunk })
       const outcome = this.commands.recordOutcome({
@@ -717,7 +780,7 @@ class RepositoryService {
       }
     } finally {
       // 引用锁先于索引锁释放：外部 ref 写入不必等待索引清理。
-      if (headLock) await headLock.release()
+      if (headTransaction) await headTransaction.release()
       if (lock?.ok) releaseIndexLock(lock)
       if (tempPath) {
         removeFileQuietly(tempPath)

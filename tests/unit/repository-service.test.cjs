@@ -52,9 +52,8 @@ describe('Diff read contract for hunk operations', () => {
     const requests = []
     // 展示读取会先问 HEAD（已暂存区域）与索引条目模式；按命令返回形状正确的最小输出。
     const stdoutFor = (request) => {
-      const [command] = request.argv
-      if (command === 'rev-parse') return `${'a'.repeat(40)}\n`
-      if (command === 'ls-files') return `100644 ${'a'.repeat(40)} 0\tsrc/app.js\u0000`
+      if (request.argv.includes('rev-parse')) return `${'a'.repeat(40)}\n`
+      if (request.argv.includes('ls-files')) return `100644 ${'a'.repeat(40)} 0\tsrc/app.js\u0000`
       return stdout
     }
     const recordFor = (request) => ({ ...request, id: 'record', operationId: 'operation', argv: ['git', ...request.argv], displayCommand: `git ${request.argv.join(' ')}`, stdout, stderr: '', exitCode: ok ? 0 : 1, ok, outputTruncated })
@@ -79,10 +78,10 @@ describe('Diff read contract for hunk operations', () => {
     const result = await repo.diff({ path: 'src/app.js', area: 'staged' })
     // 已暂存 Diff 先把快照绑定到生成它的 HEAD，再读取补丁，最后确认条目是普通文件。
     expect(commands.requests[0].argv).toEqual(['rev-parse', '--verify', '--quiet', 'HEAD'])
-    expect(commands.requests[1].argv).toEqual(['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--inter-hunk-context=0', '--', 'src/app.js'])
+    expect(commands.requests[1].argv).toEqual(['--literal-pathspecs', 'diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--inter-hunk-context=0', '--', 'src/app.js'])
     // 展示读取的预算仍放宽到 1 MiB，并保留原有的记录字段。
     expect(commands.requests[1].maxOutputBytes).toBe(1024 * 1024)
-    expect(commands.requests[2].argv).toEqual(['ls-files', '-s', '-z', '--', 'src/app.js'])
+    expect(commands.requests[2].argv).toEqual(['--literal-pathspecs', 'ls-files', '-s', '-z', '--', 'src/app.js'])
     expect(result).toMatchObject({ ok: true, area: 'staged', path: 'src/app.js' })
     expect(result.snapshot).toMatch(/^[0-9a-f]{64}$/)
     // 快照包含 HEAD：同树新提交也会让旧选择失效。

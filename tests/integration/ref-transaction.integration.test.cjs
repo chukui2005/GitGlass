@@ -1,0 +1,162 @@
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { spawn, spawnSync } = require('node:child_process')
+const { EventEmitter } = require('node:events')
+const { GitCommandService } = require('../../electron/git-command-service.cjs')
+
+let cwd
+afterEach(() => {
+  if (cwd) fs.rmSync(cwd, { recursive: true, force: true })
+  cwd = null
+})
+
+const git = (args) => spawnSync('git', args, { cwd, encoding: 'utf8' })
+
+function initRepository({ refFormat = '' } = {}) {
+  cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-ref-transaction-'))
+  const initArgs = ['init', '-q', '-b', 'main', ...(refFormat ? [`--ref-format=${refFormat}`] : [])]
+  expect(git(initArgs).status, initArgs.join(' ')).toBe(0)
+  for (const args of [['config', 'user.name', 'Ref Transaction Test'], ['config', 'user.email', 'ref-transaction@test.local']]) {
+    expect(git(args).status, args.join(' ')).toBe(0)
+  }
+  fs.writeFileSync(path.join(cwd, 'a.txt'), 'one\n')
+  expect(git(['add', '.']).status).toBe(0)
+  expect(git(['commit', '-q', '-m', 'base']).status).toBe(0)
+  return git(['rev-parse', 'HEAD']).stdout.trim()
+}
+
+const headLock = () => path.join(cwd, '.git', 'HEAD.lock')
+const branchLock = () => path.join(cwd, '.git', 'refs', 'heads', 'main.lock')
+const transactionRecords = (commands) => commands.history().filter((record) => record.argv.join(' ') === 'git update-ref --stdin')
+
+// 只拦截 update-ref 的 stdout：真实 Git 仍会执行 prepare 并持有引用锁，
+// 服务端因此永远看不到 prepare: ok，超时路径被真实地触发。
+function spawnWithSilentStdout(spawnImpl) {
+  return (command, args, options) => {
+    const child = spawnImpl(command, args, options)
+    if (args[0] !== 'update-ref') return child
+    child.stdout?.on('data', () => {})
+    return {
+      stdin: child.stdin,
+      stdout: new EventEmitter(),
+      stderr: child.stderr,
+      on: (...listenerArgs) => child.on(...listenerArgs),
+      kill: (...killArgs) => child.kill(...killArgs),
+      get exitCode() { return child.exitCode },
+      get signalCode() { return child.signalCode },
+    }
+  }
+}
+
+describe('HEAD reference transaction (real Git)', () => {
+  it('grants the write only after a complete prepare: ok and audits the transaction', async () => {
+    const head = initRepository()
+    const commands = new GitCommandService()
+    const transaction = await commands.beginHeadTransaction({ cwd, headOid: head, intent: 'Hold HEAD for index write', target: 'a.txt', hunk: '@@ -1 +1 @@' })
+    expect(transaction).toMatchObject({ ok: true, code: 'prepared' })
+    expect(transaction.isHeld()).toBe(true)
+    // prepare 期间外部无法移动 HEAD。
+    expect(git(['update-ref', 'HEAD', head]).status).not.toBe(0)
+    expect(fs.existsSync(headLock())).toBe(true)
+
+    await transaction.release()
+    expect(git(['update-ref', 'HEAD', head]).status).toBe(0)
+    expect(fs.existsSync(headLock())).toBe(false)
+    expect(fs.existsSync(branchLock())).toBe(false)
+
+    // 引用事务与普通命令一样进入账本：真实 argv、输出、退出码与审计字段。
+    const [record] = transactionRecords(commands)
+    expect(record).toMatchObject({
+      argv: ['git', 'update-ref', '--stdin'],
+      intent: 'Hold HEAD for index write',
+      source: 'background',
+      cwd,
+      target: 'a.txt',
+      hunk: '@@ -1 +1 @@',
+      ok: true,
+      exitCode: 0,
+      timedOut: false,
+    })
+    expect(record.stdout).toContain('start: ok')
+    expect(record.stdout).toContain('prepare: ok')
+    expect(record.stdout).toContain('abort: ok')
+  }, 20_000)
+
+  it('refuses the write when HEAD moved and the process exits before prepare: ok', async () => {
+    const head = initRepository()
+    fs.writeFileSync(path.join(cwd, 'b.txt'), 'b\n')
+    expect(git(['add', '.']).status).toBe(0)
+    expect(git(['commit', '-q', '-m', 'second']).status).toBe(0)
+    const moved = git(['rev-parse', 'HEAD']).stdout.trim()
+    const commands = new GitCommandService()
+
+    const transaction = await commands.beginHeadTransaction({ cwd, headOid: head, intent: 'Hold HEAD for index write' })
+    expect(transaction.ok).toBe(false)
+    expect(transaction.code).toBe('head-changed')
+    const [record] = transactionRecords(commands)
+    expect(record.ok).toBe(false)
+    expect(record.stdout).not.toContain('prepare: ok')
+    expect(record.stderr).toContain('but expected')
+    // 提前退出不会留下我们创建的锁，外部仍可移动 HEAD。
+    expect(fs.existsSync(headLock())).toBe(false)
+    expect(fs.existsSync(branchLock())).toBe(false)
+    expect(git(['update-ref', 'HEAD', moved]).status).toBe(0)
+  }, 20_000)
+
+  it('reports an already-held reference lock and leaves that external lock untouched', async () => {
+    const head = initRepository()
+    const external = path.join(cwd, '.git', 'HEAD.lock')
+    fs.writeFileSync(external, 'external-lock')
+    const commands = new GitCommandService()
+
+    const transaction = await commands.beginHeadTransaction({ cwd, headOid: head, intent: 'Hold HEAD for index write' })
+    expect(transaction.ok).toBe(false)
+    expect(transaction.code).toBe('lock-failed')
+    const [record] = transactionRecords(commands)
+    expect(record.ok).toBe(false)
+    expect(record.stdout).not.toContain('prepare: ok')
+    expect(record.stderr).toContain('lock')
+    // 外部锁原样保留：失败路径不清理别人的锁文件。
+    expect(fs.readFileSync(external, 'utf8')).toBe('external-lock')
+    expect(git(['update-ref', 'HEAD', head]).status).not.toBe(0)
+    fs.rmSync(external)
+    expect(git(['update-ref', 'HEAD', head]).status).toBe(0)
+  }, 20_000)
+
+  it('times out without prepare: ok, releases the lock and keeps the audit record failed', async () => {
+    const head = initRepository()
+    const commands = new GitCommandService({ spawnImpl: spawnWithSilentStdout(spawn) })
+    const startedAt = Date.now()
+
+    const transaction = await commands.beginHeadTransaction({ cwd, headOid: head, intent: 'Hold HEAD for index write', timeoutMs: 300 })
+    expect(transaction.ok).toBe(false)
+    expect(transaction.code).toBe('timeout')
+    // 超时返回前进程已经被 abort/终止，锁不会带出去。
+    expect(fs.existsSync(headLock())).toBe(false)
+    expect(fs.existsSync(branchLock())).toBe(false)
+    expect(Date.now() - startedAt).toBeLessThan(10_000)
+
+    const [record] = transactionRecords(commands)
+    expect(record).toMatchObject({ ok: false, timedOut: true })
+    expect(record.stdout).not.toContain('prepare: ok')
+    // 失败后外部 Git 仍能正常移动 HEAD。
+    expect(git(['update-ref', 'HEAD', head]).status).toBe(0)
+  }, 20_000)
+
+  it('holds and releases the locks in a reftable repository', async () => {
+    const head = initRepository({ refFormat: 'reftable' })
+    // 证明仓库确实用了 reftable 后端：没有 refs/heads/main 松散引用文件。
+    expect(fs.existsSync(path.join(cwd, '.git', 'reftable'))).toBe(true)
+    const commands = new GitCommandService()
+    const transaction = await commands.beginHeadTransaction({ cwd, headOid: head, intent: 'Hold HEAD for index write' })
+    expect(transaction).toMatchObject({ ok: true, code: 'prepared' })
+    // prepare: ok 是唯一许可，与引用后端无关。
+    expect(git(['update-ref', 'HEAD', head]).status).not.toBe(0)
+    await transaction.release()
+    expect(git(['update-ref', 'HEAD', head]).status).toBe(0)
+    const [record] = transactionRecords(commands)
+    expect(record).toMatchObject({ ok: true, exitCode: 0 })
+    expect(record.stdout).toContain('prepare: ok')
+  }, 20_000)
+})

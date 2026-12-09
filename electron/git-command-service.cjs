@@ -11,6 +11,12 @@ const NETWORK_TIMEOUT_MS = 300_000
 // keeps up to 300 records and every one of them crosses IPC.
 const DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024
 const KILL_GRACE_MS = 2_000
+// 引用事务：Git 在 `prepare` 成功后才输出完整的 `prepare: ok`，这是写回索引的
+// 唯一许可。等待这个标记的时间独立于普通命令超时（事务本身只做本地引用加锁）。
+const REF_TRANSACTION_TIMEOUT_MS = 5_000
+const REF_TRANSACTION_RELEASE_GRACE_MS = 2_000
+const REF_TRANSACTION_MARKER = 'prepare: ok'
+const HEAD_OID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
 // Cheap pre-check: most output has neither a URL nor a token parameter, and
 // running the patterns over a large diff without this guard costs seconds
@@ -56,6 +62,27 @@ function auditTarget({ target = '', hunk = '' } = {}) {
   if (typeof target === 'string' && target) fields.target = target
   if (typeof hunk === 'string' && hunk) fields.hunk = redactCredentials(hunk)
   return fields
+}
+
+/**
+ * @param {Promise<unknown>} promise
+ * @param {number} milliseconds
+ * @param {Function} [setTimer]
+ * @param {Function} [clearTimer]
+ * @returns {Promise<boolean>} true when the promise settled in time
+ */
+function within(promise, milliseconds, setTimer = setTimeout, clearTimer = clearTimeout) {
+  return new Promise((resolve) => {
+    let settled = false
+    const timer = setTimer(() => { if (!settled) { settled = true; resolve(false) } }, milliseconds)
+    timer?.unref?.()
+    promise.then(() => {
+      if (settled) return
+      settled = true
+      clearTimer(timer)
+      resolve(true)
+    })
+  })
 }
 
 /**
@@ -288,6 +315,172 @@ class GitCommandService {
       timer?.unref?.()
     })
   }
+
+  /**
+   * 启动一条纳入账本审计的长生命周期引用事务：`git update-ref --stdin` 收到
+   * `start`、`verify HEAD <oid>`、`prepare`。只有本进程真正完整读到
+   * `prepare: ok` 这一行才返回成功——这是写回索引的唯一许可。提前退出、超时、
+   * 外部锁或 HEAD 变化都不会产生许可；`release()` 发送 `abort` 释放引用锁。
+   *
+   * 记录在进程结束时写入账本（argv、stdout、stderr、退出码、耗时），与普通命令
+   * 一样经过脱敏并有条数上限；`prepare: ok` 必须来自这条子进程自己的 stdout。
+   *
+   * @param {{ cwd: string, headOid: string, intent: string, source?: string, target?: string, hunk?: string, timeoutMs?: number, operationId?: string | null }} input
+   */
+  async beginHeadTransaction({ cwd, headOid, intent, source = 'background', target = '', hunk = '', timeoutMs = REF_TRANSACTION_TIMEOUT_MS, operationId = null }) {
+    const noRelease = async () => null
+    if (typeof headOid !== 'string' || !HEAD_OID_PATTERN.test(headOid)) {
+      return { ok: false, code: 'invalid-head', reason: '无法确认当前 HEAD。', release: noRelease }
+    }
+    if (!cwd || !this.existsSync(cwd)) {
+      return { ok: false, code: 'lock-failed', reason: '仓库不可访问。', release: noRelease }
+    }
+    const command = displayGitCommand(['update-ref', '--stdin'])
+    const record = {
+      id: this.idFactory(), operationId: operationId || this.createOperationId(), intent, source,
+      argv: ['git', 'update-ref', '--stdin'], displayCommand: command, command,
+      cwd, ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: null,
+      stdout: '', stderr: '', exitCode: null, ok: false, outputTruncated: false, timedOut: false,
+    }
+    const maxOutput = this.defaultMaxOutputBytes
+    let stdoutRaw = ''
+    let stderrRaw = ''
+    let pendingLine = ''
+    let stdoutTruncated = false
+    let exitCode = null
+    let timedOut = false
+    let prepared = false
+    let released = false
+    let finished = false
+    let readySettled = false
+    let settleReady = null
+    const ready = new Promise((resolve) => { settleReady = resolve })
+    let resolveClose = null
+    const closed = new Promise((resolve) => { resolveClose = resolve })
+    let timer = null
+
+    const finish = () => {
+      if (finished) return
+      finished = true
+      if (timer) { this.clearTimer(timer); timer = null }
+      record.stdout = redactCredentials(stdoutRaw)
+      record.stderr = redactCredentials(stderrRaw)
+      record.outputTruncated = stdoutTruncated
+      record.exitCode = Number.isInteger(exitCode) ? exitCode : -1
+      record.timedOut = timedOut
+      // 只有真正收到 prepare: ok、正常 abort 并以 0 退出，才算一次成功的引用事务。
+      record.ok = prepared && !timedOut && record.exitCode === 0
+      record.endedAt = this.now()
+      this.records.unshift(Object.freeze({ ...record }))
+      if (this.records.length > this.maxRecords) this.records.length = this.maxRecords
+    }
+
+    let child
+    try {
+      child = this.spawnImpl('git', ['update-ref', '--stdin'], {
+        cwd,
+        shell: false,
+        windowsHide: true,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' },
+      })
+    } catch (error) {
+      record.stderr = error.message
+      finish()
+      return { ok: false, code: 'lock-failed', reason: '无法启动 Git 引用事务。', release: noRelease }
+    }
+
+    const fail = (code) => {
+      if (readySettled) return
+      readySettled = true
+      settleReady({ ok: false, code, reason: '', release: noRelease })
+    }
+    const onClose = (code) => {
+      if (exitCode !== null) return
+      exitCode = Number.isInteger(code) ? code : -1
+      resolveClose(exitCode)
+      // 没等到 prepare: ok 就退出：verify 失败（HEAD 已移动）或锁冲突。
+      // 超时路径由定时器负责归类，这里不能把「我们主动 abort」误报成锁失败。
+      if (!prepared && !readySettled && !timedOut) {
+        fail(/is at [0-9a-f]+ but expected/i.test(stderrRaw) ? 'head-changed' : 'lock-failed')
+      }
+      finish()
+    }
+
+    child.stdout?.on('data', (data) => {
+      const text = String(data)
+      if (stdoutRaw.length < maxOutput) stdoutRaw += text.slice(0, maxOutput - stdoutRaw.length)
+      // 只把完整的行当作许可：`prepare: ok` 被拆到两个 chunk 里时不会误判。
+      pendingLine += text
+      if (pendingLine.length > 2 * maxOutput) {
+        stdoutTruncated = true
+        pendingLine = pendingLine.slice(-maxOutput)
+      }
+      let newline
+      while (!readySettled && (newline = pendingLine.indexOf('\n')) >= 0) {
+        const line = pendingLine.slice(0, newline).replace(/\r$/, '')
+        pendingLine = pendingLine.slice(newline + 1)
+        if (line !== REF_TRANSACTION_MARKER) continue
+        prepared = true
+        readySettled = true
+        if (timer) { this.clearTimer(timer); timer = null }
+        settleReady({ ok: true, code: 'prepared', reason: '', release, isHeld: () => prepared && !released && exitCode === null })
+      }
+    })
+    child.stderr?.on('data', (data) => {
+      const text = String(data)
+      if (stderrRaw.length < maxOutput) stderrRaw += text.slice(0, maxOutput - stderrRaw.length)
+    })
+    child.stdin?.on?.('error', () => {})
+
+    const release = async () => {
+      if (released) return record.ok ? Object.freeze({ ...record }) : null
+      released = true
+      try { child.stdin?.write?.('abort\n') } catch { /* 进程已退出 */ }
+      try { child.stdin?.end?.() } catch { /* 进程已退出 */ }
+      if (exitCode === null) {
+        const closedInTime = await within(closed, REF_TRANSACTION_RELEASE_GRACE_MS, this.setTimer, this.clearTimer)
+        if (!closedInTime) {
+          try { child.kill('SIGKILL') } catch { /* 已退出 */ }
+          await closed
+        }
+      }
+      finish()
+      return record.ok ? Object.freeze({ ...record }) : null
+    }
+
+    child.on('close', (code) => onClose(code))
+    child.on('error', (error) => {
+      stderrRaw += error.message
+      onClose(-1)
+    })
+
+    timer = this.setTimer(async () => {
+      if (prepared || readySettled) return
+      timedOut = true
+      // 超时也先尝试 abort：Git 若还在，会清理它自己创建的锁；不响应再强杀。
+      try { child.stdin?.write?.('abort\n') } catch { /* 已退出 */ }
+      try { child.stdin?.end?.() } catch { /* 已退出 */ }
+      if (exitCode === null) {
+        const closedInTime = await within(closed, this.killGraceMs, this.setTimer, this.clearTimer)
+        if (!closedInTime) {
+          try { child.kill('SIGKILL') } catch { /* 已退出 */ }
+          await closed
+        }
+      }
+      finish()
+      fail('timeout')
+    }, timeoutMs)
+    timer?.unref?.()
+
+    try {
+      // `start` 与 `verify` 只是事务命令；真正的许可来自下面的 prepare: ok。
+      child.stdin.write(`start\nverify HEAD ${headOid}\nprepare\n`)
+    } catch {
+      try { child.kill('SIGKILL') } catch { /* 已退出 */ }
+    }
+
+    return ready
+  }
 }
 
 module.exports = {
@@ -297,4 +490,5 @@ module.exports = {
   DEFAULT_TIMEOUT_MS,
   NETWORK_TIMEOUT_MS,
   DEFAULT_MAX_OUTPUT_BYTES,
+  REF_TRANSACTION_TIMEOUT_MS,
 }

@@ -7,6 +7,8 @@ const {
   inspectIndexBytes,
   clearIndexStat,
   parseIndexEntries,
+  parseTaggedIndexEntry,
+  indexEntryFlags,
   sameIndexEntries,
   onlyTargetChanged,
   writeTemporaryIndex,
@@ -43,8 +45,33 @@ describe('index transaction entry parsing', () => {
   })
 })
 
-describe('index entry comparison', () => {
-  const baseline = parseIndexEntries([
+describe('index entry flags', () => {
+  const tagged = (tag, mode, object, stage, filePath) => `${tag} ${mode} ${object} ${stage}\t${filePath}\0`
+
+  it('accepts only the exact path at stage 0 and reads its assume/skip flags', () => {
+    const raw = [
+      tagged('h', '100644', oid('a'), 0, 'file1.txt'),
+      tagged('S', '120000', oid('b'), 0, 'file[1].txt'),
+    ].join('')
+    expect(parseTaggedIndexEntry(raw, 'file[1].txt')).toEqual({ tag: 'S', mode: '120000', oid: oid('b') })
+    expect(parseTaggedIndexEntry(raw, 'file1.txt')).toEqual({ tag: 'h', mode: '100644', oid: oid('a') })
+    // 未合并索引的其他 stage 不属于「这个文件」。
+    const unmerged = tagged('M', '100644', oid('c'), 2, 'conf.txt')
+    expect(parseTaggedIndexEntry(unmerged, 'conf.txt')).toBeNull()
+    expect(parseTaggedIndexEntry(raw, 'missing.txt')).toBeNull()
+    expect(parseTaggedIndexEntry('', 'file1.txt')).toBeNull()
+  })
+
+  it('maps tags to the two index flags git apply drops', () => {
+    expect(indexEntryFlags('H')).toEqual({ assumeUnchanged: false, skipWorktree: false })
+    expect(indexEntryFlags('h')).toEqual({ assumeUnchanged: true, skipWorktree: false })
+    expect(indexEntryFlags('S')).toEqual({ assumeUnchanged: false, skipWorktree: true })
+    expect(indexEntryFlags('s')).toEqual({ assumeUnchanged: true, skipWorktree: true })
+    expect(indexEntryFlags('')).toEqual({ assumeUnchanged: false, skipWorktree: false })
+  })
+})
+
+describe('index entry comparison', () => {  const baseline = parseIndexEntries([
     entry('100644', oid('a'), 0, 'target.txt'),
     entry('100644', oid('b'), 0, 'other.txt'),
     entry('100644', oid('c'), 1, 'conf.txt'),

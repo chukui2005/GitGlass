@@ -136,7 +136,9 @@ function hunkApplyArgs(direction) {
  * @returns {string[]}
  */
 function hunkDiffArgs(area, filePath) {
-  const argv = ['diff']
+  // 字面路径：`file[1].txt` 是文件名而不是匹配 `file1.txt` 的 glob。展示读取与
+  // 操作读取必须看到同一个文件，否则两个同名相似的文件会被合成一份多文件 Diff。
+  const argv = ['--literal-pathspecs', 'diff']
   if (area === 'staged') argv.push('--cached')
   return [...argv, ...PATCH_ARGV, '--', filePath]
 }
