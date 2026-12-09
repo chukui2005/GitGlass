@@ -92,6 +92,32 @@ import { t } from "./i18n.js";
  * @property {(base: string, target: string) => Promise<HistoryDiffResult>} compareCommits
  * @property {(path: string) => Promise<HistoryFileState>} getFileHistory
  * @property {(hash: string, path: string) => Promise<HistoryDiffResult>} getFileHistoryDiff
+ * @property {(hash: string, path: string) => Promise<HistoryBlameResult>} getCommitBlame
+ */
+
+/**
+ * 逐行历史（`getCommitBlame`）。`lines` 已经由主进程按文件顺序解析，
+ * 每一行都带归属提交、作者与时间；渲染层只负责显示和跳转。
+ * @typedef {object} HistoryBlameResult
+ * @property {boolean} [ok]
+ * @property {boolean} [binary]
+ * @property {boolean} [tooLarge]
+ * @property {string} [reason]
+ * @property {string} [hash]
+ * @property {string} [path]
+ * @property {number} [lineCount]
+ * @property {{ bytes: number, lines: number }} [limit]
+ * @property {number} [bytes]
+ * @property {{
+ *   line: number,
+ *   content: string,
+ *   hash: string,
+ *   shortHash: string,
+ *   author: string,
+ *   authorEmail: string,
+ *   authoredAt: string,
+ *   summary: string,
+ * }[]} [lines]
  */
 
 /**
@@ -114,6 +140,9 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
   const [detail, setDetail] = useState(/** @type {HistoryDetail | null} */ (null));
   const [result, setResult] = useState(/** @type {HistoryDiffResult | null} */ (null));
   const [file, setFile] = useState(/** @type {HistoryFileState | null} */ (null));
+  // 逐行历史是第三种只读视图：它绑定「所选提交 + 该提交中的路径」，
+  // 不读取工作区。`status` 让加载、失败、二进制和超限各有明确界面。
+  const [blame, setBlame] = useState(/** @type {(HistoryBlameResult & { status: string, shortHash?: string }) | null} */ (null));
   const [compare, setCompare] = useState(/** @type {ComparePair} */ ({ base: null, target: null }));
   const [draft, setDraft] = useState(/** @type {HistoryFilters} */ (emptyHistoryFilters));
   const [applied, setApplied] = useState(/** @type {HistoryFilters | null} */ (null));
@@ -175,6 +204,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
       setDetail(null);
       setResult(null);
       setFile(null);
+      setBlame(null);
     }
     setCompare((previous) => ({
       base: previous.base && hashes.has(previous.base.hash) ? previous.base : null,
@@ -260,6 +290,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     if (selected?.hash === commit.hash && detail) {
       setFile(null);
       setResult(null);
+      setBlame(null);
       // This selection cancels any older detail/Diff loading that may still be
       // owned by the previous request.
       setLoading(false);
@@ -268,6 +299,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     setSelected(commit);
     setFile(null);
     setResult(null);
+    setBlame(null);
     const cached = detailCache.current.get(commit.hash);
     if (cached) {
       setDetail(cached);
@@ -328,6 +360,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     setDetail(null);
     setFile(null);
     setResult(null);
+    setBlame(null);
     setRefNotice(`提交 ${shortHash} 不在当前列表，正在按完整 ID 读取…`);
     setLoading(true);
     try {
@@ -384,6 +417,20 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, repo]);
 
+  /**
+   * 从逐行历史跳到归属提交。列表里有的直接用真实对象；列表外的按完整 ID
+   * 读取一次，避免用占位对象丢掉父提交等详情字段。
+   */
+  function viewBlameCommit(hash) {
+    if (!hash) return;
+    const known = commits.find((entry) => entry.hash === hash) || (selected?.hash === hash ? selected : null);
+    if (known) {
+      selectCommit(known);
+      return;
+    }
+    selectRef({ commit: hash, kind: "blame", shortName: hash.slice(0, 7), fullName: hash, status: "" });
+  }
+
   /** 父提交可能是列表里没有的更早提交：先用占位对象选中，详情回来后再替换。 */
   function viewParentCommit(parentHash) {
     if (!parentHash) return;
@@ -405,6 +452,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     if (!selected) return;
     const token = ++viewSequence.current;
     const commit = selected;
+    setBlame(null);
     setLoading(true);
     try {
       const nextResult = await gitglass.getCommitDiff(commit.hash);
@@ -423,6 +471,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     if (!selected || !fileEntry) return;
     const token = ++viewSequence.current;
     const commit = selected;
+    setBlame(null);
     setLoading(true);
     try {
       const nextResult = await gitglass.getFileHistoryDiff(commit.hash, fileEntry.path);
@@ -444,6 +493,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     if (!file || !commit) return;
     const token = ++viewSequence.current;
     const filePath = file.path;
+    setBlame(null);
     setLoading(true);
     try {
       const nextResult = await gitglass.getFileHistoryDiff(commit.hash, filePath);
@@ -462,6 +512,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
 
   async function openFileHistory(path) {
     const token = ++viewSequence.current;
+    setBlame(null);
     setLoading(true);
     try {
       const nextFile = await gitglass.getFileHistory(path);
@@ -469,6 +520,45 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
       if (token !== viewSequence.current) return;
       setFile(nextFile);
       setResult(null);
+    } finally {
+      if (token === viewSequence.current) setLoading(false);
+    }
+  }
+
+  /**
+   * 打开所选提交中该文件版本的逐行历史。
+   *
+   * 视图序号与其它历史读取共用：切换文件、提交、仓库或返回时序号都会前进，
+   * 于是迟到的旧响应只能刷新账本，不能覆盖当前视图。
+   */
+  async function openFileBlame(commit, filePath) {
+    if (!commit?.hash || !filePath) return;
+    const token = ++viewSequence.current;
+    const target = {
+      hash: commit.hash,
+      shortHash: commit.shortHash || commit.hash.slice(0, 7),
+      path: filePath,
+    };
+    setResult(null);
+    setFile(null);
+    setBlame({ status: "loading", ...target, lines: [] });
+    setLoading(true);
+    try {
+      const nextResult = await gitglass.getCommitBlame(commit.hash, filePath);
+      await refreshLedger();
+      if (token !== viewSequence.current) return;
+      const status = nextResult?.ok
+        ? "ready"
+        : nextResult?.binary
+          ? "binary"
+          : nextResult?.tooLarge
+            ? "tooLarge"
+            : "error";
+      setBlame({ ...target, ...nextResult, status, path: nextResult?.path || filePath, hash: nextResult?.hash || commit.hash });
+    } catch {
+      if (token === viewSequence.current) {
+        setBlame({ ...target, status: "error", lines: [], reason: "无法读取逐行历史，请刷新后重试。" });
+      }
     } finally {
       if (token === viewSequence.current) setLoading(false);
     }
@@ -497,6 +587,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     const { base, target } = compare;
     if (!base || !target) return;
     const token = ++viewSequence.current;
+    setBlame(null);
     setLoading(true);
     try {
       const nextResult = await gitglass.compareCommits(base.hash, target.hash);
@@ -515,11 +606,12 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
 
   /** 「返回列表」/「返回提交详情」：丢掉当前 Diff 结果与文件历史。 */
   function dismissResult() {
-    // A pending Diff read belongs to the view being dismissed; it must not
-    // pop back after the user has returned to the list.
+    // A pending Diff/blame read belongs to the view being dismissed; it must
+    // not pop back after the user has returned to the list.
     viewSequence.current += 1;
     setResult(null);
     setFile(null);
+    setBlame(null);
     setLoading(false);
   }
 
@@ -529,7 +621,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
    * @returns {boolean} 是否消费了这次 Esc
    */
   function handleEscape() {
-    if (result || file) {
+    if (result || file || blame) {
       dismissResult();
       return true;
     }
@@ -548,6 +640,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     setDetail(null);
     setResult(null);
     setFile(null);
+    setBlame(null);
     setCompare({ base: null, target: null });
     setDraft(emptyHistoryFilters);
     setApplied(null);
@@ -574,6 +667,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     setDetail(null);
     setResult(null);
     setFile(null);
+    setBlame(null);
     setCompare({ base: null, target: null });
     setDraft(emptyHistoryFilters);
     setApplied(null);
@@ -606,7 +700,9 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
   const detailAuthor = detail?.authorName || selected?.author || "";
   const detailEmail = detail?.authorEmail || "";
   const detailTime = detail?.authoredAt || selected?.authoredAt || "";
-  const title = file
+  const title = blame
+    ? "逐行历史"
+    : file
     ? "文件历史"
     : result?.kind === "compare"
       ? "提交比较"
@@ -618,7 +714,9 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
   // 副标题里只有「模板」是界面文案：路径、提交标题和 SHA 都是运行时数据，
   // 必须在 hook 里就地翻译模板，绝不能把拼好的整串再送进通用 t()——否则
   // 提交标题恰好叫「设置」、路径恰好叫「设置」时会被当成词条改写。
-  const subtitle = file
+  const subtitle = blame
+    ? `${blame.path || ""} @ ${blame.shortHash || ""}`
+    : file
     ? file.path
     : result?.kind === "compare"
       ? t("基准 {base} → 对比 {target}", { base: result.baseShort, target: result.targetShort })
@@ -637,7 +735,11 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     result?.binary && result.ok
       ? "结果中包含二进制文件，Git 无法为它们生成文本 Diff。"
       : "";
-  const notice = loading
+  // 逐行历史的各种状态都由视图自身呈现（加载/失败/二进制/超限），
+  // 状态条不再重复同一句话。
+  const notice = blame
+    ? ""
+    : loading
     ? "正在读取历史…"
     : result?.truncated
       ? "Diff 已截断，可在命令账本复制真实命令后在终端查看完整输出。"
@@ -651,6 +753,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     historyDetail: detail,
     historyResult: result,
     historyFile: file,
+    historyBlame: blame,
     historyCompare: compare,
     historyDraft: draft,
     historyApplied: applied,
@@ -687,11 +790,13 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     selectHistoryCommit: selectCommit,
     selectHistoryRef: selectRef,
     refreshHistoryRefs: refreshRefs,
+    viewBlameCommit,
     viewParentCommit,
     readHistoryDiff,
     openCommitFileDiff,
     openFileEntryDiff,
     openFileHistory,
+    openFileBlame,
     pinCompare,
     swapCompare,
     readCompare,

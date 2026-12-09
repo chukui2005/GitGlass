@@ -154,6 +154,7 @@ export function createGitglassStub(overrides = {}) {
     compareCommits: vi.fn(async () => ({ ok: true, diff: '' })),
     getFileHistory: vi.fn(async () => ({ ok: true, entries: [] })),
     getFileHistoryDiff: vi.fn(async () => ({ ok: true, diff: '' })),
+    getCommitBlame: vi.fn(async () => ({ ok: false, reason: '假桥未配置 getCommitBlame。', lines: [] })),
 
     // 远程与恢复
     getRemoteOverview: vi.fn(async () => ({ ok: true, remotes: [], remote: null, upstream: null, ahead: 0, behind: 0 })),

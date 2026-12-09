@@ -1685,6 +1685,115 @@ export function HistoryDiff({ diff, emptyText }) {
   );
 }
 
+/**
+ * 逐行历史：一行一个文件行，归属提交可点，作者、时间与代码原样显示。
+ * 进入前由主进程确认「提交 + 路径」并完成二进制/大小检查，这里不再发请求。
+ */
+export function HistoryBlame({ blame, onSelectCommit, onBack }) {
+  if (!blame) return null;
+  const reason = blame.reason || "";
+  if (blame.status === "loading")
+    return (
+      <div className="history-blame-state" role="status" aria-live="polite">
+        <p>{t("正在读取逐行历史…")}</p>
+        <p>{t("读取期间可以返回；迟到的结果不会覆盖当前视图。")}</p>
+        {onBack && (
+          <button type="button" className="secondary-action" onClick={onBack}>
+            {t("取消并返回提交详情")}
+          </button>
+        )}
+      </div>
+    );
+  if (blame.status === "error" || blame.status === "binary" || blame.status === "tooLarge")
+    return (
+      <div className="history-failure" role="alert">
+        <WarningCircle size={22} weight="fill" aria-hidden="true" />
+        <strong>
+          {blame.status === "binary"
+            ? t("这是二进制文件")
+            : blame.status === "tooLarge"
+              ? t("文件超过逐行历史读取上限")
+              : t("无法读取逐行历史")}
+        </strong>
+        <p>{t(reason || "Git 命令执行失败。")}</p>
+        {blame.status === "tooLarge" && blame.limit && (
+          <p>
+            {t("首版上限：{lines} 行、{bytes} KiB。", {
+              lines: blame.limit.lines,
+              bytes: Math.round(blame.limit.bytes / 1024),
+            })}
+          </p>
+        )}
+        {blame.status === "tooLarge" && Number.isFinite(blame.lineCount) && blame.lineCount > 0 && (
+          <p>{t("当前文件约 {count} 行。", { count: blame.lineCount })}</p>
+        )}
+        <p>{t("逐行历史是只读读取，不会修改工作区、索引或 HEAD。")}</p>
+        {onBack && (
+          <button type="button" className="secondary-action" onClick={onBack}>
+            {t("返回提交详情")}
+          </button>
+        )}
+      </div>
+    );
+  const rows = Array.isArray(blame.lines) ? blame.lines : [];
+  if (!rows.length)
+    return (
+      <div className="history-empty">
+        <p>{t("此文件在该提交中为空。")}</p>
+        {onBack && (
+          <button type="button" className="secondary-action" onClick={onBack}>
+            {t("返回提交详情")}
+          </button>
+        )}
+      </div>
+    );
+  return (
+    <div className="history-blame" role="region" aria-label={t("逐行历史内容")}>
+      <table className="blame-table">
+        <caption>{t("按行显示所选提交中该文件版本的提交、作者、时间与代码。")}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{t("行")}</th>
+            <th scope="col">{t("提交")}</th>
+            <th scope="col">{t("作者")}</th>
+            <th scope="col">{t("时间")}</th>
+            <th scope="col">{t("代码")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.line}>
+              <td className="blame-number">{row.line}</td>
+              <td className="blame-commit">
+                <button
+                  type="button"
+                  className="parent-link"
+                  aria-label={t("查看逐行归属提交 {hash}", { hash: row.shortHash })}
+                  title={row.summary || row.hash}
+                  onClick={() => onSelectCommit(row.hash)}
+                >
+                  <code>{row.shortHash}</code>
+                </button>
+              </td>
+              <td className="blame-author">
+                <span title={row.authorEmail || row.author || ""}>{row.author || "—"}</span>
+              </td>
+              <td className="blame-time">
+                <time dateTime={row.authoredAt || undefined} title={fullLocalTime(row.authoredAt)}>
+                  {relativeTime(row.authoredAt)}
+                </time>
+              </td>
+              <td className="blame-code">
+                <code>{row.content}</code>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function HistoryResult({ result, onBack }) {
   if (result.ok === false)
     return (

@@ -17,6 +17,7 @@ const KIND_LABELS = {
   alias: '远程别名',
   tag: '标签',
   head: 'HEAD',
+  blame: '逐行归属',
 }
 
 export function refKindLabel(ref) {

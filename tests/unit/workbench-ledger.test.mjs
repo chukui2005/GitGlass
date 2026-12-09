@@ -55,6 +55,12 @@ describe('Workbench ledger presentation', () => {
     expect(intentLabel({ intent: 'Check HEAD for stash', source: 'background' })).toBe('检查是否有提交')
   })
 
+  it('names the blame read intents instead of falling back to the generic label', () => {
+    expect(intentLabel({ intent: 'Verify historical file', source: 'background' })).toBe('校验历史文件版本')
+    expect(intentLabel({ intent: 'Read historical file header', source: 'background' })).toBe('读取历史文件内容')
+    expect(intentLabel({ intent: 'Read file blame', source: 'background' })).toBe('读取逐行历史')
+  })
+
   it('puts the newest user action in the collapsed summary regardless of the panel filter', () => {
     // 记录按时间倒序：后台刷新刚写入，用户操作排在后面。
     const latest = { id: 'bg-new', source: 'background', intent: 'Read working tree status' }

@@ -66,6 +66,10 @@ contextBridge.exposeInMainWorld('gitglass', {
   compareCommits: (baseSha, targetSha) => ipcRenderer.invoke('history:compare', baseSha, targetSha),
   getFileHistory: (filePath) => ipcRenderer.invoke('history:file', filePath),
   getFileHistoryDiff: (sha, filePath) => ipcRenderer.invoke('history:file-diff', sha, filePath),
+  // Blame is read-only and bound to one commit + path. The renderer only
+  // receives parsed rows; the full file and raw porcelain stay in the main
+  // process and are not retained in the command ledger.
+  getCommitBlame: (sha, filePath) => ipcRenderer.invoke('history:blame', sha, filePath),
   prepareBranch: (branch, create) => ipcRenderer.invoke('branch:prepare', branch, create),
   executeBranch: (branch, create, operationId) => ipcRenderer.invoke('branch:execute', branch, create, operationId),
   getRemoteOverview: () => ipcRenderer.invoke('remote:overview'),

@@ -284,6 +284,7 @@ contextBridge.exposeInMainWorld('gitglass', {
   },
   getFileHistory: async (filePath) => ({ ok: true, path: filePath, entries: [] }),
   getFileHistoryDiff: async (hash) => ({ ok: true, hash, diff: '', binary: false, truncated: false, reason: '' }),
+  getCommitBlame: async (hash, filePath) => ({ ok: false, hash, path: filePath, lines: [], reason: '探针未配置逐行历史。' }),
 
   getRemoteOverview: async () => {
     const remotes = execute(['remote'], 'List remotes')
