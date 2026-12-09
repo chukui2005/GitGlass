@@ -580,7 +580,7 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .blame-table th:nth-child(4){width:112px}
 .blame-table td{padding:3px 6px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text)}
 .blame-table tbody tr:hover{background:var(--hover)}
-.blame-number{padding-right:4px!important;color:var(--faint)!important;font:var(--font-diff) var(--mono);text-align:right;white-space:nowrap}
+.blame-number{padding-right:4px!important;color:var(--muted)!important;font:var(--font-diff) var(--mono);text-align:right;white-space:nowrap}
 .blame-commit{white-space:nowrap}
 .blame-commit .parent-link{padding:1px 2px}
 .blame-commit code{font:var(--font-diff) var(--mono)}

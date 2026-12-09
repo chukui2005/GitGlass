@@ -1,4 +1,4 @@
-const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseNumstat } = require('../../electron/git-parsers.cjs')
+const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseNumstat, parseNameStatusZ } = require('../../electron/git-parsers.cjs')
 
 // 测试里统一用 String.fromCharCode 构造分隔符，避免源文件里出现不可见的控制字符。
 const RS = String.fromCharCode(30)
@@ -62,6 +62,40 @@ describe('Git output parsers', () => {
   it('reports zero statistics when git prints no shortstat line', () => {
     const raw = `feat: empty stat${RS}Ada Lovelace${US}ada@example.test${US}2026-11-01T10:00:00+08:00`
     expect(parseCommitDetail(raw)).toMatchObject({ subject: 'feat: empty stat', filesChanged: 0, insertions: 0, deletions: 0 })
+  })
+})
+
+describe('parseNameStatusZ', () => {
+  it('keeps add, modify, delete and rename path semantics from NUL-separated output', () => {
+    const raw = [
+      'A',
+      '新增 文件.txt',
+      'M',
+      '配置 note.txt',
+      'D',
+      '删除 文件.txt',
+      'R100',
+      '旧 名称.txt',
+      '目录/新 名称.txt',
+      'C75',
+      'source.txt',
+      'copy 目标.txt',
+      '',
+    ].join(NUL)
+    expect(parseNameStatusZ(raw)).toEqual([
+      { status: 'A', path: '新增 文件.txt', oldPath: null },
+      { status: 'M', path: '配置 note.txt', oldPath: null },
+      { status: 'D', path: '删除 文件.txt', oldPath: null },
+      { status: 'R100', path: '目录/新 名称.txt', oldPath: '旧 名称.txt' },
+      { status: 'C75', path: 'copy 目标.txt', oldPath: 'source.txt' },
+    ])
+  })
+
+  it('ignores incomplete or non-status records instead of inventing paths', () => {
+    expect(parseNameStatusZ('')).toEqual([])
+    expect(parseNameStatusZ(`M${NUL}`)).toEqual([])
+    expect(parseNameStatusZ(`R100${NUL}old${NUL}`)).toEqual([])
+    expect(parseNameStatusZ(`garbage${NUL}path`)).toEqual([])
   })
 })
 

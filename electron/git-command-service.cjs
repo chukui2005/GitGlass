@@ -188,12 +188,16 @@ class GitCommandService {
       if (timer) { this.clearTimer(timer); timer = null }
       if (killTimer) { this.clearTimer(killTimer); killTimer = null }
     }
-    // 原始 stdout 单独累积：补丁需要逐字节原文，而 `retainOutput: false` 只用于内部
-    // 计算（远程配置版本），账本里连一个字符都不留。
-    let rawStdout = ''
-    let rawStderr = ''
+    // 每个流先按字节累积，最后一次性 UTF-8 解码：Git 的输出块没有字符边界，
+    // 逐块 `toString()` 会把跨块的汉字拆成 U+FFFD。这里只保留上限内的字节，
+    // 因此截断仍按原始字节计算；账本脱敏仍发生在解码之后。
+    const stdoutChunks = []
+    const stderrChunks = []
+    let outputBytes = 0
     const finish = (exitCode, error = '') => {
       clearTimers()
+      const rawStdout = Buffer.concat(stdoutChunks).toString('utf8')
+      let rawStderr = Buffer.concat(stderrChunks).toString('utf8')
       if (error) rawStderr += error
       if (timedOut) {
         record.timedOut = true
@@ -221,7 +225,6 @@ class GitCommandService {
     return new Promise((resolve) => {
       const settle = (code, error) => { if (!settled) { settled = true; resolve(finish(code, error)) } }
       let child
-      let outputBytes = 0
       try {
         // Never pass a command string or enable a shell: argv is the source of truth.
         // Credential prompts are disabled so a missing credential fails instead of
@@ -241,15 +244,17 @@ class GitCommandService {
           record.outputTruncated = true
           return
         }
-        const text = data.toString()
-        const size = Buffer.byteLength(text)
+        const buffer = Buffer.isBuffer(data) ? data : Buffer.from(String(data))
         const remaining = outputLimit - outputBytes
-        const chunk = size > remaining ? Buffer.from(text).subarray(0, remaining).toString() : text
-        if (field === 'stdout') rawStdout += chunk
-        else rawStderr += chunk
-        if (keepOutput) record[field] += chunk
-        outputBytes += Math.min(size, remaining)
-        if (size > remaining) record.outputTruncated = true
+        const accepted = buffer.length > remaining ? buffer.subarray(0, remaining) : buffer
+        if (accepted.length) {
+          // Copy now: a stream buffer may be reused, and decoding is deferred
+          // until finish() so a multibyte character can span two data events.
+          const chunks = field === 'stdout' ? stdoutChunks : stderrChunks
+          chunks.push(Buffer.from(accepted))
+        }
+        outputBytes += accepted.length
+        if (buffer.length > remaining) record.outputTruncated = true
       }
       child.stdout?.on('data', (data) => collect('stdout', data))
       child.stderr?.on('data', (data) => collect('stderr', data))

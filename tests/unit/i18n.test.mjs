@@ -54,6 +54,12 @@ describe('renderer translation catalog', () => {
     expect(translate('en-US', '文件超过 2000 行，逐行历史首版不读取这么大的文件。')).toBe(
       'The file exceeds 2000 lines; the first-version blame view does not read files this large.',
     )
+    expect(translate('en-US', '逐行历史归属提交 7777777 不在当前列表，已按完整 ID 读取并选中。')).toBe(
+      'Blame commit 7777777 was not in the current list; it was read and selected by full ID.',
+    )
+    expect(translate('en-US', '已从逐行历史定位到当前列表中的提交 7777777。')).toBe(
+      'Located the blame commit 7777777 in the current list.',
+    )
   })
 
   it('exposes small pure helpers for tests and call sites', () => {

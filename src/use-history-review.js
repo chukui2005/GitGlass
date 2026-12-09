@@ -329,7 +329,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
    * page, read it by full id; the placeholder gives immediate feedback while
    * the authoritative summary and detail arrive.
    */
-  async function selectRef(ref) {
+  async function selectRef(ref, { blame = false } = {}) {
     if (!ref) return;
     const label = refKindLabel(ref);
     if (!ref.commit) {
@@ -339,7 +339,9 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     const known = commits.find((entry) => entry.hash === ref.commit);
     if (known) {
       await selectCommit(known, {
-        notice: `已从${label}「${ref.shortName || ref.fullName}」定位到当前列表中的提交 ${known.shortHash || ref.commit.slice(0, 7)}。`,
+        notice: blame
+          ? `已从逐行历史定位到当前列表中的提交 ${known.shortHash || ref.commit.slice(0, 7)}。`
+          : `已从${label}「${ref.shortName || ref.fullName}」定位到当前列表中的提交 ${known.shortHash || ref.commit.slice(0, 7)}。`,
       });
       return;
     }
@@ -351,7 +353,9 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     setSelected({
       hash: ref.commit,
       shortHash,
-      subject: `正在读取${label}「${ref.shortName || ref.fullName}」指向的提交…`,
+      subject: blame
+        ? `正在按完整 ID 读取逐行历史归属提交 ${shortHash}…`
+        : `正在读取${label}「${ref.shortName || ref.fullName}」指向的提交…`,
       parents: [],
       author: "",
       authoredAt: "",
@@ -361,7 +365,9 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     setFile(null);
     setResult(null);
     setBlame(null);
-    setRefNotice(`提交 ${shortHash} 不在当前列表，正在按完整 ID 读取…`);
+    setRefNotice(blame
+      ? `逐行历史归属提交 ${shortHash} 不在当前列表，正在按完整 ID 读取…`
+      : `提交 ${shortHash} 不在当前列表，正在按完整 ID 读取…`);
     setLoading(true);
     try {
       const result = await gitglass.getCommit(ref.commit);
@@ -369,12 +375,16 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
       if (!result?.ok || !result.commit) {
         outsideSelection.current = "";
         setSelected(null);
-        setRefNotice(result?.reason || "无法按完整 ID 读取该提交，请刷新引用后重试。");
+        setRefNotice(result?.reason || (blame
+          ? "无法按完整 ID 读取逐行历史归属提交，请刷新后重试。"
+          : "无法按完整 ID 读取该提交，请刷新引用后重试。"));
         return;
       }
       const commit = result.commit;
       setSelected(commit);
-      setRefNotice(`引用「${ref.shortName || ref.fullName}」指向的提交不在当前列表，已按完整 ID ${shortHash} 读取并选中。`);
+      setRefNotice(blame
+        ? `逐行历史归属提交 ${shortHash} 不在当前列表，已按完整 ID 读取并选中。`
+        : `引用「${ref.shortName || ref.fullName}」指向的提交不在当前列表，已按完整 ID ${shortHash} 读取并选中。`);
       const cached = detailCache.current.get(commit.hash);
       if (cached) {
         setDetail(cached);
@@ -392,7 +402,9 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
       if (token === selectionSequence.current) {
         outsideSelection.current = "";
         setSelected(null);
-        setRefNotice("读取引用指向的提交失败，请刷新引用后重试。");
+        setRefNotice(blame
+          ? "读取逐行历史归属提交失败，请刷新后重试。"
+          : "读取引用指向的提交失败，请刷新引用后重试。");
       }
     } finally {
       if (token === selectionSequence.current) setLoading(false);
@@ -428,7 +440,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
       selectCommit(known);
       return;
     }
-    selectRef({ commit: hash, kind: "blame", shortName: hash.slice(0, 7), fullName: hash, status: "" });
+    selectRef({ commit: hash, shortName: hash.slice(0, 7), fullName: hash, status: "" }, { blame: true });
   }
 
   /** 父提交可能是列表里没有的更早提交：先用占位对象选中，详情回来后再替换。 */

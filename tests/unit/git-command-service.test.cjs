@@ -1,7 +1,7 @@
 const { EventEmitter } = require('node:events')
 const { GitCommandService, redactCredentials, DEFAULT_MAX_OUTPUT_BYTES } = require('../../electron/git-command-service.cjs')
 
-function fakeChild({ stdout = '', stderr = '', code = 0, close = true } = {}) {
+function fakeChild({ stdout = '', stderr = '', stdoutChunks = null, stderrChunks = null, code = 0, close = true } = {}) {
   const child = new EventEmitter()
   child.stdout = new EventEmitter()
   child.stderr = new EventEmitter()
@@ -12,8 +12,12 @@ function fakeChild({ stdout = '', stderr = '', code = 0, close = true } = {}) {
   }
   if (close) {
     queueMicrotask(() => {
-      if (stdout) child.stdout.emit('data', Buffer.from(stdout))
-      if (stderr) child.stderr.emit('data', Buffer.from(stderr))
+      const emitChunks = (stream, chunks, text) => {
+        for (const chunk of chunks || []) stream.emit('data', Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+        if (!chunks && text) stream.emit('data', Buffer.from(text))
+      }
+      emitChunks(child.stdout, stdoutChunks, stdout)
+      emitChunks(child.stderr, stderrChunks, stderr)
       child.emit('close', code)
     })
   }
@@ -65,6 +69,37 @@ describe('GitCommandService', () => {
     // and non-string values are dropped instead of reaching spawn().
     expect(received.options.env).toMatchObject({ GIT_ALLOW_PROTOCOL: 'https', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' })
     expect(received.options.env.IGNORED).toBeUndefined()
+  })
+
+  it('decodes a UTF-8 character split across two output chunks without replacement text', async () => {
+    const text = '第一行：中文\n第二行：逐行历史\n'
+    const bytes = Buffer.from(text, 'utf8')
+    // Split inside the three-byte UTF-8 encoding of 中, not between characters.
+    const splitAt = bytes.indexOf(Buffer.from('中', 'utf8')) + 1
+    expect(splitAt).toBeGreaterThan(1)
+    expect(splitAt).toBeLessThan(bytes.length)
+    const service = serviceWith(() => fakeChild({
+      stdoutChunks: [bytes.subarray(0, splitAt), bytes.subarray(splitAt)],
+    }))
+    const { record, stdout } = await service.runCapturingOutput({
+      argv: ['log', '-1'],
+      intent: 'Read recent commits',
+      source: 'background',
+      cwd: 'D:/repo',
+    })
+    expect(stdout).toBe(text)
+    expect(record.stdout).toBe(text)
+    expect(record.stdout).not.toContain('\ufffd')
+  })
+
+  it('still truncates at the raw byte limit before decoding UTF-8', async () => {
+    const text = '汉字'.repeat(10)
+    const bytes = Buffer.from(text, 'utf8')
+    const limit = 4 // one complete 汉 plus one byte of the next character
+    const service = serviceWith(() => fakeChild({ stdout: text }), { defaultMaxOutputBytes: limit })
+    const record = await service.run({ argv: ['log'], intent: 'Read recent commits', source: 'background', cwd: 'D:/repo' })
+    expect(record.outputTruncated).toBe(true)
+    expect(record.stdout).toBe(bytes.subarray(0, limit).toString('utf8'))
   })
 
   it('can keep only execution metadata and discard the output entirely', async () => {

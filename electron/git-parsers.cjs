@@ -120,4 +120,33 @@ function parseNumstat(raw) {
   return entries
 }
 
-module.exports = { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat }
+// `git show --name-status -z` 的输出按 NUL 分段：
+//   M\0path\0
+//   R100\0old path\0new path\0
+// -z 模式下路径不会再被 core.quotePath 引号化，中文和空格都是原样字节；
+// 重命名/复制必须把「旧路径、新路径」都保留下来，删除则保留被删除的路径。
+function parseNameStatusZ(raw) {
+  const fields = String(raw || '').split('\0')
+  const files = []
+  for (let index = 0; index < fields.length; index += 1) {
+    const status = fields[index]
+    if (!status) continue
+    // Once a field is not a status, the remaining NUL fields cannot be trusted
+    // to align with paths; stop instead of inventing entries from stale offsets.
+    if (!/^[A-Z][0-9]*$/.test(status)) break
+    const firstPath = fields[index + 1]
+    if (firstPath === undefined) break
+    index += 1
+    if (status[0] === 'R' || status[0] === 'C') {
+      const newPath = fields[index + 1]
+      if (newPath === undefined) break
+      index += 1
+      files.push({ status, path: newPath, oldPath: firstPath })
+      continue
+    }
+    files.push({ status, path: firstPath, oldPath: null })
+  }
+  return files.filter((file) => file.path)
+}
+
+module.exports = { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat, parseNameStatusZ }
