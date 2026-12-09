@@ -389,3 +389,64 @@ describe('redactCredentials', () => {
     expect(redactCredentials('git clone https://token@example.com/x')).toBe('git clone https://example.com/x')
   })
 })
+
+// 可控的引用事务子进程：测试自己推送 stdout 行，release 时关闭。
+function fakeTransactionChild() {
+  const child = new EventEmitter()
+  child.stdout = new EventEmitter()
+  child.stderr = new EventEmitter()
+  child.stdin = new EventEmitter()
+  child.stdin.write = () => true
+  child.stdin.end = () => { queueMicrotask(() => child.emit('close', 0)) }
+  child.kill = () => { queueMicrotask(() => child.emit('close', null)) }
+  return child
+}
+
+describe('reference transaction receipt parsing', () => {
+  it('discards an overlong line to the next newline instead of matching its suffix', async () => {
+    const child = fakeTransactionChild()
+    const service = serviceWith(() => child, { refTransactionTimeoutMs: 2_000 })
+    let settled = false
+    const pending = service.beginHeadTransaction({ cwd: 'D:/repo', headOid: 'a'.repeat(40), intent: 'Hold HEAD for index write' })
+    pending.then(() => { settled = true })
+
+    // 超长行以回执文本结尾，但它并不是独立的一行。
+    child.stdout.emit('data', Buffer.from('x'.repeat(5_000)))
+    child.stdout.emit('data', Buffer.from('prepare: ok\n'))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(settled).toBe(false)
+
+    // 另一段超长行跨 chunk；丢弃到下一个换行，不能把剪掉行首后的后缀当回执。
+    child.stdout.emit('data', Buffer.from('y'.repeat(3_000)))
+    child.stdout.emit('data', Buffer.from(`${'y'.repeat(3_000)}prepare: ok\n`))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(settled).toBe(false)
+
+    // 只有真正完整的 `prepare: ok` 行才授予写回资格。
+    child.stdout.emit('data', Buffer.from('start: ok\nprepare: ok\n'))
+    const transaction = await pending
+    expect(transaction).toMatchObject({ ok: true, code: 'prepared' })
+    await transaction.release()
+
+    const [record] = service.history()
+    expect(record).toMatchObject({ ok: true, exitCode: 0, timedOut: false })
+    // 超长行被丢弃这件事仍然如实记录，便于诊断。
+    expect(record.outputTruncated).toBe(true)
+    expect(record.stdout).toContain('prepare: ok')
+  }, 20_000)
+
+  it('does not grant permission for a final line without a newline', async () => {
+    const child = fakeTransactionChild()
+    const service = serviceWith(() => child, { refTransactionTimeoutMs: 2_000 })
+    const pending = service.beginHeadTransaction({ cwd: 'D:/repo', headOid: 'a'.repeat(40), intent: 'Hold HEAD for index write' })
+    child.stdout.emit('data', Buffer.from('start: ok\nprepare: ok'))
+    // 没有换行就不是完整行；进程关闭后仍按失败处理。
+    child.emit('close', 0)
+    const transaction = await pending
+    expect(transaction.ok).toBe(false)
+    expect(transaction.code).toBe('lock-failed')
+    const [record] = service.history()
+    expect(record.ok).toBe(false)
+    expect(record.stdout).toBe('start: ok\nprepare: ok')
+  }, 20_000)
+})
