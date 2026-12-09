@@ -346,7 +346,7 @@ contextBridge.exposeInMainWorld('gitglass', {
 })
 
 function commits() {
-  const { result } = execute(['log', '-n', '80', '--topo-order', '--date=iso-strict', '--format=%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D'], 'Read recent commits')
+  const { result } = execute(['log', '--no-show-signature', '-n', '80', '--topo-order', '--date=iso-strict', '--format=%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D'], 'Read recent commits')
   return result.ok ? parseCommits(result.stdout) : []
 }
 

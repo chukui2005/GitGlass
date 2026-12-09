@@ -49,7 +49,7 @@ describe('real history and review integration', () => {
     expect(comparison.record.argv).toEqual(['git', 'diff', '--no-ext-diff', '--find-renames', history.commits[2].hash, history.commits[0].hash])
     const fileHistory = await repository.fileHistory('very-long-renamed-history-file.txt')
     expect(fileHistory.entries.length).toBeGreaterThanOrEqual(2)
-    expect(fileHistory.record.argv).toEqual(['git', 'log', '-50', '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%aI%x1f%D', '--', 'very-long-renamed-history-file.txt'])
+    expect(fileHistory.record.argv).toEqual(['git', 'log', '--no-show-signature', '-50', '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%aI%x1f%D', '--', 'very-long-renamed-history-file.txt'])
     const fileDiff = await repository.fileCommitDiff(history.commits[0].hash, 'very-long-renamed-history-file.txt')
     expect(fileDiff.record.argv).toEqual(['git', 'show', '--no-ext-diff', '--format=', history.commits[0].hash, '--', 'very-long-renamed-history-file.txt'])
     expect((await repository.commitDiff('not-a-sha')).ok).toBe(false)

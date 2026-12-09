@@ -660,7 +660,7 @@ class RepositoryService {
   commits() {
     // Graph layout needs children before their parents even when commit dates
     // are skewed; `--topo-order` guarantees that, unlike plain date ordering.
-    return this.run(['log', `-${HISTORY_DEFAULT_LIMIT}`, '--topo-order', '--date=iso-strict', HISTORY_PRETTY], 'Read recent commits').then((record) => {
+    return this.run(['log', '--no-show-signature', `-${HISTORY_DEFAULT_LIMIT}`, '--topo-order', '--date=iso-strict', HISTORY_PRETTY], 'Read recent commits').then((record) => {
       // 空仓库或尚无提交的分支是正常状态，给出中文说明而不是原始 stderr。
       const emptyHistory = !record.ok && /does not have any commits|ambiguous argument|unknown revision|fatal: .*(does not have any commits)/i.test(record.stderr || '')
       return {
@@ -795,7 +795,7 @@ class RepositoryService {
       if (!tracked.ok) return { ok: false, commits: [], reason: '只能按当前已跟踪的文件筛选历史。请重新选择文件或清除文件条件。', filters, record: tracked }
     }
     const hasAuthor = Boolean(filters.author)
-    const argv = ['log', `-${HISTORY_QUERY_LIMIT}`, '--topo-order', '--date=iso-strict', '--regexp-ignore-case', HISTORY_PRETTY]
+    const argv = ['log', '--no-show-signature', `-${HISTORY_QUERY_LIMIT}`, '--topo-order', '--date=iso-strict', '--regexp-ignore-case', HISTORY_PRETTY]
     // --fixed-strings also changes --author semantics. With an author filter,
     // escape both patterns for Git's basic-regexp matcher instead.
     if (!hasAuthor) argv.push('--fixed-strings')
@@ -887,7 +887,7 @@ class RepositoryService {
     if (!isPath(filePath)) return { ok: false, reason: '文件路径无效。', entries: [] }
     const tracked = await this.run(['ls-files', '--error-unmatch', '--', filePath], 'Verify tracked history file')
     if (!tracked.ok) return { ok: false, reason: '只能查看已跟踪文件的历史。', entries: [], record: tracked }
-    const record = await this.run(['log', '-50', '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%aI%x1f%D', '--', filePath], 'Read file history')
+    const record = await this.run(['log', '--no-show-signature', '-50', '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%aI%x1f%D', '--', filePath], 'Read file history')
     return { ok: record.ok, path: filePath, record, entries: record.ok ? parseCommits(record.stdout) : [], reason: record.ok ? '' : '无法读取文件历史。请返回提交详情后重试；诊断信息已保留在命令账本。' }
   }
 
