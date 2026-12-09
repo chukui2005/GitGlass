@@ -605,10 +605,7 @@ describe('line unstaging (real Git)', () => {
     expect(await git(run, ['show', ':app.txt'])).toBe('one\nthree\n')
   }, 30_000)
 
-  // 共享命令服务按块解码 stdout：一个跨 64 KiB 读取边界的 UTF-8 字符会被替换成
-  // U+FFFD，按行操作因此在解析/校验阶段拒绝一次本该成功的取消暂存。修复在 Blame
-  // 分支的共享命令服务里；汇合后把这条用例转为通过即可验证。
-  it.skip('round-trips a large UTF-8 diff whose multibyte characters cross the read chunk boundary', async () => {
+  it('round-trips a large UTF-8 diff whose multibyte characters cross the read chunk boundary', async () => {
     const { run, repository } = await setup()
     const base = ['short line', '中'.repeat(40_000), 'tail line']
     await seedStaged(run, 'utf8.txt', `${base.join('\n')}\n`, `${base.join('\n')}\n`)
@@ -616,13 +613,16 @@ describe('line unstaging (real Git)', () => {
     edited[1] = '中'.repeat(39_999) + '文'
     writeFile('utf8.txt', `${edited.join('\n')}\n`)
     await git(run, ['add', '--', 'utf8.txt'])
+    const worktreeBefore = readBytes('utf8.txt')
     const read = await readDiff(repository, 'utf8.txt')
     expect(read.stdout).not.toContain('\uFFFD')
-    const selected = bodyIndexes(read.stdout, 0, (line) => line.startsWith('+中'))
-    expect(selected).toHaveLength(1)
+    // Restoring the original line requires unstaging both sides of the replacement.
+    const selected = bodyIndexes(read.stdout, 0, (line) => line.startsWith('+中') || line.startsWith('-中'))
+    expect(selected).toHaveLength(2)
     const result = await repository.unstageHunkLines({ path: 'utf8.txt', snapshot: read.snapshot, hunk: read.hunkSupport.hunks[0], lines: selected })
     expect(result.ok, result.reason).toBe(true)
-    expect(await git(run, ['show', ':utf8.txt'])).toBe(`${base.join('\n')}\n`)
+    expect(await indexBlobHash(run, 'utf8.txt')).toBe((await git(run, ['rev-parse', 'HEAD:utf8.txt'])).trim())
+    expect(readBytes('utf8.txt').equals(worktreeBefore)).toBe(true)
   }, 40_000)
 
   it('refuses an index content or flag change between the diff read and the write', async () => {
