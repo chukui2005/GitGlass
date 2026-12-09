@@ -4,6 +4,14 @@
 
 `RepositoryService` 是历史审查的唯一入口：它先验证 40 位 commit SHA 或已跟踪路径，再经 `GitCommandService.run()` 读取 `log`、`show`、`diff`。这些记录均标记为 `source: background`，并保留 argv、cwd、stdout、stderr、exit code。Diff 收集上限为 1 MiB，`outputTruncated` 会传到 UI；服务不会暴露任何历史改写命令。
 
+## Blame boundary (0.6.13+)
+
+The history view can open a read-only blame for **one commit and one path** already shown in that commit's changed-file list. `RepositoryService.fileBlame(hash, path)` verifies the commit with `rev-parse`, resolves the exact tree entry with `cat-file --batch-check`, then reads `cat-file blob <hash>:<path>` only to detect binary content and enforce the bound. The attribution itself comes from a fixed `git blame --root --porcelain <hash> -- <path>`; it never uses `WORKTREE`, `HEAD`, the index, or the current working-tree file.
+
+The first version reads at most 512 KiB and 2,000 lines. A file over either limit, a binary blob, a path missing from that commit, or a malformed/truncated porcelain stream returns an explicit failure instead of partial rows. `git-blame.cjs` parses the porcelain stream into `{ line, content, hash, shortHash, author, authorEmail, authoredAt, summary }` rows, keeps repeated commit metadata in memory, and checks that final line numbers are consecutive.
+
+The file content and raw porcelain exist only in the main process. Both reads pass `retainOutput: false`, so the command ledger keeps argv/cwd/exit code but no file text and no row data. The renderer opens the view from the commit file row (a normal focusable button), guards every response with the shared history view sequence, and lets the user cancel a pending read; a late response cannot replace the current file, commit, or repository.
+
 ## CommandRecord is the audit boundary
 
 `GitCommandService` is the only module that imports `node:child_process` and invokes the user's local `git` executable. It always calls `spawn('git', argv, { shell: false })`. A shell command string is never constructed for execution; `displayCommand` exists only for presentation.
@@ -112,6 +120,7 @@ All methods below are exposed as `window.gitglass`; none expose Electron objects
 | `queryHistory(filters)` | `{ ok, commits, filters, limit, reason, record }` | fixed `background` branch/file validation and history query records |
 | `getRefs()` | `{ ok, head, refs, truncated, records, reason }`; each ref carries `fullName`, `shortName`, `kind`, `commit` (and `targetRef` for `origin/HEAD`) | background reads: refs, symbolic HEAD, HEAD commit, remote list, one symbolic read per remote default alias |
 | `getCommit(sha)` | `{ ok, commit, record, reason }` | `background` verify + one-line commit summary read by full ID |
+| `getCommitBlame(sha, path)` | `{ ok, hash, path, lineCount, lines, binary, truncated, limit, record, reason }`; each row is `{ line, content, hash, shortHash, author, authorEmail, authoredAt, summary }` | `background` verify + tree-entry/size check + bounded blob read + fixed `blame --root --porcelain` read; blob and porcelain output are not retained (`outputRetained: false`) |
 | `prepareBranch(name, create)` | `{ ok, blocked, reason, plan, state }` | background cleanliness check; generated `plan.operationId` is not a record |
 | `executeBranch(name, create, operationId)` | `{ execution, ok, blocked, reason, plan, state }` | rechecks state, then appends a user record with the reviewed plan's operation ID if safe |
 | `getRemoteOverview()` | `{ remote, remotes, details, upstream, ahead, behind, reason, suggestion, state }` | background records for the remote list, upstream and counts |
