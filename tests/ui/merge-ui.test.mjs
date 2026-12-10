@@ -250,6 +250,25 @@ describe('conflict view (rendered)', () => {
     expect(panel.queryByText('这些冲突来自其他操作；解决并暂存后按原有流程提交。')).toBeNull()
   })
 
+  it('names git am commands for an am conflict instead of the rebase ones', async () => {
+    await renderMerge({
+      getConflicts: async () => mergeConflicts({
+        mergeInProgress: false,
+        mergeHead: '',
+        operation: 'am',
+        availability: { continue: false, abort: false, mergetool: true },
+      }),
+    })
+    const panel = within(await waitFor(() => conflictPanel()))
+    // git am 与 git rebase --apply 共用 rebase-apply，但恢复命令必须分开。
+    expect(panel.queryByRole('button', { name: '继续合并（创建合并提交）' })).toBeNull()
+    expect(panel.queryByRole('button', { name: '中止合并' })).toBeNull()
+    const hint = panel.getByText(/补丁应用（git am）产生了冲突/)
+    expect(hint).toHaveTextContent('git am --continue')
+    expect(hint).toHaveTextContent('git am --abort')
+    expect(hint).not.toHaveTextContent('git rebase --continue')
+  })
+
   it('locates the selected conflict file in the diff pane', async () => {
     const getDiff = vi.fn(async () => ({ ok: true, stdout: '', area: 'unstaged', path: 'shared.txt' }))
     const { user } = await renderMerge({ getConflicts: async () => mergeConflicts(), getDiff })

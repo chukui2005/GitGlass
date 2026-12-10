@@ -10,12 +10,16 @@ import { rebaseReasonText } from "./rebase-plan-model.js";
 //   3. 说明风险（提交 ID 会变、冲突时停在变基状态、首版只能去终端继续或中止）；
 //   4. 让用户在明确点击「确认改写」后才执行。预览被阻止时只显示主进程给出的原因
 //      和「重新预览」，不提供任何绕过检查的入口。
+//
+// 一次**调整**被主进程拒绝时（例如下移第一条会让 fixup 排到第一位），面板保留上一份
+// 有效草稿继续显示，并把拒绝原因放在计划面上方，用户可以接着编辑。
 export function RebaseContext({ task, loading, preparing, onMove, onToggleFixup, onPrepare, onConfirm, onCancel }) {
   const preview = task.preview || null;
   const blocked = task.blocked === true || !preview || !task.plan;
   const busy = loading || preparing === true;
   const entries = Array.isArray(preview?.commits) ? preview.commits : [];
   const noop = preview?.noop === true;
+  const adjustment = task.adjustment || null;
   const title = preview?.branch
     ? t("在 {branch} 上改写 {count} 个提交", { branch: preview.branch, count: preview.rewritten })
     : t("交互式变基");
@@ -53,6 +57,15 @@ export function RebaseContext({ task, loading, preparing, onMove, onToggleFixup,
         </>
       ) : (
         <>
+          {adjustment && (
+            <div className="inspector-message rebase-adjustment" role="alert">
+              <WarningCircle size={19} aria-hidden="true" />
+              <div>
+                <strong>{rebaseReasonText(adjustment)}</strong>
+                <p>{t("已保留上一次有效的顺序，可以继续调整。")}</p>
+              </div>
+            </div>
+          )}
           <dl className="file-facts">
             <div>
               <dt>{t("基点")}</dt>

@@ -239,7 +239,7 @@ async function runScenarioA(repo) {
     const facts = await planFacts(js)
     return facts && facts.entries.length === 3 ? facts : false
   }, '变基计划加载')
-  if (initialPlan.command !== `git rebase --interactive --no-autostash --no-autosquash -- ${fixture.base}`) {
+  if (initialPlan.command !== `git rebase --interactive --no-autostash --no-autosquash -- ${fixture.base} main`) {
     throw new Error(`计划命令不符：${initialPlan.command}`)
   }
   if (!initialPlan.todo.includes(`pick ${fixture.first}`) || !initialPlan.todo.includes(`pick ${fixture.third}`)) {
@@ -375,11 +375,114 @@ async function runScenarioB(repo) {
   }
 }
 
+// A linear history whose only commit renames old.txt → new.txt. The worktree keeps an
+// ignored old.txt, so the first checkout of the base would delete it.
+function buildRenameRepository(repo) {
+  fs.mkdirSync(repo, { recursive: true })
+  execFileSync('git', ['init', '-q', '-b', 'main', repo], { encoding: 'utf8', windowsHide: true })
+  git(repo, ['config', 'user.name', 'Rebase Probe'])
+  git(repo, ['config', 'user.email', 'rebase-probe@test.local'])
+  git(repo, ['config', 'core.autocrlf', 'false'])
+  git(repo, ['config', 'core.editor', 'gitglass-editor-must-not-run'])
+  write(repo, 'old.txt', 'tracked\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-q', '-m', 'chore: base'])
+  const base = git(repo, ['rev-parse', 'HEAD']).trim()
+  git(repo, ['mv', 'old.txt', 'new.txt'])
+  git(repo, ['commit', '-q', '-m', 'feat: rename old to new'])
+  const renamed = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, '.gitignore', 'old.txt\n')
+  git(repo, ['add', '.gitignore'])
+  git(repo, ['commit', '-q', '-m', 'chore: ignore old.txt'])
+  write(repo, 'old.txt', 'LOCAL')
+  return { base, renamed, head: git(repo, ['rev-parse', 'HEAD']).trim() }
+}
+
+// A linear history where the previewed branch is `main` and `side` points at the same
+// commit: the plan must be pinned to `main`.
+function buildTwoBranchRepository(repo) {
+  fs.mkdirSync(repo, { recursive: true })
+  execFileSync('git', ['init', '-q', '-b', 'main', repo], { encoding: 'utf8', windowsHide: true })
+  git(repo, ['config', 'user.name', 'Rebase Probe'])
+  git(repo, ['config', 'user.email', 'rebase-probe@test.local'])
+  git(repo, ['config', 'core.autocrlf', 'false'])
+  git(repo, ['config', 'core.editor', 'gitglass-editor-must-not-run'])
+  write(repo, 'a.txt', 'base\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-q', '-m', 'chore: base'])
+  const base = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, 'a.txt', 'one\n')
+  git(repo, ['commit', '-q', '-am', 'feat: one'])
+  const first = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, 'b.txt', 'two\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-q', '-m', 'feat: two'])
+  const second = git(repo, ['rev-parse', 'HEAD']).trim()
+  git(repo, ['branch', 'side'])
+  return { base, first, second, head: second }
+}
+
+async function runScenarioC(repo) {
+  const fixture = buildRenameRepository(repo)
+  const window = createWindow(repo)
+  const js = await openWorkbench(window)
+  await openPlanner(js, 'chore: base')
+  // 预览必须被阻止：第一次检出基点会删除被忽略的 old.txt。
+  const alert = await waitUntil(
+    () => js(`document.querySelector('.rebase-plan [role="alert"]')?.textContent.trim() || ''`),
+    '被忽略文件保护提示',
+  )
+  const confirmGone = await js(`![...document.querySelectorAll('.rebase-plan button')].some((node) => node.textContent.trim() === '确认改写')`)
+  const screenshot = await capture(window, 'rebase-ignored-file')
+  const after = {
+    old: read(repo, 'old.txt'),
+    head: git(repo, ['rev-parse', 'HEAD']).trim(),
+    status: git(repo, ['status', '--porcelain=v1']).trim(),
+    rebaseState: exists(repo, '.git/rebase-merge'),
+  }
+  const ledger = await js(`window.gitglass.getLedger()`)
+  const rebaseCommands = ledger.filter((record) => record.argv[1] === 'rebase' && !record.rejected)
+  window.destroy()
+  return { fixture, alert, confirmGone, after, rebaseCommands: rebaseCommands.length, screenshot }
+}
+
+async function runScenarioD(repo) {
+  const fixture = buildTwoBranchRepository(repo)
+  const window = createWindow(repo)
+  const js = await openWorkbench(window)
+  await openPlanner(js, 'chore: base')
+  await waitUntil(async () => {
+    const facts = await planFacts(js)
+    return facts && facts.entries.length === 2 ? facts : false
+  }, '变基计划加载')
+  const command = await js(`document.querySelector('.rebase-plan .planned-command code')?.textContent.trim() || ''`)
+  await clickWhenEnabled(js, labelSelector(`上移提交 ${fixture.second.slice(0, 7)}`), '上移第二条提交')
+  await waitUntil(async () => {
+    const facts = await planFacts(js)
+    return facts && facts.entries[0]?.code === fixture.second.slice(0, 7) ? facts : false
+  }, '顺序交换后的计划')
+  const sideBefore = git(repo, ['rev-parse', 'refs/heads/side']).trim()
+  await clickTextWhenEnabled(js, '确认改写')
+  await waitUntil(() => js(`!document.querySelector('.rebase-plan')`), '计划面关闭')
+  const after = {
+    branch: git(repo, ['branch', '--show-current']).trim(),
+    main: git(repo, ['rev-parse', 'refs/heads/main']).trim(),
+    side: git(repo, ['rev-parse', 'refs/heads/side']).trim(),
+    sideBefore,
+    mainSubjects: git(repo, ['log', '--no-show-signature', '--reverse', '--format=%s', `${fixture.base}..main`]).trim().split(/\r?\n/).filter(Boolean),
+    sideSubjects: git(repo, ['log', '--no-show-signature', '--reverse', '--format=%s', `${fixture.base}..side`]).trim().split(/\r?\n/).filter(Boolean),
+  }
+  window.destroy()
+  return { fixture, command, after }
+}
+
 app.whenReady().then(async () => {
   try {
     const scenarioA = await runScenarioA(path.join(temporaryRoot, 'work-a'))
     const scenarioB = await runScenarioB(path.join(temporaryRoot, 'work-b'))
-    console.log('[REBASE-WINDOW] ' + JSON.stringify({ scenarioA, scenarioB, screenshots: screenshotRoot }))
+    const scenarioC = await runScenarioC(path.join(temporaryRoot, 'work-c'))
+    const scenarioD = await runScenarioD(path.join(temporaryRoot, 'work-d'))
+    console.log('[REBASE-WINDOW] ' + JSON.stringify({ scenarioA, scenarioB, scenarioC, scenarioD, screenshots: screenshotRoot }))
     finish(0)
   } catch (error) {
     fail(error)

@@ -27,7 +27,7 @@ describe('interactive rebase acceptance (real Electron)', () => {
     expect(initialPlan.facts['当前分支']).toBe('main')
     expect(initialPlan.facts['原 HEAD']).toContain(fixture.head.slice(0, 7))
     expect(initialPlan.entries.map((entry) => entry.subject)).toEqual(['feat: one', 'feat: two', 'feat: three'])
-    expect(initialPlan.command).toBe(`git rebase --interactive --no-autostash --no-autosquash -- ${fixture.base}`)
+    expect(initialPlan.command).toBe(`git rebase --interactive --no-autostash --no-autosquash -- ${fixture.base} main`)
     // 原样顺序不会改写任何提交：确认被禁用并说明原因。
     expect(initialPlan.confirmDisabled).toBe(true)
     expect(initialPlan.hint).toContain('计划没有任何变化')
@@ -51,7 +51,7 @@ describe('interactive rebase acceptance (real Electron)', () => {
     // 原 HEAD 仍可通过 reflog 找回；账本里只有一条真实的 rebase 命令。
     expect(originalHeadRecoverable).toBe(true)
     expect(executed).toEqual([
-      { argv: ['git', 'rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', fixture.base], ok: true, exitCode: 0 },
+      { argv: ['git', 'rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', fixture.base, 'main'], ok: true, exitCode: 0 },
     ])
 
     // ---- D. 冲突：真实索引与真实 rebase 状态。
@@ -79,5 +79,30 @@ describe('interactive rebase acceptance (real Electron)', () => {
     expect(conflict.afterAbort.content).toBe('second\nline2\nline3\n')
     expect(conflict.afterAbort.status).toBe('')
     expect(conflict.afterAbort.rebaseMergeExists).toBe(false)
+  }, 240_000)
+
+  it('blocks an ignored local file and pins the rewrite to the previewed branch', () => {
+    const data = readSummary()
+
+    // ---- G. 被忽略的本地文件：预览就拒绝，文件与 HEAD 都不动，也没有启动 Git。
+    const ignored = data.scenarioC
+    expect(ignored.alert).toContain('变基会覆盖或删除被忽略的本地文件或符号链接')
+    expect(ignored.alert).toContain('old.txt')
+    expect(ignored.confirmGone).toBe(true)
+    expect(ignored.after.old).toBe('LOCAL')
+    expect(ignored.after.head).toBe(ignored.fixture.head)
+    expect(ignored.after.status).toBe('')
+    expect(ignored.after.rebaseState).toBe(false)
+    expect(ignored.rebaseCommands).toBe(0)
+
+    // ---- H. 分支固定：计划命令点名预览分支，改写只落在 main 上。
+    const pinned = data.scenarioD
+    expect(pinned.command).toBe(`git rebase --interactive --no-autostash --no-autosquash -- ${pinned.fixture.base} main`)
+    expect(pinned.after.branch).toBe('main')
+    expect(pinned.after.mainSubjects).toEqual(['feat: two', 'feat: one'])
+    // side 仍指向预览前的提交，没有跟着被改写。
+    expect(pinned.after.side).toBe(pinned.after.sideBefore)
+    expect(pinned.after.sideSubjects).toEqual(['feat: one', 'feat: two'])
+    expect(pinned.after.main).not.toBe(pinned.after.side)
   }, 240_000)
 })

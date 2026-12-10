@@ -96,6 +96,14 @@ export function operationInProgressNotice(kind) {
       text: "仓库正在进行变基操作。请在冲突面板解决并暂存冲突文件后，于终端运行 git rebase --continue 继续；需要跳过这个提交时运行 git rebase --skip；放弃则运行 git rebase --abort。",
     };
   }
+  // `git am` 与 `git rebase --apply` 共用 rebase-apply 目录，但恢复命令不同：
+  // 主进程用 rebase-apply/applying 区分，这里给出对应的 git am 命令。
+  if (kind === "am") {
+    return {
+      type: "error",
+      text: "仓库正在进行 git am 应用补丁。请在冲突面板解决并暂存冲突文件后，于终端运行 git am --continue 继续；需要跳过这个补丁时运行 git am --skip；放弃则运行 git am --abort。",
+    };
+  }
   if (kind === "cherry-pick") {
     return {
       type: "error",
@@ -284,11 +292,17 @@ export function revertNotice(result) {
  */
 export function rebaseNotice(result) {
   const execution = result?.execution;
+  // 结构化原因（路径保护等）跟通知一起留在渲染层：顶部横幅与计划面共用同一个
+  // 格式化函数，因此英文界面下外层说明会翻译，而路径逐字保留。
+  const withReason = (notice) =>
+    result?.reasonCode
+      ? { ...notice, reasonCode: result.reasonCode, reasonParams: result.reasonParams || null, reasonFamily: "rebase" }
+      : notice;
   if (execution?.rejected || result?.record?.rejected) {
-    return {
+    return withReason({
       type: "error",
       text: `${REJECTION_PREFIX}${execution?.userMessage || result?.record?.userMessage || result?.reason || "请重新预览后重试。"}`,
-    };
+    });
   }
   if (result?.outcome === "rebased") {
     const count = result?.verification?.expected?.length;
@@ -324,7 +338,7 @@ export function rebaseNotice(result) {
       unconfirmed: true,
     };
   }
-  return { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE };
+  return withReason({ type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE });
 }
 
 /** 「标记已处理」复用暂存逻辑，所以反馈也按暂存结果说。 */

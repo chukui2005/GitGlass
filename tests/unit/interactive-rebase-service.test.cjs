@@ -13,10 +13,13 @@ const {
   describeStaleRebase,
   classifyRebaseOutcome,
   operationBlockReason,
+  directoryOf,
   REBASE_INTENT,
   PREVIEW_EXPIRED,
+  BISECT_BLOCK_REASON,
   OUTCOME_REASONS,
   MAX_REBASE_COMMITS,
+  MAX_SIMULATED_STEPS,
 } = require('../../electron/interactive-rebase-service.cjs')
 
 // 交互式变基的纯逻辑：不启动 Git，也不启动 Electron。
@@ -38,6 +41,16 @@ describe('interactive rebase request validation', () => {
       base: A,
       order: [{ commit: B, action: 'pick' }],
     })
+  })
+
+  it('requires the full order when executing', () => {
+    // 执行时必须带完整顺序：主进程里记住的那一份不能代替用户的确认。
+    const missing = normalizeRebaseRequest({ base: A }, { requireOrder: true })
+    expect(missing.ok).toBe(false)
+    expect(missing.reason).toBe('执行变基必须带上预览时的完整顺序，请重新预览后再执行。')
+    expect(normalizeRebaseRequest({ base: A, order: [{ commit: B, action: 'pick' }] }, { requireOrder: true })).toMatchObject({ ok: true })
+    // 预览仍然可以不传顺序（主进程按真实范围给出原始顺序）。
+    expect(normalizeRebaseRequest({ base: A }).ok).toBe(true)
   })
 
   it('refuses unknown keys so argv, todo and working directories cannot travel from the renderer', () => {
@@ -132,8 +145,12 @@ describe('todo and fixed command', () => {
   })
 
   it('pins the argv so autostash, autosquash and option injection cannot change the plan', () => {
+    // 预览过的分支作为显式目标：即使复核后有人切走 HEAD，Git 改写的仍是这条分支。
+    expect(rebaseArgv(A, 'main')).toEqual(['rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', A, 'main'])
     expect(rebaseArgv(A)).toEqual(['rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', A])
-    const argv = rebaseArgv(A)
+    // 分支名带控制字符时直接丢弃，绝不拼进 argv。
+    expect(rebaseArgv(A, 'ma\nin')).toEqual(['rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', A])
+    const argv = rebaseArgv(A, 'main')
     expect(argv.indexOf('--')).toBeLessThan(argv.indexOf(A))
     expect(argv).not.toContain('--autostash')
     expect(argv).not.toContain('--autosquash')
@@ -149,6 +166,9 @@ describe('todo and fixed command', () => {
     expect(OUTCOME_REASONS.conflict).toContain('git rebase --abort')
     expect(OUTCOME_REASONS.stopped).toContain('git rebase --skip')
     expect(OUTCOME_REASONS.failed).toContain('命令账本')
+    // 二分与 rebase-apply 的区分是独立原因，不与「其他操作」混用。
+    expect(BISECT_BLOCK_REASON).toContain('git bisect reset')
+    expect(MAX_SIMULATED_STEPS).toBeGreaterThan(0)
   })
 })
 
@@ -244,9 +264,20 @@ describe('outcome classification', () => {
   it('explains every other in-progress operation instead of blaming the worktree', () => {
     expect(operationBlockReason('merge')).toContain('冲突面板')
     expect(operationBlockReason('rebase')).toContain('终端')
+    // `git am` 与 `git rebase --apply` 共用 rebase-apply，但恢复命令不同。
+    expect(operationBlockReason('am')).toContain('git am --continue')
+    expect(operationBlockReason('am')).toContain('git am --abort')
+    expect(operationBlockReason('am')).not.toContain('git rebase')
     expect(operationBlockReason('cherry-pick')).toContain('遴选')
     expect(operationBlockReason('revert')).toContain('回滚')
     expect(operationBlockReason('bisect')).toContain('其他 Git 操作')
+  })
+
+  it('separates directories so a rename can be recognised as cross-directory', () => {
+    expect(directoryOf('src/a.txt')).toBe('src')
+    expect(directoryOf('a.txt')).toBe('')
+    expect(directoryOf('src\\nested\\a.txt')).toBe('src/nested')
+    expect(directoryOf(null)).toBe('')
   })
 })
 

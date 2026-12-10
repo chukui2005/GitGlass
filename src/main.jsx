@@ -42,7 +42,7 @@ import { GENERIC_GIT_FAILURE, editorOpenNotice, hunkLineOperationNotice, hunkOpe
 import { AUTO_DISMISS_MS, createNoticeTimer, isUnconfirmedNotice, noticeTimerKey, syncNoticeTimer } from "./notice-lifecycle.js";
 import { cherryPickReasonText } from "./cherry-pick-reason.js";
 import { revertReasonText } from "./revert-reason.js";
-import { moveRebaseEntry, toggleRebaseFixup } from "./rebase-plan-model.js";
+import { moveRebaseEntry, rebaseReasonText, toggleRebaseFixup } from "./rebase-plan-model.js";
 import { canStartRepositoryContextOperation, resolveRepositoryRefresh } from "./repository-refresh.js";
 import { shouldRefreshOnChange } from "./auto-refresh.js";
 import { isBlockingContextOpen, resolveShortcut, shortcutLabel } from "./shortcut-policy.js";
@@ -1122,11 +1122,15 @@ export function App() {
       workspaceBannerParams[key] = t(workspaceBannerParams[key]);
     }
   }
+  // 带结构化原因的通知（路径保护等）由各自领域的格式化函数生成当前语言文案：
+  // 遴选 / 撤销 / 变基共用同一套「外层翻译、路径逐字保留」的约定。
   const workspaceBannerText = workspaceBanner
     ? workspaceBanner.reasonCode
       ? workspaceBanner.reasonFamily === "revert"
         ? revertReasonText(workspaceBanner)
-        : cherryPickReasonText(workspaceBanner)
+        : workspaceBanner.reasonFamily === "rebase"
+          ? rebaseReasonText(workspaceBanner)
+          : cherryPickReasonText(workspaceBanner)
       : t(workspaceBanner.text, workspaceBannerParams)
     : "";
   const clearCherryOutcome = cherry.clearCherryOutcome;
