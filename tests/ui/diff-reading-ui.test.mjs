@@ -459,7 +459,72 @@ describe('diff reading preferences (rendered)', () => {
     expect(within(group).getByLabelText('字号')).toBeDisabled()
     expect(within(group).getByRole('radio', { name: '自动换行' })).toBeDisabled()
     expect(within(group).getByRole('button', { name: '恢复 Diff 阅读默认' })).toBeDisabled()
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('无法读取 Diff 阅读设置，将使用默认值。')
+    // 主进程给的具体原因会原样显示（这里没有本地化词条，说明它是数据而不是文案）。
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('读取失败。')
     expect(setDiffReading).not.toHaveBeenCalled()
+  })
+
+  it('stays locked on a temporarily unreadable file and only saves after a re-read succeeds', async () => {
+    // 复现 Windows 独占锁：启动读取失败，Diff 按默认值显示，控件锁定。
+    // 文件恢复可读后点「重新读取偏好」，只改字号，保存的仍是 16px / 换行 / Tab 4。
+    const savedGroup = { fontSize: 14, wrap: true, tabSize: 4 }
+    let readable = false
+    const setDiffReading = vi.fn(async (value) => ({ ok: true, diffReading: { ...value } }))
+    const view = await renderWorkspace({
+      getDiffReading: async () => (
+        readable
+          ? { ok: true, diffReading: savedGroup }
+          : { ok: false, reason: '偏好配置暂时无法读取，Diff 阅读设置将使用默认值。', diffReading: { fontSize: 12, wrap: false, tabSize: 8 } }
+      ),
+      setDiffReading,
+    })
+
+    // 读取失败：Diff 照常按默认值渲染。
+    expect(rootFontSize()).toBe('12px')
+    expect(rootWrap()).toBe('false')
+
+    const { dialog, group } = await openSettings(view)
+    expect(within(group).getByLabelText('字号')).toBeDisabled()
+    expect(within(group).getByLabelText('Tab 宽度')).toBeDisabled()
+    expect(within(group).getByRole('radio', { name: '自动换行' })).toBeDisabled()
+    expect(within(group).getByRole('button', { name: '恢复 Diff 阅读默认' })).toBeDisabled()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('偏好配置暂时无法读取')
+    expect(setDiffReading).not.toHaveBeenCalled()
+
+    // 文件恢复可读：重新读取拿回真实配置，控件解锁。
+    readable = true
+    await view.user.click(within(group).getByRole('button', { name: '重新读取偏好' }))
+    await waitFor(() => {
+      expect(within(group).getByLabelText('字号')).toHaveValue('14')
+      expect(within(group).getByLabelText('Tab 宽度')).toHaveValue('4')
+      expect(within(group).getByRole('radio', { name: '自动换行' })).toBeChecked()
+      expect(within(group).getByLabelText('字号')).toBeEnabled()
+    })
+    expect(rootFontSize()).toBe('14px')
+    expect(rootWrap()).toBe('true')
+
+    // 只改字号：其余两项来自刚读回的真实配置。
+    await view.user.selectOptions(within(group).getByLabelText('字号'), '16')
+    await waitFor(() => {
+      expect(setDiffReading).toHaveBeenCalledWith({ fontSize: 16, wrap: true, tabSize: 4 })
+    })
+    expect(setDiffReading).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the lock and the defaults when a save is refused because the file is still unreadable', async () => {
+    // 读不到文件时即便绕过禁用态直接调用保存入口，也不能以默认值写回。
+    const setDiffReading = vi.fn(async () => ({
+      ok: false,
+      reason: '偏好配置暂时无法读取，Diff 阅读设置未保存。请稍后重试。',
+    }))
+    const view = await renderWorkspace({
+      getDiffReading: async () => ({ ok: false, reason: '偏好配置暂时无法读取，Diff 阅读设置将使用默认值。' }),
+      setDiffReading,
+    })
+    const { dialog, group } = await openSettings(view)
+    expect(within(group).getByLabelText('字号')).toBeDisabled()
+    // 锁定状态下保存入口本身也不会发出请求。
+    expect(setDiffReading).not.toHaveBeenCalled()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('偏好配置暂时无法读取')
   })
 })

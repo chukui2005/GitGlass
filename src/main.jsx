@@ -2412,6 +2412,7 @@ export function App() {
           diffReadingError={diffReading.error}
           onDiffReadingChange={diffReading.update}
           onDiffReadingReset={diffReading.reset}
+          onDiffReadingRetry={diffReading.reload}
           onClose={closeSettings}
         />
       )}

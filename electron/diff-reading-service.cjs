@@ -1,10 +1,17 @@
-const { DEFAULT_DIFF_READING, isPreferencesTooLargeError, parseDiffReadingUpdate } = require('./preferences-store.cjs')
+const {
+  DEFAULT_DIFF_READING,
+  isPreferencesTooLargeError,
+  isPreferencesUnreadableError,
+  parseDiffReadingUpdate,
+} = require('./preferences-store.cjs')
 
 /**
  * @typedef {{ fontSize: 11 | 12 | 13 | 14 | 16, wrap: boolean, tabSize: 2 | 4 | 8 }} DiffReading
  * @typedef {{ diffReading: DiffReading }} DiffReadingSnapshot
  * @typedef {object} PreferencesStoreLike
  * @property {{ diffReading: DiffReading }} value
+ * @property {boolean} [unreadable]
+ * @property {() => { ok: boolean }} [reload]
  * @property {(diffReading: DiffReading) => DiffReading} saveDiffReading
  */
 
@@ -31,8 +38,26 @@ class DiffReadingService {
     }
   }
 
-  /** @returns {{ ok: true } & DiffReadingSnapshot} */
+  /**
+   * Read the saved group. When the preferences file exists but could not be read
+   * at startup, one more read is attempted here: if it now succeeds the real
+   * values come back and the settings surface may save again; if it still fails
+   * the reply is `ok: false` so the renderer keeps showing the defaults without
+   * pretending they are the saved values.
+   *
+   * @returns {{ ok: true } & DiffReadingSnapshot | { ok: false, reason: string, diffReading: DiffReading }}
+   */
   read() {
+    if (this.store.unreadable && typeof this.store.reload === 'function') {
+      this.store.reload()
+    }
+    if (this.store.unreadable) {
+      return {
+        ok: false,
+        reason: '偏好配置暂时无法读取，Diff 阅读设置将使用默认值。',
+        ...this.snapshot(),
+      }
+    }
     return { ok: true, ...this.snapshot() }
   }
 
@@ -40,8 +65,8 @@ class DiffReadingService {
    * Persist a complete diff reading group. Invalid input is rejected before it
    * reaches the disk; a failed write keeps the previous snapshot and is
    * reported as a failure instead of being published as saved. A save that
-   * would push the preferences file past the read limit is refused with its own
-   * reason, because "check the folder's write permission" would be misleading.
+   * would push the preferences file past the read limit, or one attempted while
+   * the existing file is still unreadable, is refused with its own reason.
    *
    * @param {unknown} input
    * @returns {{ ok: true } & DiffReadingSnapshot | { ok: false, reason: string }}
@@ -54,6 +79,9 @@ class DiffReadingService {
     } catch (error) {
       if (isPreferencesTooLargeError(error)) {
         return { ok: false, reason: 'Diff 阅读设置保存后会让偏好配置超过 64 KiB 上限，未保存。' }
+      }
+      if (isPreferencesUnreadableError(error)) {
+        return { ok: false, reason: '偏好配置暂时无法读取，Diff 阅读设置未保存。请稍后重试。' }
       }
       return { ok: false, reason: '无法保存 Diff 阅读设置，请检查用户数据目录的写入权限后重试。' }
     }

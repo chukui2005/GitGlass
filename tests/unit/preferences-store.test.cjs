@@ -9,6 +9,7 @@ const {
   MAX_FILE_BYTES,
   PreferencesStore,
   isPreferencesTooLargeError,
+  isPreferencesUnreadableError,
   normalizeStoredAppearance,
   normalizeStoredDiffReading,
   normalizeStoredEditor,
@@ -601,5 +602,178 @@ describe('preferences.json size limit', () => {
     expect(restarted.editor).toEqual({ kind: 'system', path: '' })
     expect(restarted.diffReading).toEqual({ ...DEFAULT_DIFF_READING })
     expect(restarted.future).toEqual(memoryBefore.future)
+  })
+})
+
+describe('preferences.json unreadable at startup', () => {
+  // 一份完整配置：主题、语言、编辑器、Diff 与更高版本写入的扩展组。
+  const completePreferences = {
+    appearance: { theme: 'dark', accent: 'teal' },
+    language: { locale: 'en-US' },
+    editor: { kind: 'idea', path: '' },
+    diffReading: { fontSize: 14, wrap: true, tabSize: 4 },
+    future: { experimental: true, note: '扩展组' },
+  }
+
+  function writeComplete(directory) {
+    const file = path.join(directory, 'preferences.json')
+    fs.writeFileSync(file, JSON.stringify(completePreferences))
+    return file
+  }
+
+  // Windows 上用独占锁打开文件后读取会得到 EBUSY；EACCES 是另一种常见的
+  // 「文件在，但现在读不到」。两者都必须与「文件不存在」区分开。
+  function failingRead(code) {
+    return vi.spyOn(fs, 'readFileSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error(`${code}: resource busy`), { code })
+    })
+  }
+
+  it('treats a missing file as a normal first start and allows saving', () => {
+    const file = path.join(temporaryDirectory(), 'preferences.json')
+    const store = new PreferencesStore(file)
+    expect(store.unreadable).toBe(false)
+    expect(() => store.saveDiffReading({ fontSize: 16, wrap: true, tabSize: 2 })).not.toThrow()
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).diffReading).toEqual({ fontSize: 16, wrap: true, tabSize: 2 })
+  })
+
+  it('marks an existing but unreadable file and shows the defaults', () => {
+    for (const code of ['EBUSY', 'EACCES']) {
+      const directory = temporaryDirectory()
+      const file = writeComplete(directory)
+      const read = failingRead(code)
+      let store
+      try {
+        store = new PreferencesStore(file)
+      } finally {
+        read.mockRestore()
+      }
+      expect(store.unreadable, code).toBe(true)
+      // 内存里只有默认值，但文件本身没有被碰过。
+      expect(store.value.appearance).toEqual({ ...DEFAULT_APPEARANCE })
+      expect(store.value.diffReading).toEqual({ ...DEFAULT_DIFF_READING })
+      expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(completePreferences)
+    }
+  })
+
+  it('refuses every group while the file stays unreadable and keeps the bytes unchanged', () => {
+    const directory = temporaryDirectory()
+    const file = writeComplete(directory)
+    const read = failingRead('EBUSY')
+    let store
+    try {
+      store = new PreferencesStore(file)
+    } finally {
+      read.mockRestore()
+    }
+    const before = fs.readFileSync(file)
+    const memoryBefore = JSON.parse(JSON.stringify(store.value))
+
+    // 之后的每次提交都会再试一次读取：仍然读不到就必须拒绝，而不是拿默认快照覆盖。
+    // 只让带编码的读取（store 用的就是 'utf8'）失败，测试自己仍能按字节读回文件。
+    const stillBusy = vi.spyOn(fs, 'readFileSync').mockImplementation((target, options) => {
+      if (typeof options === 'string') {
+        throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })
+      }
+      return Buffer.from(before)
+    })
+    try {
+      for (const attempt of [
+        () => store.saveAppearance({ theme: 'light', accent: 'blue' }),
+        () => store.saveLanguage({ locale: 'zh-CN' }),
+        () => store.saveEditor({ kind: 'system', path: '' }),
+        () => store.saveDiffReading({ fontSize: 16, wrap: true, tabSize: 2 }),
+      ]) {
+        let thrown
+        try {
+          attempt()
+        } catch (error) {
+          thrown = error
+        }
+        expect(isPreferencesUnreadableError(thrown)).toBe(true)
+        expect(thrown.message).toContain('无法读取')
+        // 字节与内存快照都没变，也没有留下临时文件。
+        expect(fs.readFileSync(file).equals(before)).toBe(true)
+        expect(store.value).toEqual(memoryBefore)
+        expect(fs.existsSync(`${file}.tmp`)).toBe(false)
+      }
+    } finally {
+      stillBusy.mockRestore()
+    }
+    // 重开（文件仍可读）时，原来的四组与扩展组完好。
+    expect(new PreferencesStore(file).value).toEqual(completePreferences)
+  })
+
+  it('re-reads the real configuration before accepting a save once the file is readable', () => {
+    const directory = temporaryDirectory()
+    const file = writeComplete(directory)
+    const read = failingRead('EBUSY')
+    let store
+    try {
+      store = new PreferencesStore(file)
+    } finally {
+      read.mockRestore()
+    }
+    expect(store.unreadable).toBe(true)
+
+    // 文件恢复可读：只改字号，其余组必须原样保留（包括扩展组）。
+    expect(store.saveDiffReading({ fontSize: 16, wrap: true, tabSize: 4 })).toEqual({
+      fontSize: 16,
+      wrap: true,
+      tabSize: 4,
+    })
+    expect(store.unreadable).toBe(false)
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+    expect(saved).toEqual({
+      ...completePreferences,
+      diffReading: { fontSize: 16, wrap: true, tabSize: 4 },
+    })
+    // 重启后读到的就是这份内容。
+    expect(new PreferencesStore(file).value).toEqual(saved)
+  })
+
+  it('reports the reload outcome so a retry can reopen the controls', () => {
+    const directory = temporaryDirectory()
+    const file = writeComplete(directory)
+    const read = failingRead('EBUSY')
+    let store
+    try {
+      store = new PreferencesStore(file)
+    } finally {
+      read.mockRestore()
+    }
+    expect(store.unreadable).toBe(true)
+    expect(store.reload()).toMatchObject({ ok: true })
+    expect(store.unreadable).toBe(false)
+    expect(store.value).toEqual(completePreferences)
+
+    // 仍然读不到时 reload 返回失败，内存快照保持默认值。
+    const stillBusy = vi.spyOn(fs, 'readFileSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })
+    })
+    try {
+      expect(store.reload()).toMatchObject({ ok: false })
+    } finally {
+      stillBusy.mockRestore()
+    }
+    expect(store.unreadable).toBe(true)
+    expect(store.value.appearance).toEqual({ ...DEFAULT_APPEARANCE })
+  })
+
+  it('keeps the existing fallbacks for a missing group and a single damaged field', () => {
+    // 缺字段 / 单字段异常仍然逐字段回退，与「读不到文件」是两件事。
+    const directory = temporaryDirectory()
+    const file = path.join(directory, 'preferences.json')
+    fs.writeFileSync(file, JSON.stringify({
+      appearance: { theme: 'dark', accent: 'chartreuse' },
+      diffReading: { fontSize: 15, wrap: true, tabSize: 4 },
+      future: { experimental: true },
+    }))
+    const store = new PreferencesStore(file)
+    expect(store.unreadable).toBe(false)
+    expect(store.value.appearance).toEqual({ theme: 'dark', accent: 'blue' })
+    expect(store.value.diffReading).toEqual({ fontSize: 12, wrap: true, tabSize: 4 })
+    expect(store.value.language).toEqual({ ...DEFAULT_LANGUAGE })
+    expect(store.value.future).toEqual({ experimental: true })
   })
 })

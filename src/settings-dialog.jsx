@@ -47,6 +47,7 @@ import { t } from "./i18n.js";
  * @param {string} props.diffReadingError
  * @param {(diffReading: { fontSize: number, wrap: boolean, tabSize: number }) => void} props.onDiffReadingChange
  * @param {() => void} props.onDiffReadingReset
+ * @param {() => void} props.onDiffReadingRetry
  * @param {() => void} props.onClose
  */
 export function SettingsDialog({
@@ -74,6 +75,7 @@ export function SettingsDialog({
   diffReadingError,
   onDiffReadingChange,
   onDiffReadingReset,
+  onDiffReadingRetry,
   onClose,
 }) {
   const ref = useRef(null);
@@ -274,6 +276,11 @@ export function SettingsDialog({
             <p className="settings-hint">
               {t("换行只改变排版；行号、按块或按行操作与复制内容仍按原始代码行处理。")}
             </p>
+            {!diffReadingReady && (
+              <p className="settings-hint" role="status">
+                {t("偏好配置暂时无法读取，Diff 阅读设置已锁定；恢复可读后重新读取再修改。")}
+              </p>
+            )}
             <div className="settings-group-actions">
               <button
                 type="button"
@@ -283,6 +290,16 @@ export function SettingsDialog({
               >
                 {t("恢复 Diff 阅读默认")}
               </button>
+              {!diffReadingReady && (
+                <button
+                  type="button"
+                  className="secondary-action"
+                  onClick={onDiffReadingRetry}
+                  disabled={diffReadingSaving}
+                >
+                  {t("重新读取偏好")}
+                </button>
+              )}
             </div>
           </div>
         </fieldset>

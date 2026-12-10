@@ -18,6 +18,8 @@ function snapshotFrom(value) {
   return { diffReading: diffReadingOr(value?.diffReading) };
 }
 
+const READ_FAILED_MESSAGE = "无法读取 Diff 阅读设置，将使用默认值。";
+
 /**
  * Owns renderer-side diff reading preferences (font size, line wrapping and tab
  * width). The three values only change how an existing diff is laid out: the
@@ -38,51 +40,56 @@ export function useDiffReading(gitglass) {
   // 用 state 会一直读到首次渲染的 false。
   const readyRef = useRef(false);
 
-  useEffect(() => {
-    let disposed = false;
-    // Older Electron test probes and test-only preloads may not expose the new
-    // diff reading methods yet. Degrade to the shipped defaults instead of
-    // crashing the whole workbench.
+  /**
+   * One read from the main process. Returns the outcome without touching state,
+   * so the mount effect, the retry button and the post-failure resync all agree.
+   */
+  const readFromBridge = useCallback(async () => {
     const read = typeof gitglass?.getDiffReading === "function"
       ? gitglass.getDiffReading.bind(gitglass)
       : null;
-    if (!read) {
-      // 老探针 / 老 preload 没有这组通道：没有可覆盖的已保存值，直接按默认值放行。
-      readyRef.current = true;
-      setState((current) => ({ ...current, ready: true }));
-      return () => { disposed = true; };
+    // Older Electron test probes and test-only preloads may not expose the new
+    // diff reading methods yet. Degrade to the shipped defaults; there is no
+    // saved value to protect because the channel does not exist.
+    if (!read) return { ok: true, diffReading: { ...DIFF_READING_DEFAULTS } };
+    try {
+      const value = await read();
+      if (value?.ok && isDiffReading(value?.diffReading)) {
+        return { ok: true, diffReading: diffReadingOr(value.diffReading) };
+      }
+      return {
+        ok: false,
+        reason: typeof value?.reason === "string" && value.reason ? value.reason : READ_FAILED_MESSAGE,
+        diffReading: diffReadingOr(value?.diffReading),
+      };
+    } catch {
+      return { ok: false, reason: READ_FAILED_MESSAGE };
     }
-    const readRequest = requestRef.current;
-    Promise.resolve(read()).then((value) => {
-      if (disposed || savingRef.current || requestRef.current !== readRequest) return;
-      if (!value?.ok) {
-        // 主进程明确返回失败：照默认值显示，但不把默认值当作已保存值。
-        readyRef.current = false;
-        setState((current) => ({
-          ...current,
-          ready: false,
-          readFailed: true,
-          error: "无法读取 Diff 阅读设置，将使用默认值。",
-        }));
+  }, [gitglass]);
+
+  useEffect(() => {
+    let disposed = false;
+    readFromBridge().then((result) => {
+      if (disposed) return;
+      if (result.ok) {
+        const snapshot = { diffReading: { ...result.diffReading } };
+        savedRef.current = snapshot;
+        readyRef.current = true;
+        setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
         return;
       }
-      const snapshot = snapshotFrom(value);
-      savedRef.current = snapshot;
-      readyRef.current = true;
-      setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
-    }).catch(() => {
-      if (!disposed && !savingRef.current && requestRef.current === readRequest) {
-        readyRef.current = false;
-        setState((current) => ({
-          ...current,
-          ready: false,
-          readFailed: true,
-          error: "无法读取 Diff 阅读设置，将使用默认值。",
-        }));
-      }
+      readyRef.current = false;
+      setState((current) => ({
+        ...current,
+        // 读不到真实配置时仍按默认值显示 Diff，但设置控件保持锁定。
+        diffReading: result.diffReading ? { ...result.diffReading } : current.diffReading,
+        ready: false,
+        readFailed: true,
+        error: result.reason,
+      }));
     });
     return () => { disposed = true; };
-  }, [gitglass]);
+  }, [readFromBridge]);
 
   // The diff surface reads these three root values in `src/styles.css`. Writing
   // them on the document root applies the change to every diff at once (the
@@ -95,10 +102,37 @@ export function useDiffReading(gitglass) {
     root.dataset.diffWrap = state.diffReading.wrap ? "true" : "false";
   }, [state.diffReading.fontSize, state.diffReading.tabSize, state.diffReading.wrap]);
 
+  /**
+   * Retry after a failed first read (for example the preferences file was
+   * locked by another process). A success restores the real saved values and
+   * opens the controls again.
+   */
+  const reload = useCallback(async () => {
+    if (savingRef.current) return { ok: false };
+    const request = ++requestRef.current;
+    const result = await readFromBridge();
+    if (request !== requestRef.current) return { ok: false };
+    if (result.ok) {
+      const snapshot = { diffReading: { ...result.diffReading } };
+      savedRef.current = snapshot;
+      readyRef.current = true;
+      setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
+      return { ok: true };
+    }
+    readyRef.current = false;
+    setState((current) => ({
+      ...current,
+      ready: false,
+      readFailed: true,
+      error: result.reason,
+    }));
+    return { ok: false };
+  }, [readFromBridge]);
+
   const update = useCallback(async (next) => {
     if (!isDiffReading(next) || savingRef.current) return { ok: false };
     // 首次读取还没成功时不能写：渲染层手里只有默认值，写回去会把用户已保存的
-    // 换行与 Tab 宽度一起覆盖掉。读取失败同样保持锁定，直到用户重新打开设置。
+    // 换行与 Tab 宽度一起覆盖掉。读取失败同样保持锁定，直到重新读取成功。
     if (!readyRef.current) return { ok: false };
     if (typeof gitglass?.setDiffReading !== "function") {
       setState((current) => ({
@@ -122,12 +156,29 @@ export function useDiffReading(gitglass) {
       if (result?.ok && isDiffReading(result.diffReading)) {
         const snapshot = snapshotFrom(result);
         savedRef.current = snapshot;
-        setState({ ...snapshot, ready: true, saving: false, error: "" });
+        readyRef.current = true;
+        setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
         return { ok: true };
       }
+      // 保存被拒可能是原配置暂时读不到：重新读一次，保持/恢复锁定状态。
+      const resync = await readFromBridge();
+      if (request !== requestRef.current) return { ok: false };
+      if (!resync.ok) {
+        readyRef.current = false;
+        setState((current) => ({
+          ...current,
+          ready: false,
+          readFailed: true,
+          saving: false,
+          error: resync.reason,
+        }));
+        return { ok: false };
+      }
+      readyRef.current = true;
       setState({
         ...previous,
         ready: true,
+        readFailed: false,
         saving: false,
         error: result?.reason || "无法保存 Diff 阅读设置，请稍后重试。",
       });
@@ -145,7 +196,7 @@ export function useDiffReading(gitglass) {
     } finally {
       if (request === requestRef.current) savingRef.current = false;
     }
-  }, [gitglass]);
+  }, [gitglass, readFromBridge]);
 
   const reset = useCallback(() => update(DIFF_READING_DEFAULTS), [update]);
 
@@ -157,5 +208,6 @@ export function useDiffReading(gitglass) {
     error: state.error,
     update,
     reset,
+    reload,
   };
 }
