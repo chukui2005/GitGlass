@@ -44,6 +44,18 @@ describe('rebase notices', () => {
     expect(banner.text).toContain('git rebase --abort')
   })
 
+  it('separates a git am conflict from a rebase in the status banner', () => {
+    // `git am` 与 `git rebase --apply` 共用 rebase-apply，但恢复命令不同。
+    const am = operationInProgressNotice('am')
+    expect(am.type).toBe('error')
+    expect(am.text).toContain('git am --continue')
+    expect(am.text).toContain('git am --skip')
+    expect(am.text).toContain('git am --abort')
+    expect(am.text).not.toContain('git rebase')
+    // 普通变基仍然只说 rebase 命令。
+    expect(operationInProgressNotice('rebase').text).not.toContain('git am')
+  })
+
   it('keeps a local rejection and an unconfirmed result distinguishable', () => {
     const rejected = rebaseNotice({ execution: { rejected: true, userMessage: '这份预览已过期，请重新预览后再执行。' } })
     expect(rejected.text).toContain('本地校验拒绝，未执行 Git 命令。')

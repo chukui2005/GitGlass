@@ -47,6 +47,24 @@ describe('interactive rebase plan model', () => {
     expect(toggleRebaseFixup(order(), 9)).toBeNull()
   })
 
+  it('refuses a move that would put a fixup in the first position', () => {
+    // [pick A, fixup B, pick C]：把 A 下移会让 fixup B 排到第一位，它就没有可合入的提交。
+    const withFixup = [
+      { commit: A, action: 'pick' },
+      { commit: B, action: 'fixup' },
+      { commit: C, action: 'pick' },
+    ]
+    expect(moveRebaseEntry(withFixup, 0, 1)).toBeNull()
+    // 同一个数组的其他合法移动仍然可以。
+    expect(moveRebaseEntry(withFixup, 2, -1)).toEqual([
+      { commit: A, action: 'pick' },
+      { commit: C, action: 'pick' },
+      { commit: B, action: 'fixup' },
+    ])
+    // 没有 fixup 时，下移第一条仍然合法。
+    expect(moveRebaseEntry(order(), 0, 1)?.[0]).toEqual({ commit: B, action: 'pick' })
+  })
+
   it('recognises a plan that changes nothing', () => {
     const natural = order()
     expect(rebasePlanChanged(order(), natural)).toBe(false)
@@ -72,6 +90,41 @@ describe('interactive rebase plan model', () => {
         }),
       ).toContain('refs/remotes/origin/main')
       expect(t('确认改写')).toBe('Rewrite commits')
+    } finally {
+      setActiveLanguage('zh-CN')
+    }
+  })
+
+  it('renders structured path protection reasons in English and keeps paths verbatim', () => {
+    try {
+      setActiveLanguage('en-US')
+      const collision = rebaseReasonText({
+        reasonCode: 'ignored-path-collision',
+        reasonParams: { paths: ['old.txt', 'dest/new.txt'] },
+      })
+      expect(collision).toBe(
+        'The rebase would overwrite or delete ignored local files or symbolic links: old.txt、dest/new.txt. GitGlass will not touch them; back them up or remove them first.',
+      )
+      // 路径逐字保留：中文路径、空格与点号都不翻译。
+      expect(rebaseReasonText({ reasonCode: 'ignored-path-collision', reasonParams: { paths: ['文档/说明 文档.md'] } })).toContain(
+        '文档/说明 文档.md',
+      )
+      // 读不到路径的权限问题走同一套「外层翻译、路径原样」约定。
+      const unreadable = rebaseReasonText({
+        reasonCode: 'ignored-path-unreadable',
+        reasonParams: {
+          issues: [
+            { cause: 'symlink-parent', path: 'dir with space/file.txt', ancestor: 'dir with space' },
+            { cause: 'not-directory', path: 'blocker/child.txt', ancestor: 'blocker' },
+            { cause: 'unreadable', path: 'locked/file.txt', code: 'EACCES' },
+          ],
+        },
+      })
+      expect(unreadable).toContain('dir with space/file.txt')
+      expect(unreadable).toContain('blocker/child.txt')
+      expect(unreadable).toContain('locked/file.txt')
+      expect(unreadable).toContain('EACCES')
+      expect(unreadable).not.toMatch(/[\u3400-\u9fff]/)
     } finally {
       setActiveLanguage('zh-CN')
     }

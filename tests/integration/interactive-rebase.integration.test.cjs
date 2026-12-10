@@ -8,6 +8,7 @@ const {
   InteractiveRebaseService,
   REBASE_INTENT,
   PREVIEW_EXPIRED,
+  BISECT_BLOCK_REASON,
   MAX_REBASE_COMMITS,
 } = require('../../electron/interactive-rebase-service.cjs')
 
@@ -46,8 +47,9 @@ const write = (root, relative, content) => {
   fs.writeFileSync(target, content, 'utf8')
 }
 // 提交顺序、说明与文件内容都从真实仓库读取，避免测试自己编造预期。
-const subjects = async (cwd, range) => (await git(cwd, ['log', '--reverse', '--format=%s', range])).split('\n').filter(Boolean)
-const hashes = async (cwd, range) => (await git(cwd, ['log', '--reverse', '--format=%H', range])).split('\n').filter(Boolean)
+// `--no-show-signature` 与产品读取一致：`log.showSignature=true` 会插入 “No signature” 行。
+const subjects = async (cwd, range) => (await git(cwd, ['log', '--no-show-signature', '--reverse', '--format=%s', range])).split('\n').filter(Boolean)
+const hashes = async (cwd, range) => (await git(cwd, ['log', '--no-show-signature', '--reverse', '--format=%H', range])).split('\n').filter(Boolean)
 
 async function initRepo(root, name = 'work') {
   const work = path.join(root, name)
@@ -104,8 +106,8 @@ describe('v0.6.13 interactive rebase plans (real Git)', () => {
     const prepared = await rebase.prepareRebase({ base })
     expect(prepared.ok, prepared.reason).toBe(true)
     expect(prepared.blocked).toBe(false)
-    expect(prepared.plan).toMatchObject({ intent: REBASE_INTENT, argv: ['rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', base], cwd: work })
-    expect(prepared.plan.displayCommand).toBe(`git rebase --interactive --no-autostash --no-autosquash -- ${base}`)
+    expect(prepared.plan).toMatchObject({ intent: REBASE_INTENT, argv: ['rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', base, 'main'], cwd: work })
+    expect(prepared.plan.displayCommand).toBe(`git rebase --interactive --no-autostash --no-autosquash -- ${base} main`)
     const preview = prepared.preview
     expect(preview).toEqual({
       base,
@@ -178,7 +180,7 @@ describe('v0.6.13 interactive rebase plans (real Git)', () => {
     expect(await status(work)).toBe('')
     const executions = executedRebases(commands)
     expect(executions).toHaveLength(1)
-    expect(executions[0].argv).toEqual(['git', 'rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', base])
+    expect(executions[0].argv).toEqual(['git', 'rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', base, 'main'])
     expect(executions[0].exitCode).toBe(0)
   })
 
@@ -507,7 +509,7 @@ describe('v0.6.13 interactive rebase plans (real Git)', () => {
     })
     expect(prepared.ok).toBe(false)
     expect(prepared.blocked).toBe(true)
-    expect(prepared.reason).toContain('变基会覆盖被忽略的本地文件或符号链接：notes.txt')
+    expect(prepared.reason).toContain('变基会覆盖或删除被忽略的本地文件或符号链接：notes.txt')
     expect(read(work, 'notes.txt')).toBe('user content\n')
     expect(executedRebases(commands)).toHaveLength(0)
   })
@@ -558,5 +560,467 @@ describe('v0.6.13 interactive rebase plans (real Git)', () => {
     expect(badAction.ok).toBe(false)
     expect(badAction.reason).toBe('改写计划里只支持「保留」与「fixup」两种操作。')
     expect(MAX_REBASE_COMMITS).toBe(200)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 回归：被忽略的本地文件在改名与目录改名下也必须受保护。
+// 变基会像 checkout 一样写回基点、删除旧路径；重排之后 Git 的目录改名映射与冲突路径
+// 还可能落在范围 diff 之外，只有按真实写入路径检查才拦得住。
+// ---------------------------------------------------------------------------
+describe('interactive rebase write-path protection (real Git)', () => {
+  // 被忽略的本地文件 + 索引 + 分支引用三样都要原样保留，才算「没有动仓库」。
+  async function snapshotRepository(work, files, branches = ['main']) {
+    const refs = {}
+    for (const branch of branches) refs[branch] = await rev(work, `refs/heads/${branch}`)
+    const contents = {}
+    for (const file of files) contents[file] = fs.existsSync(path.join(work, file)) ? read(work, file) : null
+    return {
+      refs,
+      contents,
+      index: trim(await git(work, ['ls-files', '-s'])),
+      status: await status(work),
+      head: await rev(work),
+    }
+  }
+
+  it('blocks a rename that would delete an ignored local file at the old path', async () => {
+    const work = await initRepo(tempWorkspace())
+    // 基点跟踪 old.txt，后续提交把它改名为 new.txt。
+    write(work, 'old.txt', 'tracked\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    await git(work, ['mv', 'old.txt', 'new.txt'])
+    await git(work, ['commit', '-q', '-m', 'feat: rename old to new'])
+    const renamed = await rev(work)
+    // 工作区里另有一个被忽略的 old.txt：第一次检出基点会覆盖/删除它。
+    write(work, '.gitignore', 'old.txt\n')
+    await git(work, ['add', '.gitignore'])
+    await git(work, ['commit', '-q', '-m', 'chore: ignore old.txt'])
+    write(work, 'old.txt', 'LOCAL')
+    expect(await status(work)).toBe('')
+    const { rebase, commands } = serviceFor(work)
+    const before = await snapshotRepository(work, ['old.txt', 'new.txt'])
+
+    const prepared = await rebase.prepareRebase({ base })
+    expect(prepared.ok).toBe(false)
+    expect(prepared.blocked).toBe(true)
+    expect(prepared.reason).toContain('变基会覆盖或删除被忽略的本地文件或符号链接')
+    expect(prepared.reason).toContain('old.txt')
+    expect(prepared.reasonCode).toBe('ignored-path-collision')
+    expect(prepared.reasonParams).toEqual({ paths: ['old.txt'] })
+    // 预览没有动任何东西，也没有启动 Git 写入。
+    expect(await snapshotRepository(work, ['old.txt', 'new.txt'])).toEqual(before)
+    expect(executedRebases(commands)).toHaveLength(0)
+
+    // 把改名提交排到最前、忽略提交排到最后同样被拒（预览阶段已经拦下）。
+    const again = await rebase.prepareRebase({
+      base,
+      order: [
+        { commit: renamed, action: 'pick' },
+        { commit: (await rev(work)), action: 'pick' },
+      ],
+    })
+    expect(again.ok).toBe(false)
+    expect(again.reasonCode).toBe('ignored-path-collision')
+    expect(read(work, 'old.txt')).toBe('LOCAL')
+    expect(executedRebases(commands)).toHaveLength(0)
+  })
+
+  it('blocks a directory rename that would write an ignored file outside the range diff', async () => {
+    const work = await initRepo(tempWorkspace())
+    // 基点：src/a.txt。第一条提交新增 src/new.txt，第二条把 src/a.txt 移到 dest/a.txt。
+    write(work, 'src/a.txt', 'a\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    write(work, 'src/new.txt', 'ADDED\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'feat: add src/new'])
+    const added = await rev(work)
+    // 目录移动用真实文件系统操作 + `git add -A`：`git mv` 需要目标目录已存在。
+    fs.mkdirSync(path.join(work, 'dest'), { recursive: true })
+    fs.renameSync(path.join(work, 'src', 'a.txt'), path.join(work, 'dest', 'a.txt'))
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'feat: move src/a to dest/a'])
+    const moved = await rev(work)
+    // dest/new.txt 被忽略：把目录移动排在新增之前时，Git 会把新增映射到 dest/new.txt。
+    write(work, '.gitignore', 'dest/new.txt\n')
+    await git(work, ['add', '.gitignore'])
+    await git(work, ['commit', '-q', '-m', 'chore: ignore dest/new.txt'])
+    const ignoreCommit = await rev(work)
+    fs.mkdirSync(path.join(work, 'dest'), { recursive: true })
+    write(work, 'dest/new.txt', 'LOCAL')
+    expect(await status(work)).toBe('')
+    const { rebase, commands } = serviceFor(work)
+    const files = ['dest/new.txt', 'dest/a.txt', 'src/new.txt', 'src/a.txt']
+    const before = await snapshotRepository(work, files)
+
+    const prepared = await rebase.prepareRebase({
+      base,
+      order: [
+        { commit: moved, action: 'pick' },
+        { commit: added, action: 'pick' },
+        { commit: ignoreCommit, action: 'pick' },
+      ],
+    })
+    expect(prepared.ok).toBe(false)
+    expect(prepared.blocked).toBe(true)
+    expect(prepared.reasonCode).toBe('ignored-path-collision')
+    // 真正会被写的是重排后的 dest/new.txt，不是范围 diff 里的 src/new.txt。
+    expect(prepared.reasonParams.paths).toContain('dest/new.txt')
+    expect(await snapshotRepository(work, files)).toEqual(before)
+    expect(executedRebases(commands)).toHaveLength(0)
+
+    // 原始顺序（新增在前、移动在后）不会写到 dest/new.txt，允许预览。
+    const natural = await rebase.prepareRebase({ base })
+    expect(natural.ok, natural.reason).toBe(true)
+    expect(natural.preview.noop).toBe(true)
+  })
+
+  it('re-checks ignored files created after the preview and refuses to run Git', async () => {
+    const work = await initRepo(tempWorkspace())
+    write(work, '.gitignore', 'notes.txt\n')
+    write(work, 'a.txt', 'base\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    // 范围内的提交会碰到 notes.txt（先强制加入，再取消跟踪），但预览时工作区里没有它。
+    write(work, 'notes.txt', 'tracked\n')
+    await git(work, ['add', '-f', 'notes.txt'])
+    await git(work, ['commit', '-q', '-m', 'feat: add notes'])
+    const added = await rev(work)
+    write(work, 'b.txt', 'later\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'feat: later'])
+    const later = await rev(work)
+    await git(work, ['rm', '-q', '--cached', 'notes.txt'])
+    await git(work, ['commit', '-q', '-m', 'chore: untrack notes'])
+    const untracked = await rev(work)
+    // 预览时磁盘上不能有这个被忽略的文件，否则预览阶段就会被拦下，测不到「预览之后才出现」。
+    fs.rmSync(path.join(work, 'notes.txt'), { force: true })
+    expect(await status(work)).toBe('')
+    const { rebase, commands } = serviceFor(work)
+    const order = [
+      { commit: untracked, action: 'pick' },
+      { commit: added, action: 'pick' },
+      { commit: later, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    // 预览之后才创建被忽略的本地文件：执行前复核必须拦下。
+    write(work, 'notes.txt', 'LOCAL')
+    const before = await snapshotRepository(work, ['notes.txt', 'a.txt', 'b.txt'])
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.ok).toBe(false)
+    expect(executed.blocked).toBe(true)
+    expect(executed.reasonCode).toBe('ignored-path-collision')
+    expect(executed.reason).toContain('notes.txt')
+    expect(executed.execution).toBeNull()
+    expect(executed.record?.rejected).toBe(true)
+    expect(executed.record?.displayCommand).toBe('本地校验拒绝，未执行 Git 命令')
+    expect(await snapshotRepository(work, ['notes.txt', 'a.txt', 'b.txt'])).toEqual(before)
+    expect(executedRebases(commands)).toHaveLength(0)
+  })
+
+  it('keeps the normal reorder and fixup paths working', async () => {
+    const { work, base, first, second, third, rebase } = await setupLinear()
+    const prepared = await rebase.prepareRebase({
+      base,
+      order: [
+        { commit: third, action: 'pick' },
+        { commit: first, action: 'pick' },
+        { commit: second, action: 'pick' },
+      ],
+    })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const executed = await rebase.executeRebase(
+      {
+        base,
+        order: [
+          { commit: third, action: 'pick' },
+          { commit: first, action: 'pick' },
+          { commit: second, action: 'pick' },
+        ],
+      },
+      prepared.plan.operationId,
+    )
+    expect(executed.ok, executed.reason).toBe(true)
+    expect(await subjects(work, `${base}..HEAD`)).toEqual(['feat: three', 'feat: one', 'feat: two'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 回归：改写错分支。main 与 side 指向同一个 HEAD 时，预览 main、执行时 HEAD 已被
+// 切到 side——必须拒绝，并且两个分支引用、索引与工作区都不能被改写。
+// ---------------------------------------------------------------------------
+describe('interactive rebase branch pinning (real Git)', () => {
+  async function setupTwoBranches() {
+    const work = await initRepo(tempWorkspace())
+    write(work, 'a.txt', 'base\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    write(work, 'a.txt', 'one\n')
+    await git(work, ['commit', '-q', '-am', 'feat: one'])
+    const first = await rev(work)
+    write(work, 'b.txt', 'two\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'feat: two'])
+    const second = await rev(work)
+    await git(work, ['branch', 'side'])
+    return { work, base, first, second, head: second, ...serviceFor(work) }
+  }
+
+  it('refuses when the branch is switched during the last check before writing', async () => {
+    const { work, base, first, second, rebase, commands } = await setupTwoBranches()
+    const order = [
+      { commit: second, action: 'pick' },
+      { commit: first, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    expect(prepared.preview.branch).toBe('main')
+    // 计划的 argv 明确指向预览时的分支。
+    expect(prepared.plan.argv).toEqual(['rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', base, 'main'])
+
+    const before = {
+      main: await rev(work, 'refs/heads/main'),
+      side: await rev(work, 'refs/heads/side'),
+      index: trim(await git(work, ['ls-files', '-s'])),
+      status: await status(work),
+    }
+    // 在「写入前最后一次校验」期间由外部切到 side：两边 HEAD 相同，工作区与索引不变。
+    const originalRun = rebase.run.bind(rebase)
+    let switched = false
+    rebase.run = async (argv, intent, ...rest) => {
+      if (!switched && intent === 'Verify rebase branch before writing') {
+        switched = true
+        await git(work, ['switch', '-q', 'side'])
+      }
+      return originalRun(argv, intent, ...rest)
+    }
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    rebase.run = originalRun
+    expect(switched).toBe(true)
+    expect(executed.ok).toBe(false)
+    expect(executed.blocked).toBe(true)
+    expect(executed.reason).toBe('写入前检测到当前分支已经切换，已取消这次变基；仓库未改动。请重新预览。')
+    expect(executed.execution).toBeNull()
+    expect(executed.record?.rejected).toBe(true)
+    // 两个分支引用、索引与工作区都没有被变基改写。
+    expect(await rev(work, 'refs/heads/main')).toBe(before.main)
+    expect(await rev(work, 'refs/heads/side')).toBe(before.side)
+    expect(trim(await git(work, ['ls-files', '-s']))).toBe(before.index)
+    expect(await status(work)).toBe(before.status)
+    expect(executedRebases(commands)).toHaveLength(0)
+    await git(work, ['switch', '-q', 'main'])
+  })
+
+  it('rewrites only the previewed branch and leaves the other branch untouched', async () => {
+    const { work, base, first, second, rebase } = await setupTwoBranches()
+    const sideBefore = await rev(work, 'refs/heads/side')
+    const order = [
+      { commit: second, action: 'pick' },
+      { commit: first, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.ok, executed.reason).toBe(true)
+    expect(executed.outcome).toBe('rebased')
+    expect(await subjects(work, `${base}..main`)).toEqual(['feat: two', 'feat: one'])
+    expect(await rev(work, 'refs/heads/side')).toBe(sideBefore)
+    expect(await rev(work, 'refs/heads/main')).toBe(executed.head)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 回归：结构化读取与恢复指引。
+// ---------------------------------------------------------------------------
+describe('interactive rebase structured reads and recovery hints (real Git)', () => {
+  const sshKeygen = (() => {
+    try {
+      const which = require('node:child_process').execFileSync(process.platform === 'win32' ? 'where' : 'which', ['ssh-keygen'], { encoding: 'utf8', windowsHide: true })
+      return which.split(/\r?\n/).filter(Boolean)[0] || ''
+    } catch {
+      return ''
+    }
+  })()
+
+  it.skipIf(!sshKeygen)('parses the range with SSH-signed commits and log.showSignature=true', async () => {
+    const work = await initRepo(tempWorkspace())
+    const keyDir = path.join(path.dirname(work), 'keys')
+    fs.mkdirSync(keyDir, { recursive: true })
+    const key = path.join(keyDir, 'id_ed25519')
+    // `-N ''` 是空口令。传成 `'""'` 会让口令变成两个引号字符，签名时 Git 会等待输入。
+    require('node:child_process').execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key], { encoding: 'utf8', windowsHide: true, stdio: 'ignore' })
+    await git(work, ['config', 'gpg.format', 'ssh'])
+    await git(work, ['config', 'user.signingkey', `${key}.pub`])
+    await git(work, ['config', 'commit.gpgsign', 'true'])
+    // 签名验证会往 `git log` 里插行，除非读取时显式关闭。
+    await git(work, ['config', 'log.showSignature', 'true'])
+    write(work, 'a.txt', 'base\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    write(work, 'a.txt', 'one\n')
+    await git(work, ['commit', '-q', '-am', 'feat: one'])
+    const first = await rev(work)
+    write(work, 'b.txt', 'two\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'feat: two'])
+    const second = await rev(work)
+    // 确认这确实是签名提交（提交对象里有 gpgsig 头），否则这个回归没有意义。
+    expect(await git(work, ['cat-file', 'commit', second])).toContain('gpgsig')
+    const { rebase } = serviceFor(work)
+    const order = [
+      { commit: second, action: 'pick' },
+      { commit: first, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    expect(prepared.preview.commits.map((entry) => entry.commit)).toEqual([second, first])
+    expect(prepared.preview.commits.map((entry) => entry.subject)).toEqual(['feat: two', 'feat: one'])
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.ok, executed.reason).toBe(true)
+    expect(await subjects(work, `${base}..HEAD`)).toEqual(['feat: two', 'feat: one'])
+  }, 60_000)
+
+  it('blocks an interactive rebase while git bisect --no-checkout is running', async () => {
+    const { work, base, rebase, commands } = await setupLinear()
+    await git(work, ['bisect', 'start', '--no-checkout'])
+    await git(work, ['bisect', 'bad', 'HEAD'])
+    await git(work, ['bisect', 'good', 'HEAD~2'])
+    // --no-checkout 保留干净工作区与命名分支，因此只有 BISECT_LOG 能说明它在进行。
+    expect(await status(work)).toBe('')
+    expect(await git(work, ['branch', '--show-current'])).toBe('main\n')
+    const state = await rebase.repository.state()
+    expect(state.operation).toBe(null)
+    const prepared = await rebase.prepareRebase({ base })
+    expect(prepared.ok).toBe(false)
+    expect(prepared.blocked).toBe(true)
+    expect(prepared.reason).toBe(BISECT_BLOCK_REASON)
+    expect(executedRebases(commands)).toHaveLength(0)
+    await git(work, ['bisect', 'reset'])
+    expect((await rebase.repository.state()).operation).toBe(null)
+    // 二分结束后恢复正常预览。
+    expect((await rebase.prepareRebase({ base })).ok).toBe(true)
+  })
+
+  it('distinguishes a git am conflict from a rebase and names the git am commands', async () => {
+    const work = await initRepo(tempWorkspace())
+    write(work, 'a.txt', 'line1\nline2\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    // 在另一个克隆里改同一行并导出补丁。
+    const parent = path.dirname(work)
+    const patchDir = path.join(parent, 'patches')
+    const other = path.join(parent, 'other')
+    await git(parent, ['clone', '-q', work, other])
+    await git(other, ['config', 'user.name', 'Patch Author'])
+    await git(other, ['config', 'user.email', 'patch@test.local'])
+    write(other, 'a.txt', 'changed\nline2\n')
+    await git(other, ['commit', '-q', '-am', 'feat: change line1'])
+    await git(other, ['format-patch', '-1', '-o', patchDir])
+    const patch = fs.readdirSync(patchDir).filter((name) => name.endsWith('.patch'))[0]
+    // 本地也改同一行，让 `git am -3` 产生真实冲突。
+    write(work, 'a.txt', 'local\nline2\n')
+    await git(work, ['commit', '-q', '-am', 'feat: local change'])
+    const am = await runGit(work, ['am', '-3', path.join(patchDir, patch)])
+    expect(am.ok).toBe(false)
+    expect(exists(work, '.git/rebase-apply/applying')).toBe(true)
+    const { rebase, repository, merge, commands } = serviceFor(work)
+    const state = await repository.state()
+    expect(state.operation).toBe('am')
+    const conflicts = await merge.conflicts()
+    expect(conflicts.operation).toBe('am')
+    const prepared = await rebase.prepareRebase({ base })
+    expect(prepared.ok).toBe(false)
+    expect(prepared.reason).toBe('仓库正在进行 git am 应用补丁。请先在终端运行 git am --continue 继续，或运行 git am --abort 放弃后再变基。')
+    expect(executedRebases(commands)).toHaveLength(0)
+    await git(work, ['am', '--abort'])
+    expect((await repository.state()).operation).toBe(null)
+  })
+
+  it('keeps reporting a plain rebase conflict as a rebase, not as git am', async () => {
+    const work = await initRepo(tempWorkspace())
+    write(work, 'a.txt', 'line1\nline2\nline3\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    write(work, 'a.txt', 'first\nline2\nline3\n')
+    await git(work, ['commit', '-q', '-am', 'feat: first'])
+    const first = await rev(work)
+    write(work, 'a.txt', 'second\nline2\nline3\n')
+    await git(work, ['commit', '-q', '-am', 'feat: second'])
+    const second = await rev(work)
+    const { rebase, repository } = serviceFor(work)
+    const order = [
+      { commit: second, action: 'pick' },
+      { commit: first, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.outcome).toBe('conflict')
+    expect((await repository.state()).operation).toBe('rebase')
+    expect(exists(work, '.git/rebase-merge')).toBe(true)
+    expect(exists(work, '.git/rebase-apply')).toBe(false)
+    await git(work, ['rebase', '--abort'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 回归：执行契约。完整 order 必填；缺失、过期或已消费的 operationId 都按本地拒绝
+// 写入账本，并且一次预览只能执行一次。
+// ---------------------------------------------------------------------------
+describe('interactive rebase execute contract (real Git)', () => {
+  it('refuses an execute without the full order and records the rejection', async () => {
+    const { work, base, first, second, third, rebase, commands } = await setupLinear()
+    const order = [
+      { commit: third, action: 'pick' },
+      { commit: first, action: 'pick' },
+      { commit: second, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    const before = await rev(work)
+    const executed = await rebase.executeRebase({ base }, prepared.plan.operationId)
+    expect(executed.ok).toBe(false)
+    expect(executed.blocked).toBe(true)
+    expect(executed.reason).toBe('执行变基必须带上预览时的完整顺序，请重新预览后再执行。')
+    expect(executed.execution).toBeNull()
+    const rejection = userRecords(commands).find((record) => record.rejected)
+    expect(rejection?.displayCommand).toBe('本地校验拒绝，未执行 Git 命令')
+    expect(rejection?.userMessage).toBe('执行变基必须带上预览时的完整顺序，请重新预览后再执行。')
+    expect(await rev(work)).toBe(before)
+    expect(executedRebases(commands)).toHaveLength(0)
+  })
+
+  it('records a rejection for a missing or already consumed operationId', async () => {
+    const { work, base, first, second, third, rebase, commands } = await setupLinear()
+    const order = [
+      { commit: third, action: 'pick' },
+      { commit: first, action: 'pick' },
+      { commit: second, action: 'pick' },
+    ]
+    const missing = await rebase.executeRebase({ base, order }, 'no-such-operation')
+    expect(missing.ok).toBe(false)
+    expect(missing.reason).toBe(PREVIEW_EXPIRED)
+    expect(missing.record?.rejected).toBe(true)
+    expect(userRecords(commands).filter((record) => record.rejected)).toHaveLength(1)
+
+    const prepared = await rebase.prepareRebase({ base, order })
+    const firstRun = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(firstRun.ok, firstRun.reason).toBe(true)
+    const headAfter = await rev(work)
+    // 第二次使用同一个 operationId：一次性校验仍然生效，并且记进账本。
+    const secondRun = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(secondRun.ok).toBe(false)
+    expect(secondRun.reason).toBe(PREVIEW_EXPIRED)
+    expect(secondRun.record?.rejected).toBe(true)
+    expect(userRecords(commands).filter((record) => record.rejected)).toHaveLength(2)
+    expect(await rev(work)).toBe(headAfter)
+    expect(executedRebases(commands)).toHaveLength(1)
   })
 })

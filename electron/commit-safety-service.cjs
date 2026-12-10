@@ -150,8 +150,10 @@ class CommitSafetyService {
     // 提交标题是首行，作者名与 ISO 时间都不含换行；用换行分隔比自定义分隔符
     // 更不容易被提交说明里的控制字符干扰。读取结果沿用 GitCommandService 的
     // 凭据脱敏：与历史列表、提交详情保持同一套展示边界。
+    // `--no-show-signature` 与历史读取一致：`log.showSignature=true` 会在结构化输出
+    // 前插入 “Good signature” 行，让这里的字段全部错位。
     const record = await this.run(
-      ['show', '-s', '--format=%H%n%P%n%an%n%aI%n%s', resolvedCommit],
+      ['show', '-s', '--no-show-signature', '--format=%H%n%P%n%an%n%aI%n%s', resolvedCommit],
       `Read ${this.intentName} target commit metadata`,
       'background',
       undefined,

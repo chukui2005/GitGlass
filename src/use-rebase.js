@@ -77,7 +77,12 @@ export function useRebase({
 
   /**
    * 用当前任务里的基点与顺序重新生成计划。
-   * @param {{ base: string, order?: Array<{ commit: string, action: string }> } | null} [current]
+   *
+   * 主进程拒绝一次**调整**时，上一份有效草稿必须保留：面板继续显示上次校验过的顺序与
+   * 计划，只把这次被拒的原因放在计划面里，用户可以接着编辑。只有初次预览失败才进入
+   * 「被阻止」视图。
+   *
+   * @param {{ base: string, order?: Array<{ commit: string, action: string }>, initial?: boolean } | null} [current]
    */
   async function prepareRebase(current = null) {
     const base = current?.base || task?.base;
@@ -93,25 +98,39 @@ export function useRebase({
       if (token !== sequence.current) return;
       setTask((previous) => {
         if (!previous || previous.base !== base) return previous;
+        if (!result?.ok) {
+          const rejection = {
+            reason: result?.reason || PREPARE_ERROR,
+            reasonCode: result?.reasonCode || "",
+            reasonParams: result?.reasonParams || null,
+          };
+          // 还没有有效草稿（初次预览被阻止）：这就是「被阻止」视图的原因。
+          if (!previous.preview || !previous.plan) {
+            return { ...previous, blocked: true, adjustment: null, reason: rejection.reason, reasonCode: rejection.reasonCode, reasonParams: rejection.reasonParams };
+          }
+          // 已有有效草稿：保留它，只记录这次调整被拒，用户可以接着编辑。
+          return { ...previous, adjustment: rejection };
+        }
         return {
           ...previous,
-          plan: result?.plan || null,
-          blocked: !result?.ok,
-          reason: result?.ok ? "" : result?.reason || PREPARE_ERROR,
-          reasonCode: result?.ok ? "" : result?.reasonCode || "",
-          reasonParams: result?.ok ? null : result?.reasonParams || null,
-          preview: result?.ok ? result.preview || null : null,
+          adjustment: null,
+          plan: result.plan || null,
+          blocked: false,
+          reason: "",
+          reasonCode: "",
+          reasonParams: null,
+          preview: result.preview || null,
           // 主进程返回的顺序才是权威顺序（它可能修正了无效请求）。
-          order: result?.ok && Array.isArray(result.preview?.commits)
+          order: Array.isArray(result.preview?.commits)
             ? result.preview.commits.map((entry) => ({ commit: entry.commit, action: entry.action }))
-            : order || previous.order,
+            : previous.order,
         };
       });
     } catch {
       if (token !== sequence.current) return;
       setTask((previous) =>
         previous && previous.base === base
-          ? { ...previous, plan: null, blocked: true, reason: PREPARE_ERROR, reasonCode: "", reasonParams: null, preview: null }
+          ? { ...previous, adjustment: { reason: PREPARE_ERROR, reasonCode: "", reasonParams: null } }
           : previous,
       );
     } finally {
@@ -145,6 +164,7 @@ export function useRebase({
         reasonCode: result?.ok ? "" : result?.reasonCode || "",
         reasonParams: result?.ok ? null : result?.reasonParams || null,
         preview: result?.ok ? result.preview || null : null,
+        adjustment: null,
       });
     } catch {
       if (token !== sequence.current) return;
@@ -166,21 +186,29 @@ export function useRebase({
   }
 
   /**
-   * 调整后的顺序：先记下来，再让主进程按真实范围重新校验。
-   * 忙碌时直接忽略：界面按钮此时已禁用，这里再挡一次，避免出现「顺序改了但没有
-   * 对应计划」的中间态（确认时会带着与预览不一致的顺序）。
+   * 调整后的顺序：交给主进程按真实范围重新校验，只有校验通过才替换草稿。
+   *
+   * 这里**不**先把新顺序写进草稿：主进程拒绝时草稿必须仍是上一份有效顺序（连同它的
+   * 计划与 todo），否则会出现「顺序已变、计划没变」的中间态，确认时送出的顺序与预览
+   * 不一致。忙碌时直接忽略：界面按钮此时已禁用，这里再挡一次。
    * @param {Array<{ commit: string, action: string }>} order
    */
   async function adjustRebase(order) {
     if (!task || loading || !Array.isArray(order) || !order.length) return;
-    setTask((previous) => (previous ? { ...previous, order } : previous));
     await prepareRebase({ base: task.base, order });
   }
 
-  /** 确认执行：只回传基点、预览过的顺序与 operationId。 */
+  /** 确认执行：回传基点、与预览一致的完整顺序与 operationId。 */
   async function confirmRebase() {
     const current = task;
     if (!current?.plan || loading) return;
+    // 执行必须带上完整顺序：没有它就证明不了确认的是同一份计划，主进程会按本地拒绝处理。
+    if (!Array.isArray(current.order) || !current.order.length) {
+      setTask((value) =>
+        value ? { ...value, adjustment: { reason: "缺少改写顺序，请重新预览后再执行。", reasonCode: "", reasonParams: null } } : value,
+      );
+      return;
+    }
     setLoading(true);
     presetLedger();
     try {

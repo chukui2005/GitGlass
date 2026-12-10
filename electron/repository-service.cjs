@@ -34,6 +34,8 @@ const controlCharacter = /[\u0000-\u001f\u007f]/
 // A merge, rebase, cherry-pick or revert left in progress is not a dirty
 // working tree: Git already wrote a marker inside the git directory, and
 // GitGlass must say so instead of blaming uncommitted changes.
+// `rebase-apply` is shared by `git am` and `git rebase --apply`; the `applying`
+// marker inside it only appears for `git am`, so the recovery commands differ.
 const IN_PROGRESS_MARKERS = [
   ['MERGE_HEAD', 'merge'],
   ['CHERRY_PICK_HEAD', 'cherry-pick'],
@@ -323,7 +325,12 @@ class RepositoryService {
     const gitDirectory = resolveGitDirectory(cwd)
     if (!gitDirectory) return null
     for (const [marker, kind] of IN_PROGRESS_MARKERS) {
-      if (fs.existsSync(path.join(gitDirectory, marker))) return kind
+      const target = path.join(gitDirectory, marker)
+      if (!fs.existsSync(target)) continue
+      // `git am` 与 `git rebase --apply` 都留下 rebase-apply：只有 `git am` 会写
+      // `applying`，因此恢复命令按它区分（git am --continue vs git rebase --continue）。
+      if (marker === 'rebase-apply') return fs.existsSync(path.join(target, 'applying')) ? 'am' : 'rebase'
+      return kind
     }
     return null
   }

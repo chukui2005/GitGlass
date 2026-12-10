@@ -311,6 +311,97 @@ describe('interactive rebase from history review (rendered)', () => {
     expect(fixupTodo).toHaveTextContent(`fixup ${SECOND.hash}`)
   })
 
+  it('keeps the last valid plan when an adjustment is rejected', async () => {
+    const { stub, user } = await renderHistory()
+    await openRebase(user)
+    const panel = await findPlanPanel()
+    // 先做一次合法调整，得到一份有效草稿。
+    await user.click(panel.getByRole('button', { name: `把提交 ${SECOND.shortHash} 改为 fixup` }))
+    await waitFor(() => {
+      expect(panel.getByText(`fixup：合入 ${FIRST.shortHash}（保留它的说明）`)).toBeInTheDocument()
+    })
+
+    // 下一次调整被主进程拒绝：面板必须保留上一份有效顺序，只显示拒绝原因。
+    const reason = '计划中的第一条提交不能设为 fixup；fixup 需要合入前一条提交。'
+    stub.prepareRebase.mockImplementationOnce(async () => ({ ok: false, blocked: true, reason, plan: null, preview: null }))
+    await user.click(panel.getByRole('button', { name: `上移提交 ${HEAD.shortHash}` }))
+
+    const alert = await panel.findByRole('alert')
+    expect(alert).toHaveTextContent(reason)
+    expect(alert).toHaveTextContent('已保留上一次有效的顺序，可以继续调整。')
+    // 上一份草稿仍在：顺序、fixup 目标与确认按钮都还可用。
+    expect(panel.getByText(`fixup：合入 ${FIRST.shortHash}（保留它的说明）`)).toBeInTheDocument()
+    expect(panel.getAllByRole('listitem')).toHaveLength(3)
+    expect(panel.getByRole('button', { name: '确认改写' })).toBeEnabled()
+    // 草稿仍是上一份：确认时送出的顺序没有被这次拒绝改掉。
+    await user.click(panel.getByRole('button', { name: '确认改写' }))
+    await waitFor(() => {
+      expect(stub.executeRebase).toHaveBeenCalledWith(
+        {
+          base: BASE.hash,
+          order: [
+            { commit: FIRST.hash, action: 'pick' },
+            { commit: SECOND.hash, action: 'fixup' },
+            { commit: HEAD.hash, action: 'pick' },
+          ],
+        },
+        'op-rebase',
+      )
+    })  })
+
+  it('does not offer a move that would put a fixup first', async () => {
+    const { stub, user } = await renderHistory()
+    await openRebase(user)
+    const panel = await findPlanPanel()
+    await user.click(panel.getByRole('button', { name: `把提交 ${SECOND.shortHash} 改为 fixup` }))
+    await waitFor(() => {
+      expect(panel.getByText(`fixup：合入 ${FIRST.shortHash}（保留它的说明）`)).toBeInTheDocument()
+    })
+    const calls = stub.prepareRebase.mock.calls.length
+    // 下移第一条会把 fixup 顶到第一位：本地直接忽略，不发必然被拒的计划。
+    await user.click(panel.getByRole('button', { name: `下移提交 ${FIRST.shortHash}` }))
+    expect(stub.prepareRebase.mock.calls.length).toBe(calls)
+    expect(panel.queryByRole('alert')).toBeNull()
+  })
+
+  it('renders the structured path protection reason in English and keeps paths verbatim', async () => {
+    setActiveLanguage('en-US')
+    const { user } = await renderHistory({
+      prepareRebase: vi.fn(async () => ({
+        ok: false,
+        blocked: true,
+        reason: '变基会覆盖或删除被忽略的本地文件或符号链接：old.txt、dest/new.txt。GitGlass 不会覆盖它们；请先备份或移除后再试。',
+        reasonCode: 'ignored-path-collision',
+        reasonParams: { paths: ['old.txt', 'dest/new.txt'] },
+        plan: null,
+        preview: null,
+        state: repositoryState(),
+      })),
+    }, 'en-US')
+    await openRebase(user, BASE, 'en-US')
+    const panel = await findPlanPanel('Interactive rebase')
+    const alert = await panel.findByRole('alert')
+    expect(alert).toHaveTextContent(
+      'The rebase would overwrite or delete ignored local files or symbolic links: old.txt、dest/new.txt.',
+    )
+    // 路径逐字保留，外层说明已经翻译。
+    expect(alert).toHaveTextContent('old.txt')
+    expect(alert).toHaveTextContent('dest/new.txt')
+    expect(alert.textContent).not.toContain('变基会覆盖')
+    expect(panel.getByRole('button', { name: 'Preview again' })).toBeEnabled()
+  })
+
+  it('shows the git am recovery commands for an am conflict', async () => {
+    await renderHistory({
+      getState: async () => repositoryState({ files: [], operation: 'am' }),
+      getConflicts: async () => cleanConflicts({ operation: 'am', unmergedCount: 1, files: [{ path: 'shared.txt', code: 'UU', label: '双方都修改', stages: {} }] }),
+    })
+    const banner = await screen.findByText(/git am 应用补丁/)
+    expect(banner).toHaveTextContent('git am --continue')
+    expect(banner).toHaveTextContent('git am --abort')
+    expect(banner).not.toHaveTextContent('git rebase --continue')
+  })
+
   it('executes the reviewed plan with the previewed operationId and reports the result', async () => {
     const { stub, user } = await renderHistory()
     await openRebase(user)
