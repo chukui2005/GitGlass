@@ -476,13 +476,86 @@ async function runScenarioD(repo) {
   return { fixture, command, after }
 }
 
+// A linear history used for the "another commit lands after the write gate" case.
+function buildLateCommitRepository(repo) {
+  fs.mkdirSync(repo, { recursive: true })
+  execFileSync('git', ['init', '-q', '-b', 'main', repo], { encoding: 'utf8', windowsHide: true })
+  git(repo, ['config', 'user.name', 'Rebase Probe'])
+  git(repo, ['config', 'user.email', 'rebase-probe@test.local'])
+  git(repo, ['config', 'core.autocrlf', 'false'])
+  git(repo, ['config', 'core.editor', 'gitglass-editor-must-not-run'])
+  write(repo, 'a.txt', 'base\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-q', '-m', 'chore: base'])
+  const base = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, 'a.txt', 'one\n')
+  git(repo, ['commit', '-q', '-am', 'feat: one'])
+  const first = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, 'b.txt', 'two\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-q', '-m', 'feat: two'])
+  const second = git(repo, ['rev-parse', 'HEAD']).trim()
+  return { base, first, second, head: second }
+}
+
+async function runScenarioE(repo) {
+  const fixture = buildLateCommitRepository(repo)
+  const window = createWindow(repo)
+  const js = await openWorkbench(window)
+  await openPlanner(js, 'chore: base')
+  await waitUntil(async () => {
+    const facts = await planFacts(js)
+    return facts && facts.entries.length === 2 ? facts : false
+  }, '变基计划加载')
+  await clickWhenEnabled(js, labelSelector(`上移提交 ${fixture.second.slice(0, 7)}`), '上移第二条提交')
+  await waitUntil(async () => {
+    const facts = await planFacts(js)
+    return facts && facts.entries[0]?.code === fixture.second.slice(0, 7) ? facts : false
+  }, '顺序交换后的计划')
+
+  // 在「写前校验通过」与「Git 进程启动」之间，由窗口外的真实 Git 提交一个 late.txt。
+  // 序列编辑器必须发现分支已经变化并拒绝这次改写。
+  await js(`window.gitglass._probeInsertLateCommit(${JSON.stringify(repo)})`)
+  await clickTextWhenEnabled(js, '确认改写')
+  // 观察实际界面：通知文本、面板是否还在、以及真实仓库状态。
+  const observe = () => js(`(() => {
+    const panel = document.querySelector('.rebase-plan')
+    return {
+      notice: document.querySelector('.app-notice')?.textContent.trim() || '',
+      planOpen: Boolean(panel),
+      alert: panel?.querySelector('[role="alert"]')?.textContent.trim() || '',
+    }
+  })()`)
+  const observed = await waitUntil(async () => {
+    const state = await observe()
+    return state.notice || state.alert ? state : false
+  }, '序列编辑器拒绝后的界面状态')
+  const notice = observed.notice
+  const planStillOpen = observed.planOpen
+  const after = {
+    head: git(repo, ['rev-parse', 'HEAD']).trim(),
+    subject: git(repo, ['log', '--no-show-signature', '-1', '--format=%s']).trim(),
+    late: read(repo, 'late.txt'),
+    lateTracked: git(repo, ['ls-files', 'late.txt']).trim(),
+    branch: git(repo, ['branch', '--show-current']).trim(),
+    status: git(repo, ['status', '--porcelain=v1']).trim(),
+    rebaseMerge: exists(repo, '.git/rebase-merge'),
+    rebaseApply: exists(repo, '.git/rebase-apply'),
+  }
+  const ledger = await js(`window.gitglass.getLedger()`)
+  const succeeded = ledger.filter((record) => record.argv[1] === 'rebase' && record.source === 'user' && !record.rejected && record.ok)
+  window.destroy()
+  return { fixture, notice, planStillOpen, after, succeeded: succeeded.length }
+}
+
 app.whenReady().then(async () => {
   try {
     const scenarioA = await runScenarioA(path.join(temporaryRoot, 'work-a'))
     const scenarioB = await runScenarioB(path.join(temporaryRoot, 'work-b'))
     const scenarioC = await runScenarioC(path.join(temporaryRoot, 'work-c'))
     const scenarioD = await runScenarioD(path.join(temporaryRoot, 'work-d'))
-    console.log('[REBASE-WINDOW] ' + JSON.stringify({ scenarioA, scenarioB, scenarioC, scenarioD, screenshots: screenshotRoot }))
+    const scenarioE = await runScenarioE(path.join(temporaryRoot, 'work-e'))
+    console.log('[REBASE-WINDOW] ' + JSON.stringify({ scenarioA, scenarioB, scenarioC, scenarioD, scenarioE, screenshots: screenshotRoot }))
     finish(0)
   } catch (error) {
     fail(error)

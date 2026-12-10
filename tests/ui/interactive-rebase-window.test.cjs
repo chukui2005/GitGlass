@@ -105,4 +105,25 @@ describe('interactive rebase acceptance (real Electron)', () => {
     expect(pinned.after.sideSubjects).toEqual(['feat: one', 'feat: two'])
     expect(pinned.after.main).not.toBe(pinned.after.side)
   }, 240_000)
+
+  it('refuses a rewrite when another commit lands after the write gate', () => {
+    const data = readSummary()
+    const late = data.scenarioE
+    // 序列编辑器拒绝：应用报告「放弃这次变基」，绝不报告成功。
+    expect(late.notice).toContain('放弃这次变基')
+    expect(late.notice).toContain('仓库未改动')
+    expect(late.succeeded).toBe(0)
+    // 面板保留，用户可以直接重新预览。
+    expect(late.planStillOpen).toBe(true)
+    // 新提交仍是分支 tip，late.txt 与索引都在，没有变基状态。
+    expect(late.after.branch).toBe('main')
+    expect(late.after.subject).toBe('feat: late commit')
+    expect(late.after.late).toBe('LATE\n')
+    expect(late.after.lateTracked).toBe('late.txt')
+    expect(late.after.status).toBe('')
+    expect(late.after.rebaseMerge).toBe(false)
+    expect(late.after.rebaseApply).toBe(false)
+    // late.txt 的提交确实在分支上：HEAD 不是预览时的提交。
+    expect(late.after.head).not.toBe(late.fixture.head)
+  }, 240_000)
 })

@@ -7,6 +7,9 @@
 // instead of IPC. The repository is fixed by `GITGLASS_REBASE_REPOSITORY` so a
 // restarted window reopens the same worktree.
 const { contextBridge } = require('electron')
+const fs = require('node:fs')
+const path = require('node:path')
+const { execFileSync } = require('node:child_process')
 const { GitCommandService } = require('../../electron/git-command-service.cjs')
 const { RepositoryService } = require('../../electron/repository-service.cjs')
 const { MergeService } = require('../../electron/merge-service.cjs')
@@ -156,5 +159,21 @@ contextBridge.exposeInMainWorld('gitglass', {
   // 否则界面会停在旧状态——那是探针环境差异，不是产品行为。
   _probeNotifyRepositoryChanged: (reason) => {
     notifyChanged(typeof reason === 'string' && reason ? reason : 'refs')
+  },
+  // 探针专用：在下次执行变基时、Git 进程真正启动之前，用窗口外的真实 Git 提交一个
+  // late.txt。必须挂在命令服务的 spawn 上——服务自己的写前校验在这之前就结束了，
+  // 只有这样才落进「校验通过之后、Git 启动之前」那个真实窗口。
+  _probeInsertLateCommit: (repo) => {
+    const originalExecute = commands.execute.bind(commands)
+    let inserted = false
+    commands.execute = async (request) => {
+      if (!inserted && Array.isArray(request?.argv) && request.argv[0] === 'rebase') {
+        inserted = true
+        fs.writeFileSync(path.join(repo, 'late.txt'), 'LATE\n', 'utf8')
+        execFileSync('git', ['-C', repo, 'add', 'late.txt'], { windowsHide: true })
+        execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'feat: late commit'], { windowsHide: true })
+      }
+      return originalExecute(request)
+    }
   },
 })

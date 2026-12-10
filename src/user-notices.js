@@ -330,6 +330,13 @@ export function rebaseNotice(result) {
   if (result?.outcome === "unchanged") {
     return { type: "error", text: "顺序与操作和原历史一致，Git 没有改写任何提交。" };
   }
+  // 序列编辑器在 Git 接手后拒绝了这次改写：仓库没有改动，用户需要重新预览。
+  if (result?.outcome === "refused") {
+    return {
+      type: "error",
+      text: String(result?.reason || "").trim() || "Git 开始改写前发现分支或提交清单已经变化，已放弃这次变基；仓库未改动。请重新预览。",
+    };
+  }
   if (result?.outcome === "unconfirmed") {
     return {
       type: "error",

@@ -22,12 +22,17 @@
 //      并且把预览时的分支作为显式目标交给 Git，避免复核与写入之间切换分支改写错对象。
 const path = require('node:path')
 const fs = require('node:fs')
+const os = require('node:os')
 const { CommitSafetyService, CONTROL_CHARACTERS, MAX_AFFECTED_PATHS, COMMIT_READ_BYTES, isCommitId, parseNameOnly } = require('./commit-safety-service.cjs')
 const { parseCommits, parseNameStatusZ } = require('./git-parsers.cjs')
 const { resolveGitDirectory } = require('./repository-service.cjs')
 
 const REBASE_INTENT = 'Start interactive rebase'
 const PREVIEW_EXPIRED = '这份预览已过期，请重新预览后再执行。'
+// 序列编辑器在 Git 接手后发现分支/提交清单与预览不一致时写下的标记内容。
+const REFUSAL_MARKER = 'gitglass-rebase-refused'
+// 编辑器拒绝时的原因：Git 已经接手，但一行都没改写。
+const REFUSED_REASON = 'Git 开始改写前发现分支或提交清单已经变化，已放弃这次变基；仓库未改动。请重新预览。'
 const BISECT_BLOCK_REASON = '仓库正在进行二分查找（git bisect）。二分期间改写历史会破坏正在定位的范围；请先运行 git bisect reset 结束二分后再变基。'
 // 一次计划里能列出的提交上限：超出时无法逐条核对范围，宁可阻止也不截断。
 const MAX_REBASE_COMMITS = 200
@@ -116,14 +121,23 @@ function shellSingleQuote(value) {
 }
 
 /**
- * 仓库相对路径的目录部分（统一成 `/`）。只用于判断一次改名是否跨目录。
- * @param {string} filePath
- * @returns {string}
+ * 找出同时以「文件」和「目录」身份出现的路径。
+ *
+ * 变基的写入集合里，如果一个路径既是某个文件，又是另一个路径的上级目录，Git 在文件/
+ * 目录冲突中会生成 `foo~HEAD` 这类替代路径，名字取决于当时的合并状态。这里不做预测，
+ * 调用方据此在写入前拒绝。
+ *
+ * 排序后只需比较相邻两项：`P/...` 一定紧跟在 `P` 之后（`/` 小于任何文件名字符）。
+ *
+ * @param {string[] | Set<string>} paths
+ * @returns {string} 冲突的路径，没有冲突时返回空字符串
  */
-function directoryOf(filePath) {
-  const normalized = String(filePath ?? '').replace(/\\/g, '/')
-  const slash = normalized.lastIndexOf('/')
-  return slash < 0 ? '' : normalized.slice(0, slash)
+function fileDirectoryCollision(paths) {
+  const sorted = [...new Set(paths)].sort()
+  for (let index = 0; index < sorted.length - 1; index += 1) {
+    if (sorted[index + 1].startsWith(`${sorted[index]}/`)) return sorted[index]
+  }
+  return ''
 }
 
 /**
@@ -133,12 +147,33 @@ function directoryOf(filePath) {
  * 附加参数变成 shell 注释：todo 路径本身可能含空格或 `&`，不参与命令解析。真正的
  * 写入目标是我们自己算出的绝对路径，内容来自主进程按计划生成的 todo。
  *
- * @param {string} todoText
- * @param {string} todoPath 绝对路径
+ * 编辑器是**唯一**在「写前校验通过」与「Git 开始改写」之间执行的代码，因此它还承担
+ * 最后一道核对：分支引用、HEAD、当前分支，以及 Git 此刻准备重放的提交清单，必须仍然
+ * 与预览一致。任一不符就写拒绝标记并以非零状态退出——Git 会放弃这次变基，分支、HEAD
+ * 与工作区保持不变，也不会留下进行中的变基。
+ *
+ * 提交清单用 `git rev-list` 比较而不是解析 todo：todo 里是缩写 ID，长度取决于仓库，
+ * 解析它既脆弱又多依赖。`base..HEAD` 与 `base..<预览 HEAD>` 相等，就证明 Git 将要
+ * 重放的正是预览过的那串提交。
+ *
+ * @param {{ todoText: string, todoPath: string, head: string, branch: string, base: string, refusalPath: string }} input
  * @returns {string}
  */
-function sequenceEditorCommand(todoText, todoPath) {
-  return `printf ${shellSingleQuote(todoText)} > ${shellSingleQuote(todoPath)} #`
+function sequenceEditorCommand({ todoText, todoPath, head, branch, base, refusalPath }) {
+  const quote = shellSingleQuote
+  const branchRef = `refs/heads/${branch}`
+  const checks = [
+    `test "$(git rev-parse --verify --quiet HEAD)" = ${quote(head)}`,
+    `test "$(git symbolic-ref --short -q HEAD)" = ${quote(branch)}`,
+    `test "$(git rev-parse --verify --quiet ${quote(branchRef)})" = ${quote(head)}`,
+    `test -n "$(git rev-list --reverse ${quote(`${base}..HEAD`)})"`,
+    `test "$(git rev-list --reverse ${quote(`${base}..HEAD`)})" = "$(git rev-list --reverse ${quote(`${base}..${head}`)})"`,
+  ]
+  const accept = `printf ${quote(todoText)} > ${quote(todoPath)}`
+  // 拒绝标记里带上编辑器当时看到的 HEAD：执行后用它确认 Git 一行都没改。
+  const refuse = `printf '%s %s' ${quote(REFUSAL_MARKER)} "$(git rev-parse --verify --quiet HEAD)" > ${quote(refusalPath)}; exit 1`
+  // 条件链写在一行 `if` 里：`&&` 换行会被 Git 附加的路径打断。
+  return `if ${checks.join(' && ')}; then ${accept}; else ${refuse}; fi #`
 }
 
 /**
@@ -242,6 +277,7 @@ const OUTCOME_REASONS = {
   stopped: 'Git 停在变基状态；请在终端运行 git rebase --continue 完成，或运行 git rebase --skip 跳过这个提交，或运行 git rebase --abort 放弃。',
   unchanged: '顺序与操作和原历史一致，Git 没有改写任何提交。',
   failed: '变基没有完成，请查看命令账本中的诊断信息。',
+  refused: REFUSED_REASON,
 }
 
 class InteractiveRebaseService extends CommitSafetyService {
@@ -377,10 +413,15 @@ class InteractiveRebaseService extends CommitSafetyService {
    *      必须带 `--no-renames`——开着改名检测时 `git log --name-only` 只报新路径，
    *      旧路径（工作区里可能有一个被忽略的本地文件）会漏掉。
    *   2. **每条提交自己的改动**：同样带 `--no-renames`，把改名两侧都收进来。
-   *   3. **重排之后 Git 的真实写入路径**：目录改名会让后面的提交落到范围 diff 之外的
-   *      路径（`src/new.txt` 被写成 `dest/new.txt`），冲突还会产生额外路径。只有逐步
-   *      模拟才能知道，因此用 `git merge-tree --write-tree` 按计划顺序重放，把每一步
-   *      的结果树差异与冲突路径并入集合。模拟无法可靠完成时拒绝执行，绝不猜。
+   *   3. **重排之后 Git 的真实写入路径**：Git 的合并机器按「累计树」推断目录移动，
+   *      所以单看每条提交的改名记录并不可靠——三个互不相同的提交（新增 `src/new.txt`、
+   *      删除 `src/a.txt`、在 `dest/a.txt` 恢复同样内容）没有任何一条被记为改名，
+   *      重放时却会把新增写到 `dest/new.txt`。文件/目录互换还会生成 `foo~HEAD` 这类
+   *      替代路径。因此只要范围里出现过删除、改名或类型变化，就逐步重放整个计划。
+   *
+   * 快速路径只在**能证明**不会生成额外路径时使用：范围内每条提交只有新增或修改
+   * （没有任何删除、改名、类型变化）。没有删除就没有目录可被改名推断出来，也没有
+   * 文件/目录互换，写入路径只可能是初次检出与各提交自己碰到的路径。
    *
    * @param {{ base: string, head: string, order: Array<{ commit: string, action: string }>, commits: Array<{ commit: string, parents: string[] }> }} range
    * @param {string} repo
@@ -389,17 +430,25 @@ class InteractiveRebaseService extends CommitSafetyService {
   async writePaths(range, repo) {
     const changed = await this.readChangedPathsBetween(range.base, range.head, repo)
     if (!changed.ok) return { ok: false, reason: changed.reason, paths: [] }
-    const paths = new Set(changed.paths)
-    const renames = await this.readRenames(range.base, range.head, repo)
-    if (!renames.ok) return { ok: false, reason: renames.reason, paths: [] }
-    // 只有跨目录的改名才可能让 Git 把提交写到别处；同目录内的文件改名已由上面的
-    // `--no-renames` 两侧路径覆盖，不必付出逐步模拟的代价。
-    if (!renames.crossDirectory.length) {
-      return this.boundedPaths(paths)
+    const status = await this.readRangeStatus(range.base, range.head, repo)
+    if (!status.ok) return { ok: false, reason: status.reason, paths: [] }
+    let paths = changed.paths
+    if (!status.additionsAndModificationsOnly) {
+      const simulated = await this.simulateWrites(range, repo, new Set(changed.paths))
+      if (!simulated.ok) return { ok: false, reason: simulated.reason, paths: [] }
+      paths = simulated.paths
     }
-    const simulated = await this.simulateWrites(range, repo, paths)
-    if (!simulated.ok) return { ok: false, reason: simulated.reason, paths: [] }
-    return this.boundedPaths(simulated.paths)
+    // 一个路径同时以文件和目录的形式出现时，Git 会生成 `foo~HEAD` 这类替代路径；
+    // 名字取决于当时的合并状态，无法可靠预测，因此写入前拒绝。
+    const collision = fileDirectoryCollision(paths)
+    if (collision) {
+      return {
+        ok: false,
+        paths: [],
+        reason: `待改写范围同时把 ${collision} 当作文件与目录使用；变基会在文件/目录冲突中生成无法预测的替代路径。为保护现有内容，已阻止执行。请先处理这个冲突或改用命令行完成这次变基。`,
+      }
+    }
+    return this.boundedPaths(paths)
   }
 
   /**
@@ -447,17 +496,23 @@ class InteractiveRebaseService extends CommitSafetyService {
   }
 
   /**
-   * 范围内的跨目录改名。`-M` 是显式的：用户的 `diff.renames` 配置不能让我们漏掉
-   * 目录改名的可能（Git 的合并机器仍会按 `merge.renames` 自己判断）。
+   * 范围内每条提交的改动状态。
+   *
+   * `additionsAndModificationsOnly` 是快速路径的**证明条件**：只有新增（A）与修改（M）
+   * 时，重放不可能推断出目录改名（改名需要来源被删除），也不会有文件/目录互换，
+   * 因此写入路径就是初次检出与各提交自己碰到的路径。删除（D）、改名（R）、复制（C）、
+   * 类型变化（T）都让这个条件不成立。
+   *
+   * `-M` 是显式的：用户的 `diff.renames` 配置不能让我们漏掉改名。
    *
    * @param {string} base
    * @param {string} head
    * @param {string} repo
    */
-  async readRenames(base, head, repo) {
+  async readRangeStatus(base, head, repo) {
     const { record, stdout } = await this.commands.runCapturingOutput({
       argv: ['log', '-M', '--format=', '--name-status', '-z', '--no-merges', NO_SIGNATURE, `${base}..${head}`],
-      intent: 'Read renames in rebase range',
+      intent: 'Read change status in rebase range',
       source: 'background',
       cwd: repo,
       maxOutputBytes: COMMIT_READ_BYTES,
@@ -465,20 +520,20 @@ class InteractiveRebaseService extends CommitSafetyService {
     if (!record.ok || record.outputTruncated === true) {
       return {
         ok: false,
-        crossDirectory: [],
+        additionsAndModificationsOnly: false,
         reason: record.outputTruncated === true
-          ? '待改写范围的改名信息超出可读取上限（输出被截断），无法确认变基会写到哪些路径。请选择一个更近的基点。'
-          : '无法读取待改写范围的改名信息，请刷新后重试。',
+          ? '待改写范围的改动状态超出可读取上限（输出被截断），无法确认变基会写到哪些路径。请选择一个更近的基点。'
+          : '无法读取待改写范围的改动状态，请刷新后重试。',
       }
     }
-    const crossDirectory = []
+    let additionsAndModificationsOnly = true
     for (const entry of parseNameStatusZ(stdout)) {
-      if (entry.status[0] !== 'R' && entry.status[0] !== 'C') continue
-      if (!entry.oldPath) continue
-      if (directoryOf(entry.oldPath) === directoryOf(entry.path)) continue
-      crossDirectory.push({ from: entry.oldPath, to: entry.path })
+      if (entry.status[0] !== 'A' && entry.status[0] !== 'M') {
+        additionsAndModificationsOnly = false
+        break
+      }
     }
-    return { ok: true, crossDirectory, reason: '' }
+    return { ok: true, additionsAndModificationsOnly, reason: '' }
   }
 
   /**
@@ -502,7 +557,7 @@ class InteractiveRebaseService extends CommitSafetyService {
       return {
         ok: false,
         paths: [],
-        reason: `待改写的范围包含跨目录改名，而计划有 ${range.order.length} 个提交，超过可逐条模拟写入路径的上限（${MAX_SIMULATED_STEPS} 个）。为保护现有内容，已阻止执行；请选择一个更近的基点。`,
+        reason: `待改写的范围包含删除、改名或类型变化，而计划有 ${range.order.length} 个提交，超过可逐条模拟写入路径的上限（${MAX_SIMULATED_STEPS} 个）。为保护现有内容，已阻止执行；请选择一个更近的基点。`,
       }
     }
     const collected = new Set(paths)
@@ -548,9 +603,16 @@ class InteractiveRebaseService extends CommitSafetyService {
         if (conflictPath) collected.add(conflictPath)
       }
       // file/directory 冲突会生成无法预测的替代路径（`foo~<提交>`）；模拟给不出准确
-      // 名字时不猜，直接拒绝。
-      if (String(merge.stdout ?? '').includes('CONFLICT (file/directory)')) {
-        return { ok: false, paths: [], reason: '变基会在文件与目录冲突时生成替代路径；无法可靠预测所有实际写入路径。为保护现有内容，已阻止执行。请先处理冲突或改用命令行完成这次变基。' }
+      // 名字时不猜，直接拒绝，并把冲突路径写进原因。
+      const conflictMessage = String(merge.stdout ?? '')
+      if (conflictMessage.includes('CONFLICT (file/directory)')) {
+        const conflicting = [...collected].filter((entry) => conflictMessage.includes(`${entry}/`) || conflictMessage.includes(` ${entry}\t`))
+        const named = conflicting.length ? `（${conflicting.slice(0, 5).join('、')}）` : ''
+        return {
+          ok: false,
+          paths: [],
+          reason: `变基会在文件与目录冲突中生成替代路径${named}；无法可靠预测所有实际写入路径。为保护现有内容，已阻止执行。请先处理冲突或改用命令行完成这次变基。`,
+        }
       }
       const diff = await this.commands.runCapturingOutput({
         argv: ['diff-tree', '-r', '--no-renames', '--no-commit-id', '--name-only', '-z', currentTree, resultTree],
@@ -708,6 +770,9 @@ class InteractiveRebaseService extends CommitSafetyService {
     const argv = rebaseArgv(base, state.branch)
     const plan = this.plan(argv, REBASE_INTENT, operationId)
     const snapshot = { repo, branch: state.branch, head: head.commit, base, range: planSignature(naturalOrder) }
+    // 序列编辑器的拒绝标记放在系统临时目录：执行前先删掉，编辑器只在核对失败时写入。
+    // 用 operationId 命名，因此不需要额外创建目录，也不会与别的预览互相干扰。
+    const refusalPath = path.join(os.tmpdir(), `gitglass-rebase-${plan.operationId}.refused`)
     this.repository.rememberPreview(plan.operationId, {
       family: 'rebase',
       argv,
@@ -716,8 +781,18 @@ class InteractiveRebaseService extends CommitSafetyService {
       base,
       branch: state.branch,
       order,
+      refusalPath,
       // 执行时用同一份 todo 与序列编辑器：预览过的顺序就是真正写进 Git 的顺序。
-      env: { GIT_SEQUENCE_EDITOR: sequenceEditorCommand(todo, todoPath.path) },
+      env: {
+        GIT_SEQUENCE_EDITOR: sequenceEditorCommand({
+          todoText: todo,
+          todoPath: todoPath.path,
+          head: head.commit,
+          branch: state.branch,
+          base,
+          refusalPath,
+        }),
+      },
       todo,
       // 执行后核对提交说明用：完整提交 ID → 预览时读到的提交说明首行。
       subjects: Object.fromEntries(subjects),
@@ -920,6 +995,8 @@ class InteractiveRebaseService extends CommitSafetyService {
     if (gate.reason) {
       return { ok: false, blocked: true, reason: gate.reason, outcome: 'failed', execution: null, record: this.rejectRebase(preview.argv, gate.reason), state: current.state || null, conflicts: null, head: '', headShort: '' }
     }
+    // 拒绝标记必须先清掉：否则上一次执行留下的标记会被当成本次的拒绝。
+    this.clearRefusal(preview.refusalPath)
     const execution = await this.commands.run({
       argv: preview.argv,
       intent: preview.intent,
@@ -928,7 +1005,43 @@ class InteractiveRebaseService extends CommitSafetyService {
       cwd: repo,
       env: preview.env,
     })
-    return this.finishOutcome({ execution, preview, repo })
+    // 序列编辑器是唯一在「写前校验」之后、Git 改写之前执行的代码。它拒绝时仓库一行
+    // 都没变，因此这里要如实报告「已拒绝」，而不是普通的执行失败。
+    const refusal = this.readRefusal(preview.refusalPath)
+    this.clearRefusal(preview.refusalPath)
+    return this.finishOutcome({ execution, preview, repo, refusal })
+  }
+
+  /**
+   * 读取序列编辑器的拒绝标记：标记内容 + 编辑器当时看到的 HEAD。
+   *
+   * 读不出来（例如权限问题）按「未拒绝」处理：后面还有提交链校验，绝不能因为标记文件
+   * 读不到就报告成功。
+   *
+   * @param {string | undefined} refusalPath
+   * @returns {{ refused: boolean, head: string }}
+   */
+  readRefusal(refusalPath) {
+    if (typeof refusalPath !== 'string' || !refusalPath) return { refused: false, head: '' }
+    let raw
+    try {
+      raw = fs.readFileSync(refusalPath, 'utf8')
+    } catch {
+      return { refused: false, head: '' }
+    }
+    if (!raw.includes(REFUSAL_MARKER)) return { refused: false, head: '' }
+    const head = raw.split(/\s+/).map((token) => token.trim().toLowerCase()).find((token) => isCommitId(token)) || ''
+    return { refused: true, head }
+  }
+
+  /** 清掉拒绝标记；删不掉也不影响结论。 */
+  clearRefusal(refusalPath) {
+    if (typeof refusalPath !== 'string' || !refusalPath) return
+    try {
+      fs.rmSync(refusalPath, { force: true })
+    } catch {
+      // 标记文件删不掉只是留个临时文件，不能改变这次执行的结果。
+    }
   }
 
   /**
@@ -967,8 +1080,16 @@ class InteractiveRebaseService extends CommitSafetyService {
   /**
    * 执行后的统一收尾：重新读取 HEAD、未合并索引与分支状态，并按真实结果核对改写后的
    * 顺序与提交说明。Git 退出 0 不等于结果可以确认——读不到就是「无法确认」。
+   *
+   * `refusal` 表示序列编辑器在 Git 接手后拒绝了这次改写。此时 Git 已经退出，分支应当
+   * 一行都没变——但它拒绝的原因**正是**分支已经变化，所以这里不能拿「HEAD 等于预览
+   * HEAD」当条件。可信的判据是：没有进行中的变基、工作区与索引干净，并且分支引用与
+   * HEAD 指向同一个提交（拒绝发生在任何提交创建之前）。任一读不到就报「无法确认」，
+   * 绝不因为「应该是干净的」就报告成功。
+   *
+   * @param {{ execution: any, preview: any, repo: string, refusal?: { refused: boolean, head: string } }} input
    */
-  async finishOutcome({ execution, preview, repo }) {
+  async finishOutcome({ execution, preview, repo, refusal = { refused: false, head: '' } }) {
     const state = await this.repository.state(repo)
     const conflicts = await this.merge.conflicts(repo)
     const head = await this.readHead('Read HEAD after interactive rebase', repo)
@@ -977,6 +1098,31 @@ class InteractiveRebaseService extends CommitSafetyService {
     let unconfirmed = ''
     if (stateUnreadable || conflictsUnreadable || !head.ok) {
       unconfirmed = '变基已执行，但无法完整读取当前状态，请刷新后检查当前分支、HEAD、工作区与冲突状态。'
+    }
+    if (refusal.refused) {
+      const ref = await this.run(['rev-parse', '--verify', '--quiet', `refs/heads/${preview.branch}`], 'Verify branch ref after editor refusal', 'background', undefined, repo)
+      const refCommit = ref.ok ? ref.stdout.trim().toLowerCase() : ''
+      const untouched =
+        !unconfirmed &&
+        head.commit === refCommit &&
+        (!refusal.head || refusal.head === head.commit) &&
+        state.files.length === 0 &&
+        conflicts.unmergedCount === 0 &&
+        !conflicts.operation
+      return {
+        ok: false,
+        blocked: false,
+        outcome: untouched ? 'refused' : 'unconfirmed',
+        reason: untouched
+          ? REFUSED_REASON
+          : '序列编辑器拒绝了这次变基，但无法确认仓库完全没有改动。请刷新后核对当前分支、HEAD、工作区与冲突状态。',
+        execution,
+        state,
+        conflicts,
+        head: head.commit,
+        headShort: head.commit ? head.commit.slice(0, 7) : '',
+        verification: null,
+      }
     }
     const outcome = unconfirmed
       ? 'unconfirmed'
@@ -1142,9 +1288,10 @@ module.exports = {
   describeStaleRebase,
   classifyRebaseOutcome,
   operationBlockReason,
-  directoryOf,
+  fileDirectoryCollision,
   REBASE_INTENT,
   PREVIEW_EXPIRED,
+  REFUSED_REASON,
   BISECT_BLOCK_REASON,
   OUTCOME_REASONS,
   MAX_REBASE_COMMITS,

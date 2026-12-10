@@ -402,6 +402,40 @@ describe('interactive rebase from history review (rendered)', () => {
     expect(banner).not.toHaveTextContent('git rebase --continue')
   })
 
+  it('reports a sequence-editor refusal as a rejection and keeps the plan open', async () => {
+    const reason = 'Git 开始改写前发现分支或提交清单已经变化，已放弃这次变基；仓库未改动。请重新预览。'
+    const { user } = await renderHistory({
+      executeRebase: vi.fn(async () => ({
+        ok: false,
+        blocked: false,
+        outcome: 'refused',
+        reason,
+        execution: { ok: false, operationId: 'op-rebase' },
+        state: repositoryState({ files: [] }),
+        conflicts: cleanConflicts(),
+        head: HEAD.hash,
+        headShort: HEAD.shortHash,
+      })),
+    })
+    await openRebase(user)
+    const panel = await findPlanPanel()
+    await user.click(panel.getByRole('button', { name: `把提交 ${SECOND.shortHash} 改为 fixup` }))
+    await waitFor(() => {
+      expect(panel.getByRole('button', { name: '确认改写' })).toBeEnabled()
+    })
+    await user.click(panel.getByRole('button', { name: '确认改写' }))
+
+    // 拒绝不是成功：通知与面板都说明仓库未改动并要求重新预览。
+    const notices = await screen.findAllByText(reason)
+    expect(notices.length).toBeGreaterThan(0)
+    // 面板保留（计划已失效，等待重新预览），用户可以接着操作。
+    const after = within(screen.getByRole('region', { name: '交互式变基' }))
+    expect(after.getByRole('alert')).toHaveTextContent(reason)
+    expect(after.getByRole('button', { name: '重新预览' })).toBeEnabled()
+    expect(after.queryByRole('button', { name: '确认改写' })).toBeNull()
+    expect(screen.queryByText(/已按计划改写/)).toBeNull()
+  })
+
   it('executes the reviewed plan with the previewed operationId and reports the result', async () => {
     const { stub, user } = await renderHistory()
     await openRebase(user)
