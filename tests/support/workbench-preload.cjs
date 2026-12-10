@@ -268,6 +268,8 @@ function writeDiffReading(value) {
 // 界面语言：探针只需要「切换后一直生效」，所以放在内存里。默认仍是简体中文，
 // 现有探针断言的中文标签因此不受影响。
 let languageState = { locale: 'zh-CN' }
+// 编辑器打开请求：探针不启动真实程序，只记录最后一次请求供断言。
+const editorRequests = []
 
 function languageSnapshot() {
   const locale = languageState.locale
@@ -303,6 +305,36 @@ contextBridge.exposeInMainWorld('gitglass', {
     return { ok: true, ...languageSnapshot() }
   },
   onLanguageChanged: () => () => {},
+  // 探针专用：读回最近一次「在编辑器中打开」的请求。
+  __editorRequests: () => editorRequests.slice(),
+  // 编辑器：探针不启动真实程序，只记下请求，供「键盘定位后 Enter 跳到同一行」核对。
+  getEditor: async () => ({
+    ok: true,
+    editor: { kind: 'vscode', path: '' },
+    availability: {
+      system: { available: true, path: 'shell.openPath', reason: '', lineJump: false, label: 'System default' },
+      vscode: { available: true, path: 'C:/VSCode/Code.exe', reason: '', lineJump: true, label: 'VS Code' },
+      idea: { available: false, path: '', reason: 'IntelliJ IDEA was not detected.', lineJump: true, label: 'IntelliJ IDEA' },
+      custom: { available: false, path: '', reason: 'No program selected.', lineJump: false, label: 'Custom program' },
+    },
+  }),
+  setEditor: async (editor) => ({ ok: true, editor: { kind: editor?.kind || 'vscode', path: editor?.kind === 'custom' ? editor?.path || '' : '' }, availability: null }),
+  chooseEditorProgram: async () => ({ canceled: true }),
+  openInEditor: async (request) => {
+    editorRequests.push({ area: request?.area || '', path: request?.path || '', line: request?.line ?? null })
+    return {
+      ok: true,
+      reason: '',
+      path: request?.path || '',
+      editor: 'vscode',
+      editorLabel: 'VS Code',
+      line: Number.isSafeInteger(request?.line) ? request.line : null,
+      lineExact: Number.isSafeInteger(request?.line),
+      lineReason: '',
+      fallback: false,
+      fallbackReason: '',
+    }
+  },
   getLedger: async () => records.slice(),
   onRepositoryChanged: () => () => {},
   getWatcherState: async () => ({ active: true }),

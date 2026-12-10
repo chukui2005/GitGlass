@@ -1,4 +1,5 @@
 const { DEFAULT_DIFF_READING, DiffReadingService } = require('../../electron/diff-reading-service.cjs')
+const { PREFERENCES_TOO_LARGE, PREFERENCES_TOO_LARGE_MESSAGE } = require('../../electron/preferences-store.cjs')
 
 function fakeStore(initial = { fontSize: 12, wrap: false, tabSize: 8 }) {
   return {
@@ -72,6 +73,21 @@ describe('diff reading service', () => {
       ok: false,
       reason: '无法保存 Diff 阅读设置，请检查用户数据目录的写入权限后重试。',
     })
+    expect(service.read().diffReading).toEqual({ fontSize: 13, wrap: true, tabSize: 2 })
+  })
+
+  it('names the size limit instead of blaming the folder permission', () => {
+    const store = fakeStore({ fontSize: 13, wrap: true, tabSize: 2 })
+    store.saveDiffReading = vi.fn(() => {
+      throw Object.assign(new Error(PREFERENCES_TOO_LARGE_MESSAGE), { code: PREFERENCES_TOO_LARGE })
+    })
+    const service = new DiffReadingService({ store })
+    const result = service.update({ fontSize: 16, wrap: false, tabSize: 8 })
+    expect(result).toEqual({
+      ok: false,
+      reason: 'Diff 阅读设置保存后会让偏好配置超过 64 KiB 上限，未保存。',
+    })
+    expect(result.reason).not.toContain('写入权限')
     expect(service.read().diffReading).toEqual({ fontSize: 13, wrap: true, tabSize: 2 })
   })
 })

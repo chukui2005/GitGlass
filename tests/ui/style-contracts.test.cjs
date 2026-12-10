@@ -193,8 +193,17 @@ describe('workbench style contracts', () => {
       'overflow-wrap': 'anywhere',
     })
     // 块头多一个操作单元、元信息行少两个行号槽，各自的列模板单独给。
-    expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-line:has(.diff-hunk-actions)')['grid-template-columns'])
-      .toBe('40px 40px 20px auto minmax(0,1fr)')
+    // 块头在折行时不能让按钮列用 auto 抢宽：进入按行选择后操作区会把范围文字
+    // 挤成 0 宽并竖排（块头高度涨到几百像素）。范围文字改为独占一行。
+    const wrapHunk = ':root[data-diff-wrap="true"] .diff-line.hunk:has(.diff-hunk-actions)'
+    expect(declarations(styles, wrapHunk)['grid-template-columns']).toBe('40px 40px 20px minmax(0,1fr)')
+    expect(declarations(styles, wrapHunk)['align-items']).toBe('center')
+    expect(declarations(styles, `${wrapHunk} code`)).toMatchObject({
+      'grid-column': '1/-1',
+    })
+    // 折行时没有任何列用 auto：按钮列再长也只会换行，不会把文字列压成 0。
+    expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-line')['grid-template-columns'])
+      .not.toContain('auto')
     expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-line.metadata')['grid-template-columns'])
       .toBe('96px minmax(0,1fr)')
     // 设置里的子组标题与下拉沿用现有设置组的分隔与控件高度。

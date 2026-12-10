@@ -1,4 +1,4 @@
-const { parseAppearanceUpdate } = require('./preferences-store.cjs')
+const { isPreferencesTooLargeError, parseAppearanceUpdate } = require('./preferences-store.cjs')
 
 /**
  * @typedef {'light' | 'dark' | 'system'} AppearanceTheme
@@ -113,6 +113,8 @@ class AppearanceService {
    * Persist a complete appearance group. Unknown keys and invalid values are
    * rejected before touching disk; a failed write leaves the previous snapshot
    * in place and is reported as a failure instead of being published as saved.
+   * A save that would push the preferences file past the read limit gets its own
+   * reason, because the file would otherwise be unreadable after a restart.
    *
    * @param {unknown} input
    * @returns {{ ok: true } & AppearanceSnapshot | { ok: false, reason: string }}
@@ -122,7 +124,10 @@ class AppearanceService {
     if (parsed.ok === false) return { ok: false, reason: parsed.reason }
     try {
       this.store.saveAppearance(parsed.appearance)
-    } catch {
+    } catch (error) {
+      if (isPreferencesTooLargeError(error)) {
+        return { ok: false, reason: '外观设置保存后会让偏好配置超过 64 KiB 上限，未保存。' }
+      }
       return { ok: false, reason: '无法保存外观设置，请检查用户数据目录的写入权限后重试。' }
     }
     const snapshot = this.snapshot()

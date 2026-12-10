@@ -1,4 +1,4 @@
-const { DEFAULT_LANGUAGE, parseLanguageUpdate } = require('./preferences-store.cjs')
+const { DEFAULT_LANGUAGE, isPreferencesTooLargeError, parseLanguageUpdate } = require('./preferences-store.cjs')
 
 /**
  * @typedef {'zh-CN' | 'en-US' | 'system'} LanguageLocale
@@ -86,7 +86,10 @@ class LanguageService {
     if (parsed.ok === false) return { ok: false, reason: parsed.reason }
     try {
       this.store.saveLanguage(parsed.language)
-    } catch {
+    } catch (error) {
+      if (isPreferencesTooLargeError(error)) {
+        return { ok: false, reason: '语言设置保存后会让偏好配置超过 64 KiB 上限，未保存。' }
+      }
       return { ok: false, reason: '无法保存语言设置，请检查用户数据目录的写入权限后重试。' }
     }
     const snapshot = this.snapshot()

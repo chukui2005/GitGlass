@@ -20,6 +20,11 @@ const path = require('node:path')
 // while keeping every other valid group. Writing is all-or-nothing and atomic,
 // and replaces only the group being saved.
 const MAX_FILE_BYTES = 64 * 1024
+// A write that would exceed MAX_FILE_BYTES is refused with this code so the
+// services can report "the preferences are too large" instead of blaming the
+// user data folder's write permission.
+const PREFERENCES_TOO_LARGE = 'PREFERENCES_TOO_LARGE'
+const PREFERENCES_TOO_LARGE_MESSAGE = '偏好配置超过 64 KiB 上限，未保存。'
 // Windows paths are limited to 32,767 characters by the platform. Keeping the
 // stored value under that limit also keeps the preferences file bounded.
 const MAX_EDITOR_PATH = 32767
@@ -453,9 +458,23 @@ class PreferencesStore {
    */
   write(next) {
     const temporary = `${this.file}.tmp`
+    // The read path refuses a file above MAX_FILE_BYTES, so the write path must
+    // refuse it too: otherwise a save could succeed and then be unreadable after
+    // a restart (the reader would silently fall back to the defaults). The check
+    // is on the serialized UTF-8 byte count, which is what `statSync().size`
+    // reports, and it runs before the temporary file is created so a rejected
+    // write leaves both the file and the in-memory snapshot untouched.
+    const serialized = JSON.stringify(next)
+    const bytes = Buffer.byteLength(serialized, 'utf8')
+    if (bytes > MAX_FILE_BYTES) {
+      const error = new Error(PREFERENCES_TOO_LARGE_MESSAGE)
+      // @ts-expect-error 自定义错误码：服务层据此给出「配置超限」而不是「写入权限」的提示。
+      error.code = PREFERENCES_TOO_LARGE
+      throw error
+    }
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true })
-      fs.writeFileSync(temporary, JSON.stringify(next), { encoding: 'utf8', mode: 0o600 })
+      fs.writeFileSync(temporary, serialized, { encoding: 'utf8', mode: 0o600 })
       fs.renameSync(temporary, this.file)
     } catch (error) {
       try { fs.rmSync(temporary, { force: true }) } catch { /* best-effort temp cleanup */ }
@@ -463,6 +482,17 @@ class PreferencesStore {
     }
     this.value = next
   }
+}
+
+/**
+ * True when a failed save was refused because the serialized preferences would
+ * exceed the read limit. Services use this to report the real cause.
+ *
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isPreferencesTooLargeError(error) {
+  return Boolean(error) && typeof error === 'object' && /** @type {any} */ (error).code === PREFERENCES_TOO_LARGE
 }
 
 module.exports = {
@@ -476,6 +506,9 @@ module.exports = {
   DEFAULT_DIFF_READING,
   DIFF_FONT_SIZES,
   DIFF_TAB_SIZES,
+  MAX_FILE_BYTES,
+  PREFERENCES_TOO_LARGE,
+  PREFERENCES_TOO_LARGE_MESSAGE,
   PreferencesStore,
   normalizeStoredAppearance,
   normalizeStoredLanguage,
@@ -486,4 +519,5 @@ module.exports = {
   parseEditorUpdate,
   parseDiffReadingUpdate,
   isAbsoluteEditorPath,
+  isPreferencesTooLargeError,
 }

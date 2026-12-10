@@ -229,10 +229,12 @@ export function DiffContent({ diff, titlePath, hunkActions = null, lineActions =
   // 按行选择时即使没有编辑器行跳转，也要接住 Esc：取消选择不能只靠鼠标。
   const lineSelectionActive = Boolean(lineActions?.selection);
   const keyboardEnabled = keyboard || lineSelectionActive;
-  // 切换文件 / Diff 后旧的选中行不再属于当前文档。
+  // 切换文件 / Diff 后旧的选中行不再属于当前文档。这里只绑定「补丁 + 文件」：
+  // 语言切换会重算块头文案（rows 是新数组），但行数、行号与下标都没变，
+  // 清掉高亮会让键盘用户丢失位置，Enter 也跳不回原行。
   useEffect(() => {
     setActiveRow(-1);
-  }, [rows]);
+  }, [diff, titlePath]);
   useEffect(() => {
     if (activeRow < 0) return;
     const node = contentRef.current?.querySelector?.(`[data-diff-row="${activeRow}"]`);

@@ -43,6 +43,7 @@ import { t } from "./i18n.js";
  * @param {() => void} props.onResetEditor
  * @param {{ fontSize: number, wrap: boolean, tabSize: number }} props.diffReading
  * @param {boolean} props.diffReadingSaving
+ * @param {boolean} props.diffReadingReady
  * @param {string} props.diffReadingError
  * @param {(diffReading: { fontSize: number, wrap: boolean, tabSize: number }) => void} props.onDiffReadingChange
  * @param {() => void} props.onDiffReadingReset
@@ -69,6 +70,7 @@ export function SettingsDialog({
   onResetEditor,
   diffReading,
   diffReadingSaving,
+  diffReadingReady = true,
   diffReadingError,
   onDiffReadingChange,
   onDiffReadingReset,
@@ -209,7 +211,9 @@ export function SettingsDialog({
             </button>
           </div>
           {/* Diff 阅读偏好放在「外观」组内，但单独保存、单独恢复：它只改变 Diff 的
-              阅读排版（字号、换行、Tab 宽度），不改主题，也不影响补丁与行选择。 */}
+              阅读排版（字号、换行、Tab 宽度），不改主题，也不影响补丁与行选择。
+              首次读取成功前三个控件与恢复按钮都禁用：渲染层手里只有默认值，
+              此时写入会把用户已保存的换行与 Tab 宽度一起覆盖掉。 */}
           <div
             className="settings-subgroup"
             role="group"
@@ -224,7 +228,7 @@ export function SettingsDialog({
                   id="diff-reading-font-size"
                   className="settings-select"
                   value={diffReading.fontSize}
-                  disabled={diffReadingSaving}
+                  disabled={diffReadingSaving || !diffReadingReady}
                   onChange={(event) => chooseDiffReading("fontSize", Number(event.target.value))}
                 >
                   {FONT_SIZE_OPTIONS.map((option) => (
@@ -243,7 +247,7 @@ export function SettingsDialog({
                       name="diff-reading-wrap"
                       value={String(option.value)}
                       checked={diffReading.wrap === option.value}
-                      disabled={diffReadingSaving}
+                      disabled={diffReadingSaving || !diffReadingReady}
                       onChange={() => chooseDiffReading("wrap", option.value)}
                     />
                     <span>{t(option.label)}</span>
@@ -258,7 +262,7 @@ export function SettingsDialog({
                   id="diff-reading-tab-size"
                   className="settings-select"
                   value={diffReading.tabSize}
-                  disabled={diffReadingSaving}
+                  disabled={diffReadingSaving || !diffReadingReady}
                   onChange={(event) => chooseDiffReading("tabSize", Number(event.target.value))}
                 >
                   {TAB_SIZE_OPTIONS.map((option) => (
@@ -275,7 +279,7 @@ export function SettingsDialog({
                 type="button"
                 className="secondary-action"
                 onClick={onDiffReadingReset}
-                disabled={diffReadingSaving || isDefaultDiffReading(diffReading)}
+                disabled={diffReadingSaving || !diffReadingReady || isDefaultDiffReading(diffReading)}
               >
                 {t("恢复 Diff 阅读默认")}
               </button>

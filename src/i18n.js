@@ -76,6 +76,11 @@ const MESSAGES = {
   "Diff 字号只能是 11、12、13、14 或 16 像素。": "Diff font size must be 11, 12, 13, 14 or 16 pixels.",
   "自动换行只能是开启或关闭。": "Line wrapping must be on or off.",
   "Tab 宽度只能是 2、4 或 8。": "Tab width must be 2, 4 or 8.",
+  "偏好配置超过 64 KiB 上限，未保存。": "The preferences exceed the 64 KiB limit and were not saved.",
+  "Diff 阅读设置保存后会让偏好配置超过 64 KiB 上限，未保存。": "Saving diff reading settings would push the preferences past the 64 KiB limit; nothing was saved.",
+  "外观设置保存后会让偏好配置超过 64 KiB 上限，未保存。": "Saving appearance settings would push the preferences past the 64 KiB limit; nothing was saved.",
+  "语言设置保存后会让偏好配置超过 64 KiB 上限，未保存。": "Saving language settings would push the preferences past the 64 KiB limit; nothing was saved.",
+  "编辑器设置保存后会让偏好配置超过 64 KiB 上限，未保存。": "Saving editor settings would push the preferences past the 64 KiB limit; nothing was saved.",
 
   // ---------------------------------------------------------------- top bar
   "跳至主工作区": "Skip to main workspace",

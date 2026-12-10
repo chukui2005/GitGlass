@@ -64,6 +64,8 @@ async function waitUntil(check, label, timeout = 20_000) {
 const git = (args) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8', windowsHide: true })
 
 const FILE_PATH = 'src/telemetry.ts'
+// 已暂存区域用的第二个文件：同样带一条长行，保证两段 Diff 都能复现块头折行。
+const STAGED_PATH = 'src/telemetry-staged.ts'
 // 一条 240 字符、以制表符缩进的长行：不折行时必然超出 1024px 窗口的中栏。
 const LONG_LINE = `\tconst endpoint = "${'telemetry-'.repeat(24)}";`
 const SHORT_LINE = '\tconst retries = 2;'
@@ -97,6 +99,26 @@ function buildRepository() {
     '};',
     '',
   ].join('\n'))
+  // 已暂存改动：第二个文件先提交、再改长行并只把这一版写进索引。
+  // 必须是「已跟踪文件的修改」，新增文件没有按块/按行入口。
+  write(STAGED_PATH, [
+    'export const stagedTelemetry = {',
+    `\tconst endpoint = "${'staged-'.repeat(26)}";`,
+    SHORT_LINE,
+    '};',
+    '',
+  ].join('\n'))
+  git(['add', '--', STAGED_PATH])
+  git(['commit', '-q', '-m', 'chore: seed the staged long-line fixture'])
+  write(STAGED_PATH, [
+    'export const stagedTelemetry = {',
+    `\tconst endpoint = "${'staged-'.repeat(26)}"; // 已暂存的长行`,
+    SHORT_LINE,
+    '\tconst sampled = false;',
+    '};',
+    '',
+  ].join('\n'))
+  git(['add', '--', STAGED_PATH])
 }
 
 const measure = `(() => {
@@ -143,6 +165,39 @@ const copyLongLine = `(() => {
   return text
 })()`
 
+// 折行时块头必须仍然可读：范围文字的可见宽度 > 0，块头高度回到一行到两行，
+// 操作按钮全部可点。这条检查分别针对未暂存与已暂存两段 Diff 的按行选择状态。
+const measureHunkHeader = `(() => {
+  const content = document.querySelector('.diff-content')
+  const hunk = content ? content.querySelector('.diff-line.hunk') : null
+  if (!hunk) return null
+  const code = hunk.querySelector('code')
+  const box = hunk.getBoundingClientRect()
+  const codeBox = code ? code.getBoundingClientRect() : null
+  const buttons = [...hunk.querySelectorAll('.diff-hunk-actions button')]
+  return {
+    hunkHeight: Math.round(box.height),
+    hunkWidth: Math.round(box.width),
+    rangeText: code ? code.textContent.trim() : null,
+    rangeWidth: codeBox ? Math.round(codeBox.width) : 0,
+    rangeVisibleWidth: codeBox ? Math.round(Math.min(codeBox.width, codeBox.right) - Math.max(codeBox.left, 0)) : 0,
+    rangeScrollWidth: code ? code.scrollWidth : 0,
+    rangeLines: codeBox ? Math.round(codeBox.height / Math.max(1, Number.parseFloat(getComputedStyle(code).lineHeight) || 1)) : 0,
+    buttons: buttons.map((button) => {
+      const rect = button.getBoundingClientRect()
+      return {
+        label: button.getAttribute('aria-label') || button.textContent.trim(),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        disabled: button.disabled,
+        inViewport: rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight,
+      }
+    }),
+    contentOverflowX: content.scrollWidth - content.clientWidth,
+    documentOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }
+})()`
+
 async function capture(window, name) {
   const image = await window.webContents.capturePage()
   fs.mkdirSync(screenshotRoot, { recursive: true })
@@ -182,9 +237,21 @@ app.whenReady().then(async () => {
       if (!title || !content) return false
       return window.innerWidth === 1024
         && window.innerHeight === 680
-        && title.textContent.includes('src/telemetry.ts')
+        && title.textContent.includes(${JSON.stringify(FILE_PATH)})
         && content.textContent.includes('telemetry-telemetry')
     })()`), '工作区在 1024×680 下显示长行 Diff')
+
+    // 仓库里有两个文件，打开后默认选中的可能是已暂存的那个：先显式选中未暂存文件。
+    const openUnstagedDiff = () => waitUntil(() => js(`(() => {
+      const section = [...document.querySelectorAll('.file-section')]
+        .find((node) => /未暂存改动|Unstaged changes/.test(node.textContent))
+      if (!section) return false
+      const row = [...section.querySelectorAll('.file-select')]
+        .find((node) => (node.getAttribute('title') || '').includes(${JSON.stringify(FILE_PATH)}))
+      if (!row) return false
+      row.click()
+      return true
+    })()`), '选中未暂存的长行文件')
 
     const openSettings = () => waitUntil(() => js(`(() => {
       const gear = document.querySelector('.settings-trigger')
@@ -229,10 +296,92 @@ app.whenReady().then(async () => {
       return radio.checked
     })()`)
 
+    // 按行选择：点块头里的「按行选择 / Select lines」，再选一条改动行。
+    const beginLineSelection = () => waitUntil(() => js(`(() => {
+      const buttons = [...document.querySelectorAll('.diff-line.hunk .diff-hunk-actions button')]
+      const button = buttons.find((node) => /^(按行选择此块|Select lines)/.test(node.getAttribute('aria-label') || ''))
+      if (!button) {
+        window.__hunkDebug = buttons.map((node) => (node.getAttribute('aria-label') || node.textContent.trim()) + ':' + node.disabled)
+        return false
+      }
+      if (button.disabled) {
+        window.__hunkDebug = 'disabled:' + button.getAttribute('aria-label')
+        return false
+      }
+      button.click()
+      return true
+    })()`).catch(async (error) => {
+      const debug = await js('window.__hunkDebug || null')
+      throw new Error(`${error.message}；块头按钮=${JSON.stringify(debug)}`)
+    }), '进入按行选择')
+
+    const selectOneLine = () => waitUntil(() => js(`(() => {
+      const toggle = document.querySelector('.diff-line .diff-marker-toggle:not([disabled])')
+      if (!toggle) return false
+      toggle.click()
+      return true
+    })()`), '选中一条改动行')
+
+    const cancelLineSelection = () => waitUntil(() => js(`(() => {
+      const cancel = [...document.querySelectorAll('.diff-line-selection button')]
+        .find((node) => /^(取消按行选择|Clear the line selection)/.test(node.getAttribute('aria-label') || ''))
+      if (!cancel) return true
+      cancel.click()
+      return false
+    })()`), '退出按行选择')
+
+    // 已暂存 / 未暂存两段 Diff 之间的切换。
+    const selectArea = (area, filePath = null) => waitUntil(() => js(`(() => {
+      const wanted = ${JSON.stringify(area)} === 'staged'
+        ? /已暂存改动|Staged changes/
+        : /未暂存改动|Unstaged changes/
+      const section = [...document.querySelectorAll('.file-section')].find((node) => wanted.test(node.textContent))
+      if (!section) return false
+      const rows = [...section.querySelectorAll('.file-select')]
+      const row = ${JSON.stringify(filePath)}
+        ? rows.find((node) => (node.getAttribute('title') || '').includes(${JSON.stringify(filePath)}))
+        : rows[0]
+      if (!row) return false
+      row.click()
+      return true
+    })()`), `选中 ${area} 区域的文件`)
+
+    // 键盘位置：方向键定位一行后读回高亮行的代码与块头文案。
+    const moveKeyboard = (times) => waitUntil(() => js(`(() => {
+      const content = document.querySelector('.diff-content.keyboard-open')
+      if (!content) return false
+      content.focus()
+      for (let step = 0; step < ${JSON.stringify(times)}; step += 1) {
+        content.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      }
+      return Boolean(document.querySelector('.diff-line.active'))
+    })()`), '方向键定位到一行')
+
+    const readKeyboardState = () => js(`(() => {
+      const active = document.querySelector('.diff-line.active')
+      const hunk = document.querySelector('.diff-line.hunk')
+      return {
+        activeCode: active ? active.querySelector('code').textContent : null,
+        activeRow: active ? active.getAttribute('data-diff-row') : null,
+        hunkText: hunk ? hunk.querySelector('code').textContent.trim() : null,
+        activeCount: document.querySelectorAll('.diff-line.active').length,
+      }
+    })()`)
+
+    const pressEnter = () => waitUntil(() => js(`(() => {
+      const content = document.querySelector('.diff-content.keyboard-open')
+      if (!content) return false
+      content.focus()
+      content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      return true
+    })()`), 'Enter 打开当前行')
+
     await window.loadFile(path.join(root, 'dist', 'index.html'))
+    await openUnstagedDiff()
     await waitForWorkspace()
     window.show()
     await waitUntil(() => js('document.hasFocus() && !document.hidden'), '探针窗口获得焦点且可见')
+    await openUnstagedDiff()
     await waitForWorkspace()
 
     // —— 1. 默认值就是原来的显示效果：12px、不折行、8 列 Tab ——
@@ -308,8 +457,105 @@ app.whenReady().then(async () => {
     }
     const englishScreenshot = await capture(window, 'diff-reading-1024-en-wrapped')
 
+    // —— 3b. 英文 + 16px + 折行下的块头：按行选择时范围文字不能被操作区挤没 ——
+    // 复现条件与缺陷一致：1024×680、英文、默认栏宽、16px、折行，点「Select lines」。
+    const unstagedHunk = await (async () => {
+      await beginLineSelection()
+      await selectOneLine()
+      const measured = await waitUntil(() => js(measureHunkHeader), '未暂存块头测量')
+      const screenshot = await capture(window, 'diff-reading-1024-en-hunk-unstaged')
+      await cancelLineSelection()
+      return { ...measured, screenshotBytes: screenshot }
+    })()
+
+    // 已暂存区域：仓库里另有一个只改了长行的已暂存文件，在同一窗口里对它重复一次。
+    await selectArea('staged', STAGED_PATH)
+    await waitUntil(() => js(`Boolean(document.querySelector('.diff-title') && /Staged|已暂存/.test(document.querySelector('.diff-title').textContent))`), '已暂存 Diff 打开')
+    const stagedHunkDebug = await js(`(() => ({
+      title: document.querySelector('.diff-title') ? document.querySelector('.diff-title').textContent.replace(/\\s+/g, ' ') : null,
+      hunkRows: document.querySelectorAll('.diff-content .diff-line.hunk').length,
+      buttons: [...document.querySelectorAll('.diff-content .diff-line.hunk button')].map((node) => (node.getAttribute('aria-label') || node.textContent.trim()) + ':' + node.disabled),
+      lineSupport: document.querySelector('.diff-content') ? document.querySelector('.diff-content').textContent.slice(0, 120) : null,
+    }))()`)
+    const stagedHunk = await (async () => {
+      await beginLineSelection()
+      await selectOneLine()
+      const measured = await waitUntil(() => js(measureHunkHeader), '已暂存块头测量')
+      const screenshot = await capture(window, 'diff-reading-1024-en-hunk-staged')
+      await cancelLineSelection()
+      return { ...measured, screenshotBytes: screenshot }
+    })().catch((error) => {
+      throw new Error(`${error.message}；已暂存块头=${JSON.stringify(stagedHunkDebug)}`)
+    })
+
+    for (const [label, state] of [['未暂存', unstagedHunk], ['已暂存', stagedHunk]]) {
+      if (!state) throw new Error(`${label}块头没有渲染`)
+      if (!state.rangeText) throw new Error(`${label}块头没有范围文字`)
+      // 范围文字必须有真实可见宽度，而且没有被折成一列竖排。
+      if (!(state.rangeVisibleWidth > 80)) {
+        throw new Error(`${label}块头范围文字可见宽度过小：${state.rangeVisibleWidth}px（${state.rangeText}）`)
+      }
+      if (state.rangeLines > 3) {
+        throw new Error(`${label}块头范围文字被折成 ${state.rangeLines} 行`)
+      }
+      // 块头高度回到正常量级：范围文字一行 + 操作按钮最多两行。缺陷时是 504px
+      // （文字被挤成 0 宽后竖排），所以 160px 既能挡住回归，也不锁死按钮换行。
+      if (state.hunkHeight > 160) {
+        throw new Error(`${label}块头高度异常：${state.hunkHeight}px ${JSON.stringify(state)}`)
+      }
+      if (state.contentOverflowX > 1 || state.documentOverflowX > 1) {
+        throw new Error(`${label}块头在折行下出现横向溢出：${state.contentOverflowX}/${state.documentOverflowX}`)
+      }
+      // 两个按钮都在视口内、尺寸正常、可点击。
+      if (state.buttons.length < 2) throw new Error(`${label}块头按钮缺失：${JSON.stringify(state.buttons)}`)
+      for (const button of state.buttons) {
+        if (!(button.width > 0 && button.height > 0)) {
+          throw new Error(`${label}块头按钮尺寸为 0：${button.label}`)
+        }
+        if (!button.inViewport) throw new Error(`${label}块头按钮不在视口内：${button.label}`)
+      }
+    }
+
+    // 回到未暂存区域，为键盘位置的检查准备一个稳定的 Diff。
+    await selectArea('unstaged')
+    await waitUntil(() => js(`Boolean(document.querySelector('.diff-content.keyboard-open'))`), '未暂存 Diff 的键盘导航可用')
+
+    // —— 3c. 键盘位置跨语言切换保留：高亮与 Enter 目标都不变 ——
+    await moveKeyboard(2)
+    const beforeLanguage = await readKeyboardState()
+    if (!beforeLanguage.activeCode) throw new Error('方向键没有定位到任何行')
+    await openSettings()
+    await waitUntil(() => chooseLanguage('简体中文'), '界面语言切回中文')
+    await closeSettings()
+    await waitUntil(() => js(`document.documentElement.lang === 'zh-CN'`), '中文界面渲染')
+    const afterLanguage = await readKeyboardState()
+    if (afterLanguage.activeCount !== 1) throw new Error(`语言切换后高亮数量异常：${afterLanguage.activeCount}`)
+    if (afterLanguage.activeRow !== beforeLanguage.activeRow) {
+      throw new Error(`语言切换改变了高亮行：${beforeLanguage.activeRow} → ${afterLanguage.activeRow}`)
+    }
+    if (afterLanguage.activeCode !== beforeLanguage.activeCode) {
+      throw new Error('语言切换改变了高亮行的代码')
+    }
+    // 块头文案确实跟着语言变了，说明重算发生了。
+    if (afterLanguage.hunkText === beforeLanguage.hunkText) {
+      throw new Error('语言切换没有刷新块头文案')
+    }
+    await pressEnter()
+    const editorRequests = await waitUntil(async () => {
+      const requests = await js('window.gitglass.__editorRequests()')
+      return requests.length ? requests : false
+    }, 'Enter 打开编辑器')
+    const lastRequest = editorRequests[editorRequests.length - 1]
+    if (lastRequest.line !== 2) {
+      throw new Error(`Enter 没有跳到同一行：${JSON.stringify(lastRequest)}`)
+    }
+    if (!/telemetry\.ts$/.test(lastRequest.path)) {
+      throw new Error(`Enter 打开的文件不对：${lastRequest.path}`)
+    }
+
     // —— 4. 重新加载页面 = 重启：三项偏好从偏好文件恢复 ——
     await window.loadFile(path.join(root, 'dist', 'index.html'))
+    await openUnstagedDiff()
     await waitForWorkspace()
     const restarted = await js(measure)
     if (restarted.wrap !== 'true' || restarted.fontSize !== '16px' || restarted.tabSize !== '2') {
@@ -360,6 +606,12 @@ app.whenReady().then(async () => {
         tabSize: restarted.tabSize,
         overflowX: restarted.overflowX,
       },
+      hunkHeader: { unstaged: unstagedHunk, staged: stagedHunk },
+      keyboard: {
+        before: beforeLanguage,
+        after: afterLanguage,
+        lastEditorRequest: lastRequest,
+      },
       savedPreferences,
       screenshots: {
         directory: screenshotRoot,
@@ -367,6 +619,8 @@ app.whenReady().then(async () => {
         wrappedZh: wrappedZhScreenshot,
         englishSettings: englishSettingsScreenshot,
         wrappedEnglish: englishScreenshot,
+        hunkUnstaged: unstagedHunk.screenshotBytes,
+        hunkStaged: stagedHunk.screenshotBytes,
       },
     }))
     finish(0)

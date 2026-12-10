@@ -89,6 +89,48 @@ describe('diff reading preferences in a real window (1024×680)', () => {
     expect(data.savedPreferences).toEqual({ fontSize: 16, wrap: true, tabSize: 2 })
   })
 
+  it('keeps the hunk header readable in both line-selection states while wrapping', () => {
+    // 缺陷复现：1024×680、英文、默认栏宽、16px、折行，点「Select lines」后块头的
+    // 范围文字被操作区挤成 0 宽并竖排，块头高度涨到 504px。修复后文字独占一行。
+    const data = readSummary()
+    for (const [label, state] of [['unstaged', data.hunkHeader.unstaged], ['staged', data.hunkHeader.staged]]) {
+      expect(state, label).toBeTruthy()
+      // 范围文字仍有真实可见宽度，而且是一行。
+      expect(state.rangeVisibleWidth, label).toBeGreaterThan(80)
+      expect(state.rangeLines, label).toBeLessThanOrEqual(2)
+      expect(state.rangeText, label).toMatch(/Old line 1–4 → new line 1–5/)
+      // 块头回到正常高度，而不是被竖排撑到几百像素。
+      expect(state.hunkHeight, label).toBeLessThanOrEqual(160)
+      // 折行下没有横向溢出。
+      expect(state.contentOverflowX, label).toBeLessThanOrEqual(1)
+      expect(state.documentOverflowX, label).toBeLessThanOrEqual(1)
+      // 两个操作按钮（按块 / 按行应用 / 取消选择）都在视口内且尺寸正常。
+      expect(state.buttons.length, label).toBeGreaterThanOrEqual(2)
+      for (const button of state.buttons) {
+        expect(button.width, `${label}:${button.label}`).toBeGreaterThan(0)
+        expect(button.height, `${label}:${button.label}`).toBeGreaterThan(0)
+        expect(button.inViewport, `${label}:${button.label}`).toBe(true)
+      }
+      // 已暂存一侧走的是取消暂存入口，名称里带 Unstage。
+      const labels = state.buttons.map((button) => button.label).join(' | ')
+      expect(labels, label).toContain(label === 'staged' ? 'Unstage' : 'Stage')
+    }
+  })
+
+  it('keeps the keyboard row and its editor target across a language switch', () => {
+    const data = readSummary()
+    const { before, after, lastEditorRequest } = data.keyboard
+    // 语言切换后高亮仍指向同一行，而且只有一处高亮。
+    expect(after.activeCount).toBe(1)
+    expect(after.activeRow).toBe(before.activeRow)
+    expect(after.activeCode).toBe(before.activeCode)
+    // 块头文案确实换语言了：说明 rows 重算了，只是没有清掉位置。
+    expect(before.hunkText).toContain('Old line')
+    expect(after.hunkText).toContain('旧版第')
+    // Enter 仍向编辑器传同一个文件与行号。
+    expect(lastEditorRequest).toMatchObject({ area: 'unstaged', path: 'src/telemetry.ts', line: 2 })
+  })
+
   it('writes the acceptance screenshots for the manual comparison', () => {
     const data = readSummary()
     for (const bytes of Object.values(data.screenshots)) {

@@ -5,7 +5,7 @@
 // 偏好后行号、块定位、按行选择、复制内容与编辑器跳转仍然使用原来的数据契约。
 // 真实窗口里的排版事实（折行、字号、Tab 宽度、1024×680 长行）在
 // tests/ui/diff-reading-window.test.cjs 里由真窗口探针覆盖。
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderApp } from '../support/render-app.mjs'
 import { fileFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
@@ -339,5 +339,127 @@ describe('diff reading preferences (rendered)', () => {
     // 语言切换只改文案：行号与代码文本仍是原来的。
     expect(view.container.querySelectorAll('.diff-content .diff-line')).toHaveLength(9)
     expect(view.container.textContent).toContain(LONG_LINE)
+  })
+
+  it('keeps the keyboard position and its editor target across a language switch', async () => {
+    const view = await renderWorkspace()
+    const diff = await waitFor(() => {
+      const node = view.container.querySelector('.diff-content.keyboard-open')
+      expect(node).toBeInTheDocument()
+      return node
+    })
+
+    // 方向键下移两次：第 2 条可打开行（新文件第 2 行）。
+    diff.focus();
+    await view.user.keyboard('{ArrowDown}');
+    await view.user.keyboard('{ArrowDown}');
+    const highlighted = () => view.container.querySelector('.diff-line.active');
+    expect(highlighted()).toHaveTextContent('const long = "xxxx');
+
+    // 切换语言只刷新块头文案，不能清掉高亮。
+    await view.user.click(screen.getByRole('button', { name: '设置' }))
+    const dialog = await screen.findByRole('dialog', { name: '设置' })
+    await view.user.click(within(dialog).getByRole('radio', { name: 'English' }))
+    await waitFor(() => expect(document.documentElement.lang).toBe('en-US'))
+    await view.user.click(within(dialog).getByRole('button', { name: 'Close settings' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull())
+
+    expect(view.container.querySelector('.diff-line.hunk')).toHaveTextContent('Old line 1')
+    const stillHighlighted = highlighted()
+    expect(stillHighlighted).not.toBeNull()
+    expect(stillHighlighted).toHaveTextContent('const long = "xxxx')
+
+    // Enter 仍向编辑器传同一个文件与行号。
+    view.container.querySelector('.diff-content.keyboard-open').focus();
+    await view.user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(view.gitglass.openInEditor).toHaveBeenCalledWith({
+        area: 'unstaged',
+        path: 'src/long.ts',
+        line: 2,
+        snapshot: SNAPSHOT,
+      })
+    })
+  })
+
+  it('still clears the keyboard position when the file or the patch changes', async () => {
+    const view = await renderWorkspace({
+      getState: async () => repositoryState({
+        files: [fileFixture({ path: 'src/long.ts' }), fileFixture({ path: 'src/other.ts' })],
+      }),
+    })
+    const diff = await waitFor(() => {
+      const node = view.container.querySelector('.diff-content.keyboard-open')
+      expect(node).toBeInTheDocument()
+      return node
+    })
+    diff.focus();
+    await view.user.keyboard('{ArrowDown}');
+    expect(view.container.querySelector('.diff-line.active')).not.toBeNull()
+
+    // 换文件：旧位置不属于新文档。
+    await view.user.click(screen.getByRole('button', { name: '选择文件 src/other.ts' }))
+    await waitFor(() => {
+      expect(view.container.querySelector('.diff-title')).toHaveTextContent('src/other.ts')
+    })
+    await waitFor(() => {
+      expect(view.container.querySelector('.diff-line.active')).toBeNull()
+    })
+  })
+
+  it('refuses to write before the first read settles, then saves only the changed field', async () => {
+    // 已保存 14px / 换行 / Tab 4，但首次读取延迟返回。
+    let finishRead
+    const setDiffReading = vi.fn(async (value) => ({ ok: true, diffReading: { ...value } }))
+    const view = await renderWorkspace({
+      getDiffReading: () => new Promise((resolve) => {
+        finishRead = () => resolve({ ok: true, diffReading: { fontSize: 14, wrap: true, tabSize: 4 } })
+      }),
+      setDiffReading,
+    })
+    const { dialog, group } = await openSettings(view)
+
+    // 读取未完成：三个控件与恢复按钮都禁用，写入入口也拒绝。
+    const fontSelect = within(group).getByLabelText('字号')
+    expect(fontSelect).toBeDisabled()
+    expect(within(group).getByLabelText('Tab 宽度')).toBeDisabled()
+    expect(within(group).getByRole('radio', { name: '自动换行' })).toBeDisabled()
+    expect(within(group).getByRole('button', { name: '恢复 Diff 阅读默认' })).toBeDisabled()
+    expect(setDiffReading).not.toHaveBeenCalled()
+
+    // 读取完成：控件换成已保存值。
+    await act(async () => { finishRead() })
+    await waitFor(() => {
+      expect(fontSelect).toBeEnabled()
+      expect(fontSelect).toHaveValue('14')
+      expect(within(group).getByLabelText('Tab 宽度')).toHaveValue('4')
+      expect(within(group).getByRole('radio', { name: '自动换行' })).toBeChecked()
+    })
+
+    // 只改字号：保存的仍是 16px / 换行 / Tab 4。
+    await view.user.selectOptions(fontSelect, '16')
+    await waitFor(() => {
+      expect(setDiffReading).toHaveBeenCalledWith({ fontSize: 16, wrap: true, tabSize: 4 })
+    })
+    expect(setDiffReading).toHaveBeenCalledTimes(1)
+    expect(within(dialog).getByRole('radio', { name: '自动换行' })).toBeChecked()
+  })
+
+  it('keeps the controls locked when the first read fails instead of writing defaults back', async () => {
+    const setDiffReading = vi.fn(async (value) => ({ ok: true, diffReading: { ...value } }))
+    const view = await renderWorkspace({
+      getDiffReading: async () => ({ ok: false, reason: '读取失败。' }),
+      setDiffReading,
+    })
+    // Diff 仍按默认值显示。
+    expect(rootFontSize()).toBe('12px')
+    expect(rootWrap()).toBe('false')
+
+    const { dialog, group } = await openSettings(view)
+    expect(within(group).getByLabelText('字号')).toBeDisabled()
+    expect(within(group).getByRole('radio', { name: '自动换行' })).toBeDisabled()
+    expect(within(group).getByRole('button', { name: '恢复 Diff 阅读默认' })).toBeDisabled()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('无法读取 Diff 阅读设置，将使用默认值。')
+    expect(setDiffReading).not.toHaveBeenCalled()
   })
 })
