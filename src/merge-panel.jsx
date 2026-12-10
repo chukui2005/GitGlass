@@ -246,6 +246,7 @@ export function ConflictPanel({
   const merging = conflicts?.mergeInProgress === true;
   const cherryPicking = conflicts?.operation === "cherry-pick";
   const reverting = conflicts?.operation === "revert";
+  const rebasing = conflicts?.operation === "rebase";
   if (!files.length && !merging && !conflicts?.reason) return null;
   const availability = conflicts?.availability || {};
   const continueHint = !merging
@@ -262,7 +263,9 @@ export function ConflictPanel({
         ? t("遴选提交产生了冲突。解决并暂存全部文件后，在终端运行 git cherry-pick --continue 继续，或运行 git cherry-pick --abort 放弃；应用重启后仍会识别这个状态。")
         : reverting
           ? t("回滚提交产生了冲突。解决并暂存全部文件后，在终端运行 git revert --continue 继续，或运行 git revert --abort 放弃；应用重启后仍会识别这个状态。")
-          : t("这些冲突来自其他操作；解决并暂存后按原有流程提交。")
+          : rebasing
+            ? t("交互式变基产生了冲突。解决并暂存全部文件后，在终端运行 git rebase --continue 继续，或运行 git rebase --abort 放弃；应用重启后仍会识别这个状态。")
+            : t("这些冲突来自其他操作；解决并暂存后按原有流程提交。")
       : "";
   return (
     <section className="conflict-panel" aria-label={t("合并冲突")} onKeyDown={moveConflictFocus}>

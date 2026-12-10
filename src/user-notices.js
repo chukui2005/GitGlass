@@ -85,10 +85,16 @@ const OPERATION_LABELS = {
 export function operationInProgressNotice(kind) {
   if (!kind) return null;
   // 合并可以在 GitGlass 里完成或中止（冲突面板），所以这里不再把用户支到终端；
-  // rebase / cherry-pick / revert 仍然只能在终端处理。遴选的首版不做安全的继续/
-  // 中止，因此把三种真实恢复方式都写清楚，重启后横幅仍然可见。
+  // rebase / cherry-pick / revert 仍然只能在终端处理。首版不做安全的继续/中止，
+  // 因此把三种真实恢复方式都写清楚，重启后横幅仍然可见。
   if (kind === "merge") {
     return { type: "error", text: "仓库正在进行合并；请在冲突面板解决冲突后继续或中止。" };
+  }
+  if (kind === "rebase") {
+    return {
+      type: "error",
+      text: "仓库正在进行变基操作。请在冲突面板解决并暂存冲突文件后，于终端运行 git rebase --continue 继续；需要跳过这个提交时运行 git rebase --skip；放弃则运行 git rebase --abort。",
+    };
   }
   if (kind === "cherry-pick") {
     return {
@@ -269,6 +275,56 @@ export function revertNotice(result) {
   return withReason(
     { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE },
   );
+}
+
+/**
+ * 交互式变基的反馈按 Git 的真实结局分开：成功（已核对改写后的顺序与说明）、冲突、
+ * 停在变基状态（需要 --continue / --skip）、没有产生改写与普通失败。
+ * 任何结局都不把 Git 的原始 stderr 透传到通知里，诊断只留在命令账本。
+ */
+export function rebaseNotice(result) {
+  const execution = result?.execution;
+  if (execution?.rejected || result?.record?.rejected) {
+    return {
+      type: "error",
+      text: `${REJECTION_PREFIX}${execution?.userMessage || result?.record?.userMessage || result?.reason || "请重新预览后重试。"}`,
+    };
+  }
+  if (result?.outcome === "rebased") {
+    const count = result?.verification?.expected?.length;
+    if (Number.isSafeInteger(count) && count > 0) {
+      return {
+        type: "success",
+        text: count === 1 ? "已按计划改写 1 个提交。" : "已按计划改写 {count} 个提交。",
+        params: count === 1 ? undefined : { count },
+      };
+    }
+    return { type: "success", text: "已按计划改写提交。" };
+  }
+  if (result?.outcome === "conflict") {
+    return {
+      type: "error",
+      text: "变基产生了冲突；Git 已停在变基状态并保留真实冲突文件。请在冲突面板解决并暂存冲突文件后，在终端运行 git rebase --continue 继续，或运行 git rebase --abort 放弃。",
+    };
+  }
+  if (result?.outcome === "stopped") {
+    return {
+      type: "error",
+      text: "Git 停在变基状态；请在终端运行 git rebase --continue 完成，或运行 git rebase --skip 跳过这个提交，或运行 git rebase --abort 放弃。",
+    };
+  }
+  if (result?.outcome === "unchanged") {
+    return { type: "error", text: "顺序与操作和原历史一致，Git 没有改写任何提交。" };
+  }
+  if (result?.outcome === "unconfirmed") {
+    return {
+      type: "error",
+      text: String(result?.reason || "").trim() || "变基已执行，但无法完整读取当前状态，请刷新后检查当前分支、HEAD、工作区与冲突状态。",
+      // 结果不可确认是一个需要用户核对的持久提醒，不能被普通的操作结束提示替换。
+      unconfirmed: true,
+    };
+  }
+  return { type: "error", text: String(result?.reason || "").trim() || GENERIC_GIT_FAILURE };
 }
 
 /** 「标记已处理」复用暂存逻辑，所以反馈也按暂存结果说。 */

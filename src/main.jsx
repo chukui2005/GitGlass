@@ -4,6 +4,7 @@ import {
   ArrowClockwise,
   ArrowCounterClockwise,
   ArrowSquareOut,
+  ArrowsDownUp,
   ArrowsLeftRight,
   CheckCircle,
   CloudArrowDown,
@@ -41,6 +42,7 @@ import { GENERIC_GIT_FAILURE, editorOpenNotice, hunkLineOperationNotice, hunkOpe
 import { AUTO_DISMISS_MS, createNoticeTimer, isUnconfirmedNotice, noticeTimerKey, syncNoticeTimer } from "./notice-lifecycle.js";
 import { cherryPickReasonText } from "./cherry-pick-reason.js";
 import { revertReasonText } from "./revert-reason.js";
+import { moveRebaseEntry, toggleRebaseFixup } from "./rebase-plan-model.js";
 import { canStartRepositoryContextOperation, resolveRepositoryRefresh } from "./repository-refresh.js";
 import { shouldRefreshOnChange } from "./auto-refresh.js";
 import { isBlockingContextOpen, resolveShortcut, shortcutLabel } from "./shortcut-policy.js";
@@ -54,6 +56,7 @@ import { useCloneRepository } from "./use-clone-repository.js";
 import { useMerge } from "./use-merge.js";
 import { useCherryPick } from "./use-cherry-pick.js";
 import { useRevert } from "./use-revert.js";
+import { useRebase } from "./use-rebase.js";
 import { usePanelResize } from "./use-panel-resize.js";
 import { useStash } from "./use-stash.js";
 import { StashApplyContext, StashSaveContext, StashSection } from "./stash-panel.jsx";
@@ -66,6 +69,7 @@ import { I18nProvider, t } from "./i18n.js";
 import { ConflictPanel, MergeAbortContext, MergeTaskContext, MergetoolContext } from "./merge-panel.jsx";
 import { CherryPickContext } from "./cherry-pick-panel.jsx";
 import { RevertContext } from "./revert-panel.jsx";
+import { RebaseContext } from "./rebase-panel.jsx";
 import { HistoryGraphNotice, HistoryRefs } from "./history-graph.jsx";
 import {
   BatchStageToolbar,
@@ -432,6 +436,21 @@ export function App() {
     setFocusedOperationId,
     onNeedsWorkspace: () => setHistoryMode(false),
   });
+  // 交互式变基（首版）：从历史视图选一个保留的基点，预览它之后的连续线性提交。
+  // 顺序与 fixup 每次调整都重新交给主进程校验；冲突时切回工作区，让已有冲突面板
+  // 与「停在变基状态」横幅接手（首版不在应用内继续或中止）。
+  const rebase = useRebase({
+    gitglass: window.gitglass,
+    repo,
+    loading,
+    setLoading,
+    refreshLedger,
+    refreshAll,
+    setNotice,
+    presetLedger,
+    setFocusedOperationId,
+    onNeedsWorkspace: () => setHistoryMode(false),
+  });
   const staged = useMemo(
     () => state.files.filter((file) => file.area === "staged"),
     [state.files],
@@ -664,6 +683,7 @@ export function App() {
     merge.resetMerge();
     cherry.resetCherryPick();
     revert.resetRevert();
+    rebase.resetRebase();
     setBranches([]);
     resetHistoryState();
     applyOverview(null);
@@ -979,6 +999,7 @@ export function App() {
     merge.resetMerge();
     cherry.resetCherryPick();
     revert.resetRevert();
+    rebase.resetRebase();
     // 新仓库从收起态开始：总览按需读取，不会带着旧仓库的数据自动展开。
     setStagedOverviewOpen(false);
     setStagedOverview({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
@@ -1064,7 +1085,7 @@ export function App() {
     remoteTask,
     recoveryOpen,
     cloneOpen: clone.open,
-  }) || Boolean(stash.task) || mergeContextOpen || Boolean(cherry.cherryTask) || Boolean(revert.revertTask);
+  }) || Boolean(stash.task) || mergeContextOpen || Boolean(cherry.cherryTask) || Boolean(revert.revertTask) || Boolean(rebase.rebaseTask);
   const blockingContextOpen = modalOpen || updates.open;
   // A merge/rebase in progress is state, not a transient message: keep it
   // visible until the user resolves it, even if a notice is dismissed.
@@ -1081,11 +1102,17 @@ export function App() {
     state?.operation === "revert" && revert.revertOutcomeNotice && !revert.revertOutcomeNotice.unconfirmed
       ? revert.revertOutcomeNotice
       : null;
+  // 变基停在 Git 里时优先显示这次变基的具体结局：冲突要 --continue / --abort，
+  // 空提交要 --skip。仓库恢复正常后（state.operation 变空）再清除。
+  const rebaseOperationBanner =
+    state?.operation === "rebase" && rebase.rebaseOutcomeNotice && !rebase.rebaseOutcomeNotice.unconfirmed
+      ? rebase.rebaseOutcomeNotice
+      : null;
   // 未确认结果需要用户核对，优先级高于“仓库正在进行某个操作”的常驻横幅；
   // 否则冲突/回滚状态会遮住带关闭与固定控件的提醒。
   const workspaceBanner = notice?.unconfirmed
     ? notice
-    : cherryOperationBanner || revertOperationBanner || operationBanner || notice;
+    : cherryOperationBanner || revertOperationBanner || rebaseOperationBanner || operationBanner || notice;
   // 动态原因必须在渲染时按当前界面语言生成，不能把主进程返回的中文兜底文案
   // 直接塞进通知；路径、祖先路径和错误码由对应的 reason 格式化器原样保留。
   // 应用生成的参数（例如本地拒绝原因）先单独翻译，再交给前缀模板插值。
@@ -1104,6 +1131,7 @@ export function App() {
     : "";
   const clearCherryOutcome = cherry.clearCherryOutcome;
   const clearRevertOutcome = revert.clearRevertOutcome;
+  const clearRebaseOutcome = rebase.clearRebaseOutcome;
   const noticeWaiting = noticeHovered || noticeFocused;
   // 横幅被 ×、自动收起或被另一条通知替换时不会有对应的 mouseleave，暂停标志
   // 必须归零；但“钉住/取消钉住”只是同一个横幅换了 pinned 属性，不能清掉
@@ -1143,11 +1171,12 @@ export function App() {
     }
     clearCherryOutcome();
     clearRevertOutcome();
+    clearRebaseOutcome();
     if (operationNoticeRef.current) {
       operationNoticeRef.current = null;
       setNotice((current) => (isUnconfirmedNotice(current) ? current : operationFinishedNotice()));
     }
-  }, [state?.operation, clearCherryOutcome, clearRevertOutcome]);
+  }, [state?.operation, clearCherryOutcome, clearRevertOutcome, clearRebaseOutcome]);
   // 关闭提交后，模态已卸载，顶栏按钮也已恢复可用。
   // 直接恢复焦点，让被遮挡或最小化的窗口也能保留键盘位置。
   useEffect(() => {
@@ -1184,6 +1213,7 @@ export function App() {
     if (stash.task) { stash.cancel(); return; }
     if (cherry.cherryTask) { cherry.cancelCherryPick(); return; }
     if (revert.revertTask) { revert.cancelRevert(); return; }
+    if (rebase.rebaseTask) { rebase.cancelRebase(); return; }
     if (safetyPlan) { setSafetyPlan(null); return; }
     if (branchPlan) { setBranchPlan(null); return; }
     if (remotePlan) { setRemotePlan(null); return; }
@@ -1331,6 +1361,17 @@ export function App() {
       onPrepare={revert.prepareRevert}
       onConfirm={revert.confirmRevert}
       onCancel={revert.cancelRevert}
+    />
+  ) : rebase.rebaseTask ? (
+    <RebaseContext
+      task={rebase.rebaseTask}
+      loading={loading}
+      preparing={rebase.rebasePreparing}
+      onMove={(index, delta) => rebase.adjustRebase(moveRebaseEntry(rebase.rebaseTask?.order, index, delta))}
+      onToggleFixup={(index) => rebase.adjustRebase(toggleRebaseFixup(rebase.rebaseTask?.order, index))}
+      onPrepare={() => rebase.prepareRebase()}
+      onConfirm={rebase.confirmRebase}
+      onCancel={rebase.cancelRebase}
     />
   ) : safetyPlan ? (
     <SafetyContext
@@ -1895,6 +1936,17 @@ export function App() {
               onConfirm={revert.confirmRevert}
               onCancel={revert.cancelRevert}
             />
+          ) : rebase.rebaseTask ? (
+            <RebaseContext
+              task={rebase.rebaseTask}
+              loading={loading}
+              preparing={rebase.rebasePreparing}
+              onMove={(index, delta) => rebase.adjustRebase(moveRebaseEntry(rebase.rebaseTask?.order, index, delta))}
+              onToggleFixup={(index) => rebase.adjustRebase(toggleRebaseFixup(rebase.rebaseTask?.order, index))}
+              onPrepare={() => rebase.prepareRebase()}
+              onConfirm={rebase.confirmRebase}
+              onCancel={rebase.cancelRebase}
+            />
           ) : historyFile ? (
             <div className="inspector-flow">
               <div className="inspector-heading"><span>{t("文件历史")}</span><h2 title={historyFile.path}>{historyFile.path}</h2></div>
@@ -1988,6 +2040,19 @@ export function App() {
               </button>
               <p className="inspector-copy">
                 {t("撤销会创建一个新的反向提交；原提交不会被删除或改写，确认前会先显示固定命令与风险。首版只支持普通、非合并提交。")}
+              </p>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => rebase.requestRebase(historySelected)}
+                disabled={loading}
+                title={t("改写所选基点之后的提交（先预览，不会立即执行）")}
+              >
+                <ArrowsDownUp size={15} aria-hidden="true" />
+                {t("交互式变基…")}
+              </button>
+              <p className="inspector-copy">
+                {t("交互式变基会改写基点之后的提交 ID；首版只支持重排与 fixup，确认前会先显示范围、顺序与 fixup 目标。")}
               </p>
               <section className="history-files">
                 <h3>{t("改动文件")}</h3>

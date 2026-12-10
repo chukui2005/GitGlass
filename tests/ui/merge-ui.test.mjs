@@ -231,6 +231,25 @@ describe('conflict view (rendered)', () => {
     expect(panel.getByText('这些冲突来自其他操作；解决并暂存后按原有流程提交。')).toBeInTheDocument()
   })
 
+  it('points a rebase conflict at the rebase commands instead of the generic hint', async () => {
+    await renderMerge({
+      getConflicts: async () => mergeConflicts({
+        mergeInProgress: false,
+        mergeHead: '',
+        operation: 'rebase',
+        availability: { continue: false, abort: false, mergetool: true },
+      }),
+    })
+    const panel = within(await waitFor(() => conflictPanel()))
+    // 变基没有 MERGE_HEAD：继续 / 中止合并按钮绝不出现，提示只给真实命令。
+    expect(panel.queryByRole('button', { name: '继续合并（创建合并提交）' })).toBeNull()
+    expect(panel.queryByRole('button', { name: '中止合并' })).toBeNull()
+    const hint = panel.getByText(/交互式变基产生了冲突/)
+    expect(hint).toHaveTextContent('git rebase --continue')
+    expect(hint).toHaveTextContent('git rebase --abort')
+    expect(panel.queryByText('这些冲突来自其他操作；解决并暂存后按原有流程提交。')).toBeNull()
+  })
+
   it('locates the selected conflict file in the diff pane', async () => {
     const getDiff = vi.fn(async () => ({ ok: true, stdout: '', area: 'unstaged', path: 'shared.txt' }))
     const { user } = await renderMerge({ getConflicts: async () => mergeConflicts(), getDiff })
