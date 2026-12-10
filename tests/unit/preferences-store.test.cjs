@@ -6,7 +6,9 @@ const {
   DEFAULT_DIFF_READING,
   DEFAULT_EDITOR,
   DEFAULT_LANGUAGE,
+  MAX_FILE_BYTES,
   PreferencesStore,
+  isPreferencesTooLargeError,
   normalizeStoredAppearance,
   normalizeStoredDiffReading,
   normalizeStoredEditor,
@@ -498,5 +500,106 @@ describe('preferences.json diff reading group', () => {
     expect(store.value.diffReading).toEqual({ fontSize: 14, wrap: true, tabSize: 2 })
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).diffReading).toEqual({ fontSize: 14, wrap: true, tabSize: 2 })
     expect(fs.existsSync(`${file}.tmp`)).toBe(false)
+  })
+})
+
+describe('preferences.json size limit', () => {
+  // 一份刚好在 64 KiB 读取上限内的旧配置（没有 `diffReading` 组）。保存 Diff 偏好
+  // 会给文件加上这一组、把字节数顶过上限：修复前写入成功，重启读取却因为
+  // `statSync().size > MAX_FILE_BYTES` 整体回退默认值，主题、语言、编辑器与扩展组
+  // 一起丢失。填充用 ASCII，所以字节数可以直接按字符数推算。
+  function legacyPreferencesAtLimit({ withDiffReading = false } = {}) {
+    /** @type {Record<string, unknown>} */
+    const value = {
+      appearance: { theme: 'light', accent: 'blue' },
+      language: { locale: 'zh-CN' },
+      editor: { kind: 'system', path: '' },
+      future: { padding: '' },
+    }
+    if (withDiffReading) value.diffReading = { fontSize: 11, wrap: false, tabSize: 8 }
+    const base = Buffer.byteLength(JSON.stringify(value), 'utf8')
+    value.future.padding = 'x'.repeat(MAX_FILE_BYTES - base)
+    const text = JSON.stringify(value)
+    expect(Buffer.byteLength(text, 'utf8')).toBe(MAX_FILE_BYTES)
+    return text
+  }
+
+  it('refuses a write that would exceed the read limit and keeps the file and memory unchanged', () => {
+    const file = path.join(temporaryDirectory(), 'preferences.json')
+    fs.writeFileSync(file, legacyPreferencesAtLimit())
+    const before = fs.readFileSync(file)
+    const store = new PreferencesStore(file)
+    const memoryBefore = JSON.parse(JSON.stringify(store.value))
+
+    let thrown
+    try {
+      store.saveDiffReading({ fontSize: 16, wrap: true, tabSize: 4 })
+    } catch (error) {
+      thrown = error
+    }
+    expect(isPreferencesTooLargeError(thrown)).toBe(true)
+    expect(thrown.message).toContain('64 KiB')
+    // 文件字节与内存快照都没有变化，也没有留下临时文件。
+    expect(fs.readFileSync(file).equals(before)).toBe(true)
+    expect(store.value).toEqual(memoryBefore)
+    expect(fs.existsSync(`${file}.tmp`)).toBe(false)
+  })
+
+  it('accepts a write that lands exactly on the limit and reloads it after a restart', () => {
+    const file = path.join(temporaryDirectory(), 'preferences.json')
+    const legacy = legacyPreferencesAtLimit()
+    // 把填充收短到「写入这一组之后正好等于上限」。
+    const target = JSON.parse(legacy)
+    target.diffReading = { fontSize: 16, wrap: true, tabSize: 4 }
+    const delta = Buffer.byteLength(JSON.stringify(target), 'utf8') - MAX_FILE_BYTES
+    target.future.padding = target.future.padding.slice(delta)
+    fs.writeFileSync(file, JSON.stringify(target))
+
+    const store = new PreferencesStore(file)
+    // 内容不变的重写正好落在上限上：必须接受（不能因为差一字节就永远存不进去）。
+    expect(store.saveDiffReading({ fontSize: 16, wrap: true, tabSize: 4 })).toEqual({
+      fontSize: 16,
+      wrap: true,
+      tabSize: 4,
+    })
+    expect(fs.statSync(file).size).toBe(MAX_FILE_BYTES)
+    const restarted = new PreferencesStore(file).value
+    expect(restarted.diffReading).toEqual({ fontSize: 16, wrap: true, tabSize: 4 })
+    expect(restarted.appearance).toEqual({ theme: 'light', accent: 'blue' })
+    expect(restarted.future).toEqual(target.future)
+  })
+
+  it('reports the size cause for every group and leaves the other groups readable', () => {
+    const file = path.join(temporaryDirectory(), 'preferences.json')
+    fs.writeFileSync(file, legacyPreferencesAtLimit())
+    const before = fs.readFileSync(file)
+    const store = new PreferencesStore(file)
+    const memoryBefore = JSON.parse(JSON.stringify(store.value))
+
+    // 四组都换成序列化更长的值：每一种都必须被同一个上限挡住。
+    for (const attempt of [
+      () => store.saveDiffReading({ fontSize: 16, wrap: true, tabSize: 4 }),
+      () => store.saveAppearance({ theme: 'system', accent: 'violet' }),
+      () => store.saveLanguage({ locale: 'system' }),
+      () => store.saveEditor({ kind: 'custom', path: customEditor.path }),
+    ]) {
+      let thrown
+      try {
+        attempt()
+      } catch (error) {
+        thrown = error
+      }
+      expect(isPreferencesTooLargeError(thrown)).toBe(true)
+      expect(fs.readFileSync(file).equals(before)).toBe(true)
+      expect(store.value).toEqual(memoryBefore)
+    }
+
+    // 重开后四组与扩展组仍然可读，没有被「超限」这次失败波及。
+    const restarted = new PreferencesStore(file).value
+    expect(restarted.appearance).toEqual({ theme: 'light', accent: 'blue' })
+    expect(restarted.language).toEqual({ locale: 'zh-CN' })
+    expect(restarted.editor).toEqual({ kind: 'system', path: '' })
+    expect(restarted.diffReading).toEqual({ ...DEFAULT_DIFF_READING })
+    expect(restarted.future).toEqual(memoryBefore.future)
   })
 })

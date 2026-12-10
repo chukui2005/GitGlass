@@ -1,4 +1,4 @@
-const { DEFAULT_DIFF_READING, parseDiffReadingUpdate } = require('./preferences-store.cjs')
+const { DEFAULT_DIFF_READING, isPreferencesTooLargeError, parseDiffReadingUpdate } = require('./preferences-store.cjs')
 
 /**
  * @typedef {{ fontSize: 11 | 12 | 13 | 14 | 16, wrap: boolean, tabSize: 2 | 4 | 8 }} DiffReading
@@ -39,7 +39,9 @@ class DiffReadingService {
   /**
    * Persist a complete diff reading group. Invalid input is rejected before it
    * reaches the disk; a failed write keeps the previous snapshot and is
-   * reported as a failure instead of being published as saved.
+   * reported as a failure instead of being published as saved. A save that
+   * would push the preferences file past the read limit is refused with its own
+   * reason, because "check the folder's write permission" would be misleading.
    *
    * @param {unknown} input
    * @returns {{ ok: true } & DiffReadingSnapshot | { ok: false, reason: string }}
@@ -49,7 +51,10 @@ class DiffReadingService {
     if (parsed.ok === false) return { ok: false, reason: parsed.reason }
     try {
       this.store.saveDiffReading(parsed.diffReading)
-    } catch {
+    } catch (error) {
+      if (isPreferencesTooLargeError(error)) {
+        return { ok: false, reason: 'Diff 阅读设置保存后会让偏好配置超过 64 KiB 上限，未保存。' }
+      }
       return { ok: false, reason: '无法保存 Diff 阅读设置，请检查用户数据目录的写入权限后重试。' }
     }
     return { ok: true, ...this.snapshot() }

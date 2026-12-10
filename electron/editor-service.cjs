@@ -4,6 +4,7 @@ const { spawn: nodeSpawn } = require('node:child_process')
 const {
   DEFAULT_EDITOR,
   isAbsoluteEditorPath,
+  isPreferencesTooLargeError,
   parseEditorUpdate,
 } = require('./preferences-store.cjs')
 
@@ -455,7 +456,10 @@ class EditorService {
     if (parsed.ok === false) return { ok: false, reason: parsed.reason }
     try {
       this.store.saveEditor(parsed.editor)
-    } catch {
+    } catch (error) {
+      if (isPreferencesTooLargeError(error)) {
+        return { ok: false, reason: '编辑器设置保存后会让偏好配置超过 64 KiB 上限，未保存。' }
+      }
       return { ok: false, reason: '无法保存编辑器设置，请检查用户数据目录的写入权限后重试。' }
     }
     return this.read()

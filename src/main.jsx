@@ -2408,6 +2408,7 @@ export function App() {
           onResetEditor={editor.reset}
           diffReading={diffReading.diffReading}
           diffReadingSaving={diffReading.saving}
+          diffReadingReady={diffReading.ready}
           diffReadingError={diffReading.error}
           onDiffReadingChange={diffReading.update}
           onDiffReadingReset={diffReading.reset}

@@ -84,6 +84,11 @@ describe('renderer translation catalog', () => {
       'Diff 字号只能是 11、12、13、14 或 16 像素。',
       '自动换行只能是开启或关闭。',
       'Tab 宽度只能是 2、4 或 8。',
+      '偏好配置超过 64 KiB 上限，未保存。',
+      'Diff 阅读设置保存后会让偏好配置超过 64 KiB 上限，未保存。',
+      '外观设置保存后会让偏好配置超过 64 KiB 上限，未保存。',
+      '语言设置保存后会让偏好配置超过 64 KiB 上限，未保存。',
+      '编辑器设置保存后会让偏好配置超过 64 KiB 上限，未保存。',
     ]
     for (const key of keys) {
       const english = translate('en-US', key)
