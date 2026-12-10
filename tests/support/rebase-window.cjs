@@ -1,0 +1,387 @@
+// Interactive-rebase acceptance: real Electron window + real local Git repository.
+//
+// Scenario A: history → base → plan → fixup → confirm → real rewrite → verified
+//             order, messages and file contents.
+// Scenario B: reorder → conflict → real rebase state survives a window restart →
+//             abort (terminal command, exactly as the UI names it) restores HEAD.
+// The preload runs the production InteractiveRebaseService, so every click goes
+// through the same code the main process registers behind rebase:prepare/execute.
+// Every checkpoint below re-reads the repository with an independent Git call.
+const { app, BrowserWindow } = require('electron')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { execFileSync } = require('node:child_process')
+
+const root = path.join(__dirname, '..', '..')
+const screenshotRoot = process.env.GITGLASS_SCREENSHOT_DIR || path.join(root, '.screenshots', 'interactive-rebase')
+const temporaryRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-rebase-window-')))
+const profile = path.join(temporaryRoot, 'profile')
+fs.mkdirSync(profile)
+
+app.setPath('userData', profile)
+app.disableHardwareAcceleration()
+app.commandLine.appendSwitch('force-device-scale-factor', '1')
+// The probe closes a window and opens another ("restart" scenario). Electron quits
+// the whole app when the last window closes, which would make the second loadFile
+// fail with ERR_FAILED, so this probe owns the lifecycle itself.
+app.on('window-all-closed', () => {})
+
+function finish(code) {
+  for (const window of BrowserWindow.getAllWindows()) window.destroy()
+  delete process.env.GITGLASS_REBASE_REPOSITORY
+  try {
+    fs.rmSync(temporaryRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
+  } catch {}
+  app.exit(code)
+}
+const fail = (error) => {
+  console.error('[REBASE-WINDOW-ERROR] ' + (error && error.stack ? error.stack : error))
+  finish(1)
+}
+process.on('uncaughtException', fail)
+process.on('unhandledRejection', fail)
+const watchdog = setTimeout(() => fail(new Error('变基窗口探针 180 秒未完成')), 180_000)
+watchdog.unref?.()
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+async function waitUntil(check, label, timeout = 30_000) {
+  const deadline = Date.now() + timeout
+  let last
+  for (;;) {
+    last = await check()
+    if (last) return last
+    if (Date.now() >= deadline) throw new Error(`等待超时：${label}；最后观测值 ${JSON.stringify(last)}`)
+    await pause(25)
+  }
+}
+
+const git = (repo, args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true })
+const write = (repo, relative, content) => fs.writeFileSync(path.join(repo, relative), content, 'utf8')
+const labelSelector = (label) => `[aria-label=${JSON.stringify(label)}]`
+const read = (repo, relative) => fs.readFileSync(path.join(repo, relative), 'utf8')
+const exists = (repo, relative) => fs.existsSync(path.join(repo, relative))
+
+// A linear history with three independent commits, so reordering never conflicts.
+function buildLinearRepository(repo) {
+  fs.mkdirSync(repo, { recursive: true })
+  execFileSync('git', ['init', '-q', '-b', 'main', repo], { encoding: 'utf8', windowsHide: true })
+  git(repo, ['config', 'user.name', 'Rebase Probe'])
+  git(repo, ['config', 'user.email', 'rebase-probe@test.local'])
+  git(repo, ['config', 'core.autocrlf', 'false'])
+  // An editor that cannot run proves no step ever opens one.
+  git(repo, ['config', 'core.editor', 'gitglass-editor-must-not-run'])
+  git(repo, ['config', 'sequence.editor', 'gitglass-sequence-editor-must-not-run'])
+  write(repo, 'a.txt', 'base\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-q', '-m', 'chore: base'])
+  const base = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, 'a.txt', 'one\n')
+  git(repo, ['commit', '-q', '-am', 'feat: one'])
+  const first = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, 'b.txt', 'two\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-q', '-m', 'feat: two'])
+  const second = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, 'c.txt', 'three\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-q', '-m', 'feat: three'])
+  const third = git(repo, ['rev-parse', 'HEAD']).trim()
+  return { base, first, second, third, head: third }
+}
+
+// The same line changed on both commits, so reordering stops on a real conflict.
+function buildConflictingRepository(repo) {
+  fs.mkdirSync(repo, { recursive: true })
+  execFileSync('git', ['init', '-q', '-b', 'main', repo], { encoding: 'utf8', windowsHide: true })
+  git(repo, ['config', 'user.name', 'Rebase Probe'])
+  git(repo, ['config', 'user.email', 'rebase-probe@test.local'])
+  git(repo, ['config', 'core.autocrlf', 'false'])
+  git(repo, ['config', 'core.editor', 'gitglass-editor-must-not-run'])
+  git(repo, ['config', 'sequence.editor', 'gitglass-sequence-editor-must-not-run'])
+  write(repo, 'shared.txt', 'line1\nline2\nline3\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-q', '-m', 'chore: base'])
+  const base = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, 'shared.txt', 'first\nline2\nline3\n')
+  git(repo, ['commit', '-q', '-am', 'feat: first'])
+  const first = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, 'shared.txt', 'second\nline2\nline3\n')
+  git(repo, ['commit', '-q', '-am', 'feat: second'])
+  const second = git(repo, ['rev-parse', 'HEAD']).trim()
+  return { base, first, second, head: second }
+}
+
+function createWindow(repo) {
+  process.env.GITGLASS_REBASE_REPOSITORY = repo
+  const window = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    show: false,
+    useContentSize: true,
+    paintWhenInitiallyHidden: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'rebase-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      backgroundThrottling: false,
+    },
+  })
+  window.webContents.on('console-message', (event) => {
+    if (event.level === 'error') console.error('[RENDERER] ' + event.message)
+  })
+  return window
+}
+
+async function openWorkbench(window, { expectBranch = 'main' } = {}) {
+  const js = (body) => window.webContents.executeJavaScript(body)
+  await window.loadFile(path.join(root, 'dist', 'index.html'))
+  await waitUntil(() => js(`Boolean(document.querySelector(${JSON.stringify(labelSelector('历史审查'))}))`), '顶栏历史审查入口')
+  window.show()
+  await waitUntil(() => js('document.hasFocus() && !document.hidden'), '探针窗口可见')
+  // 变基进行中 HEAD 是分离的（`git branch --show-current` 为空），所以重启场景
+  // 只要求顶栏已经读到某个分支状态，而不是固定的分支名。
+  await waitUntil(
+    () => js(`Boolean(document.querySelector('.top-state code')?.textContent.trim())`),
+    expectBranch ? `工作区读到 ${expectBranch} 分支` : '工作区读到分支状态',
+  )
+  if (expectBranch) {
+    await waitUntil(() => js(`document.querySelector('.top-state code')?.textContent === ${JSON.stringify(expectBranch)}`), `工作区读到 ${expectBranch} 分支`)
+  }
+  return js
+}
+
+async function restart(window, repo, options = {}) {
+  window.destroy()
+  const next = createWindow(repo)
+  const js = await openWorkbench(next, options)
+  return { window: next, js }
+}
+
+function clickWhenEnabled(js, selector, label) {
+  return waitUntil(
+    () =>
+      js(`(() => {
+        const button = document.querySelector(${JSON.stringify(selector)})
+        if (!button || button.disabled) return false
+        button.click()
+        return true
+      })()`),
+    label,
+  )
+}
+
+function clickTextWhenEnabled(js, text, scope = '.context-panel') {
+  return waitUntil(
+    () =>
+      js(`(() => {
+        const button = [...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find((node) => node.textContent.trim() === ${JSON.stringify(text)})
+        if (!button || button.disabled) return false
+        button.click()
+        return true
+      })()`),
+    `点击 ${text}`,
+  )
+}
+
+// History review → select the base commit → open the rebase planner.
+async function openPlanner(js, subject) {
+  await clickWhenEnabled(js, labelSelector('历史审查'), '切换到历史审查')
+  await waitUntil(() => js(`Boolean(document.querySelector(${JSON.stringify(labelSelector(`查看提交 ${subject}`))}))`), '历史列表出现基点提交')
+  await clickWhenEnabled(js, labelSelector(`查看提交 ${subject}`), '选中基点提交')
+  // 入口按钮的可访问名称来自可见文案（没有 aria-label），因此按文字点击。
+  await clickTextWhenEnabled(js, '交互式变基…', '.context-panel')
+  await waitUntil(() => js(`Boolean(document.querySelector('.rebase-plan'))`), '变基计划面')
+}
+
+async function capture(window, name) {
+  const image = await window.webContents.capturePage()
+  fs.mkdirSync(screenshotRoot, { recursive: true })
+  fs.writeFileSync(path.join(screenshotRoot, `${name}.png`), image.toPNG())
+  return image.toPNG().length
+}
+
+const planFacts = (js) =>
+  js(`(() => {
+    const panel = document.querySelector('.rebase-plan')
+    if (!panel) return null
+    const facts = {}
+    for (const row of panel.querySelectorAll('.file-facts > div')) {
+      const key = row.querySelector('dt')?.textContent.trim()
+      const value = row.querySelector('dd')?.textContent.trim()
+      if (key) facts[key] = value
+    }
+    const entries = [...panel.querySelectorAll('.rebase-entry')].map((node) => ({
+      code: node.querySelector('code')?.textContent.trim(),
+      subject: node.querySelector('.rebase-entry-subject')?.textContent.trim(),
+      note: node.querySelector('.rebase-entry-note')?.textContent.trim(),
+    }))
+    return {
+      heading: panel.querySelector('h2')?.textContent.trim(),
+      facts,
+      entries,
+      todo: panel.querySelector('.rebase-todo')?.textContent || '',
+      command: panel.querySelector('.planned-command code')?.textContent.trim() || '',
+      hint: panel.querySelector('.inspector-hint')?.textContent.trim() || '',
+      confirmDisabled: Boolean([...panel.querySelectorAll('button')].find((node) => node.textContent.trim() === '确认改写')?.disabled),
+    }
+  })()`)
+
+async function runScenarioA(repo) {
+  const fixture = buildLinearRepository(repo)
+  const window = createWindow(repo)
+  const js = await openWorkbench(window)
+  await openPlanner(js, 'chore: base')
+
+  // ---- 计划：基点 / 分支 / 原 HEAD / 将改写的提交 / 顺序 / fixup 目标 / todo / 命令。
+  const initialPlan = await waitUntil(async () => {
+    const facts = await planFacts(js)
+    return facts && facts.entries.length === 3 ? facts : false
+  }, '变基计划加载')
+  if (initialPlan.command !== `git rebase --interactive --no-autostash --no-autosquash -- ${fixture.base}`) {
+    throw new Error(`计划命令不符：${initialPlan.command}`)
+  }
+  if (!initialPlan.todo.includes(`pick ${fixture.first}`) || !initialPlan.todo.includes(`pick ${fixture.third}`)) {
+    throw new Error(`todo 不符：${initialPlan.todo}`)
+  }
+  if (!initialPlan.confirmDisabled) throw new Error('原样顺序的计划必须禁用确认')
+  const screenshotPlan = await capture(window, 'rebase-plan')
+
+  // ---- fixup：把第二条合入第一条（保留第一条的说明）。
+  await clickWhenEnabled(js, labelSelector(`把提交 ${fixture.second.slice(0, 7)} 改为 fixup`), '把第二条改为 fixup')
+  const fixupPlan = await waitUntil(async () => {
+    const facts = await planFacts(js)
+    return facts && facts.entries.some((entry) => entry.note?.startsWith('fixup：')) ? facts : false
+  }, 'fixup 计划刷新')
+  if (fixupPlan.confirmDisabled) throw new Error('fixup 之后确认必须可用')
+  const screenshotFixup = await capture(window, 'rebase-fixup')
+
+  // ---- 确认：真实改写。
+  await clickTextWhenEnabled(js, '确认改写')
+  const notice = await waitUntil(
+    () => js(`document.querySelector('.app-notice')?.textContent.trim() || ''`),
+    '改写完成通知',
+  )
+  const planGone = await waitUntil(() => js(`!document.querySelector('.rebase-plan')`), '计划面关闭')
+
+  const after = {
+    head: git(repo, ['rev-parse', 'HEAD']).trim(),
+    subjects: git(repo, ['log', '--reverse', '--format=%s', `${fixture.base}..HEAD`]).trim().split(/\r?\n/).filter(Boolean),
+    hashes: git(repo, ['log', '--reverse', '--format=%H', `${fixture.base}..HEAD`]).trim().split(/\r?\n/).filter(Boolean),
+    status: git(repo, ['status', '--porcelain=v1']).trim(),
+    a: read(repo, 'a.txt'),
+    b: read(repo, 'b.txt'),
+    c: read(repo, 'c.txt'),
+    rebaseStateLeft: exists(repo, '.git/rebase-merge') || exists(repo, '.git/rebase-apply'),
+  }
+  // 原 HEAD 仍可通过 reflog 找回。
+  const reflog = git(repo, ['reflog', '--format=%H']).trim().split(/\r?\n/)
+  const ledger = await js(`window.gitglass.getLedger()`)
+  const executed = ledger
+    .filter((record) => record.source === 'user' && record.argv[1] === 'rebase' && !record.rejected)
+    .map((record) => ({ argv: record.argv, ok: record.ok, exitCode: record.exitCode }))
+  const screenshotDone = await capture(window, 'rebase-done')
+  window.destroy()
+  return {
+    fixture,
+    initialPlan,
+    fixupPlan,
+    notice,
+    planGone,
+    after,
+    originalHeadRecoverable: reflog.includes(fixture.head),
+    executed,
+    screenshots: { plan: screenshotPlan, fixup: screenshotFixup, done: screenshotDone },
+  }
+}
+
+async function runScenarioB(repo) {
+  const fixture = buildConflictingRepository(repo)
+  let window = createWindow(repo)
+  let js = await openWorkbench(window)
+  await openPlanner(js, 'chore: base')
+  await waitUntil(async () => {
+    const facts = await planFacts(js)
+    return facts && facts.entries.length === 2 ? facts : false
+  }, '变基计划加载')
+
+  // 交换两条提交：真实冲突。
+  await clickWhenEnabled(js, labelSelector(`上移提交 ${fixture.second.slice(0, 7)}`), '上移第二条提交')
+  await waitUntil(async () => {
+    const facts = await planFacts(js)
+    return facts && facts.entries[0]?.code === fixture.second.slice(0, 7) ? facts : false
+  }, '顺序交换后的计划')
+  await clickTextWhenEnabled(js, '确认改写')
+
+  // ---- 冲突：冲突面板来自真实索引，横幅给出准确命令。
+  await waitUntil(() => js(`Boolean(document.querySelector(${JSON.stringify(labelSelector('选择冲突文件 shared.txt'))}))`), '冲突面板列出 shared.txt')
+  const banner = await waitUntil(
+    () => js(`(() => { const text = document.querySelector('.app-notice')?.textContent || ''; return text.includes('变基') ? text.trim() : '' })()`),
+    '停在变基状态的通知',
+  )
+  const conflictHint = await js(`document.querySelector('.conflict-hint')?.textContent.trim() || ''`)
+  const continueMergeButton = await js(`Boolean(document.querySelector(${JSON.stringify(labelSelector('继续合并（创建合并提交）'))}))`)
+  const conflictState = {
+    unmerged: git(repo, ['diff', '--name-only', '--diff-filter=U']).trim().split(/\r?\n/).filter(Boolean),
+    rebaseMergeExists: exists(repo, '.git/rebase-merge'),
+    rebaseHeadExists: exists(repo, '.git/REBASE_HEAD'),
+    headName: read(repo, '.git/rebase-merge/head-name').trim(),
+    onto: read(repo, '.git/rebase-merge/onto').trim(),
+    hasMarkers: read(repo, 'shared.txt').includes('<<<<<<<'),
+    status: git(repo, ['status', '--porcelain=v1']).trim(),
+  }
+  const screenshotConflict = await capture(window, 'rebase-conflict')
+
+  // ---- 重启窗口：真实 rebase 状态在磁盘上，界面必须自己认出来。
+  const restarted = await restart(window, repo, { expectBranch: '' })
+  window = restarted.window
+  js = restarted.js
+  const restartBanner = await waitUntil(
+    () => js(`(() => { const text = document.querySelector('.app-notice')?.textContent || ''; return text.includes('变基') ? text.trim() : '' })()`),
+    '重启后的变基状态横幅',
+  )
+  const restartConflicts = await waitUntil(
+    () => js(`(() => {
+      const labels = [...document.querySelectorAll('.conflict-panel .conflict-select')].map((node) => node.getAttribute('aria-label'))
+      return labels.length ? labels : false
+    })()`),
+    '重启后的冲突列表',
+  )
+
+  // ---- 中止：界面给出的准确命令把 HEAD 与文件恢复回来。
+  // 窗口外用真实 Git 命令中止；真实应用会由 .git 的 fs.watch 事件触发刷新，
+  // 探针没有 watcher，因此投递同一个事件。
+  git(repo, ['rebase', '--abort'])
+  await js(`window.gitglass._probeNotifyRepositoryChanged('head')`)
+  const afterAbort = {
+    head: git(repo, ['rev-parse', 'HEAD']).trim(),
+    status: git(repo, ['status', '--porcelain=v1']).trim(),
+    content: read(repo, 'shared.txt'),
+    rebaseMergeExists: exists(repo, '.git/rebase-merge'),
+  }
+  await waitUntil(() => js(`!document.querySelector('.conflict-panel')`), '中止后冲突面板收起')
+  window.destroy()
+  return {
+    fixture,
+    banner,
+    conflictHint,
+    continueMergeButton,
+    conflictState,
+    restartBanner,
+    restartConflicts,
+    afterAbort,
+    screenshots: { conflict: screenshotConflict },
+  }
+}
+
+app.whenReady().then(async () => {
+  try {
+    const scenarioA = await runScenarioA(path.join(temporaryRoot, 'work-a'))
+    const scenarioB = await runScenarioB(path.join(temporaryRoot, 'work-b'))
+    console.log('[REBASE-WINDOW] ' + JSON.stringify({ scenarioA, scenarioB, screenshots: screenshotRoot }))
+    finish(0)
+  } catch (error) {
+    fail(error)
+  }
+})

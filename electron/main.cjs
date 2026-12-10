@@ -19,6 +19,9 @@ const { MergeService } = require('./merge-service.cjs')
 const { CherryPickService } = require('./cherry-pick-service.cjs')
 // 撤销单个提交（revert）：同一套预览、门禁、账本与冲突读取；合并方向不同。
 const { RevertService } = require('./revert-service.cjs')
+// 交互式变基（首版）：只接受基点提交 ID、调整后的提交顺序与 pick/fixup 枚举，
+// todo 与序列编辑器全部由主进程按预览过的计划生成。
+const { InteractiveRebaseService } = require('./interactive-rebase-service.cjs')
 // v0.6.12：应用偏好在独立 store 里，外观服务负责 nativeTheme 与标题栏 overlay，
 // 语言服务负责系统回退与界面语言的持久化。
 const { PreferencesStore } = require('./preferences-store.cjs')
@@ -72,6 +75,8 @@ const REPOSITORY_WRITE_CHANNELS = new Set([
   'cherry-pick:execute',
   // 撤销单个提交：revert 同样写工作区、索引并创建新提交；冲突时留下 REVERT_HEAD。
   'revert:execute',
+  // 交互式变基：会真正改写提交、写工作区与索引；冲突时留下 rebase-merge / REBASE_HEAD。
+  'rebase:execute',
 ])
 
 let mainWindow
@@ -390,6 +395,12 @@ handleRepository('cherry-pick:execute', (_event, request, operationId) => cherry
 const revert = new RevertService(repository, merge)
 handleRepository('revert:prepare', (_event, request) => revert.prepareRevert(request))
 handleRepository('revert:execute', (_event, request, operationId) => revert.executeRevert(request, operationId))
+// 交互式变基（首版）：渲染层只传「保留哪个基点」与调整后的 `{ commit, action }` 顺序；
+// 范围、todo、序列编辑器与 argv 都由主进程从真实 Git 结果生成。冲突时 Git 自己的
+// rebase 状态保留在磁盘上，冲突列表仍只来自真实索引（repo:conflicts）。
+const interactiveRebase = new InteractiveRebaseService(repository, merge)
+handleRepository('rebase:prepare', (_event, request) => interactiveRebase.prepareRebase(request))
+handleRepository('rebase:execute', (_event, request, operationId) => interactiveRebase.executeRebase(request, operationId))
 // 按块操作只有一个入口：方向 + 界面读取时下发的块标识。渲染层不能提供
 // 命令、补丁或仓库路径；主进程重新读取真实 Diff 后自行构造补丁。
 handleRepository('hunk:apply', (_event, direction, locator) => {

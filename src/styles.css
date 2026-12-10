@@ -592,3 +592,20 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .history-blame-state p{max-width:52ch;line-height:var(--line-secondary)}
 .history-blame-state .secondary-action{margin-top:4px}
 [data-theme="dark"] .blame-table th{background:var(--surface)}
+/* 交互式变基（首版）：调整后的提交顺序与 fixup 目标。颜色与字号全部走既有 token，
+   深色主题不需要额外覆盖。 */
+.rebase-entries{display:grid;gap:4px;margin:0;padding:0;list-style:none}
+.rebase-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+.rebase-entry.fixup{border-style:dashed;background:var(--sunken)}
+.rebase-entry-body{display:grid;gap:2px;min-width:0}
+.rebase-entry-head{display:flex;align-items:center;gap:6px;min-width:0}
+.rebase-index{flex:none;min-width:14px;color:var(--faint);font-size:11px;text-align:right}
+.rebase-entry code{flex:none;color:var(--blue);font:11px var(--mono)}
+.rebase-entry-subject{overflow:hidden;color:var(--text);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.rebase-entry-note{color:var(--muted);font-size:11px;line-height:var(--line-aux)}
+.rebase-entry-actions{display:flex;flex:none;align-items:center;gap:2px}
+.rebase-entry-actions button{min-width:26px;height:24px;padding:0 5px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--muted);font-size:11px;white-space:nowrap}
+.rebase-entry-actions button:not(:disabled):hover{border-color:var(--line-strong);background:var(--hover);color:var(--text)}
+.rebase-entry-actions button[aria-pressed="true"]{border-color:var(--blue);background:var(--blue-soft);color:var(--blue)}
+.rebase-entry-actions button:disabled{background:var(--sunken);color:var(--faint)}
+.rebase-todo{margin:5px 0 0;overflow-wrap:anywhere;color:var(--text);font:11px/1.6 var(--mono);white-space:pre-wrap}

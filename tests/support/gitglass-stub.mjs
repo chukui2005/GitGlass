@@ -229,6 +229,9 @@ export function createGitglassStub(overrides = {}) {
     // 撤销单个提交（revert）：默认「什么都没配」，用例只覆盖自己关心的那一支。
     prepareRevert: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置撤销计划。', plan: null, preview: null })),
     executeRevert: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置撤销执行。', outcome: 'failed', execution: null, state: null, conflicts: null, head: '', headShort: '' })),
+    // 交互式变基（首版）：默认「什么都没配」，用例只覆盖自己关心的那一支。
+    prepareRebase: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置变基计划。', plan: null, preview: null })),
+    executeRebase: vi.fn(async () => ({ ok: false, blocked: true, reason: '假桥未配置变基执行。', outcome: 'failed', execution: null, state: null, conflicts: null, head: '', headShort: '' })),
   }
   return Object.assign(stub, overrides)
 }
