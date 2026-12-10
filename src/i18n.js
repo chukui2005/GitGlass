@@ -1055,7 +1055,9 @@ const MESSAGES = {
   "变基产生了冲突；Git 已停在变基状态并保留真实冲突文件。请在冲突面板解决并暂存冲突文件后，在终端运行 git rebase --continue 继续，或运行 git rebase --abort 放弃。": "The rebase stopped on a conflict. Git kept its own rebase state and the real conflict files. Resolve and stage them in the conflict panel, then run git rebase --continue in a terminal, or run git rebase --abort to give up.",
   "Git 停在变基状态；请在终端运行 git rebase --continue 完成，或运行 git rebase --skip 跳过这个提交，或运行 git rebase --abort 放弃。": "Git stopped in the rebase state. Run git rebase --continue in a terminal to finish, git rebase --skip to skip this commit, or git rebase --abort to give up.",
   "顺序与操作和原历史一致，Git 没有改写任何提交。": "The order and actions match the original history, so Git rewrote nothing.",
-  "变基没有完成，请查看命令账本中的诊断信息。": "The rebase did not finish. Check the diagnostics in the command ledger.",
+  "Git 开始改写前发现分支或提交清单已经变化，已放弃这次变基；仓库未改动。请重新预览。": "Git found that the branch or the commit list had changed before rewriting anything, so it abandoned this rebase and the repository is unchanged. Preview again.",
+  "序列编辑器拒绝了这次变基，但无法确认仓库完全没有改动。请刷新后核对当前分支、HEAD、工作区与冲突状态。": "The sequence editor refused this rebase, but the repository cannot be confirmed unchanged. Refresh and check the current branch, HEAD, worktree and conflicts.",
+  "待改写范围同时把 {path} 当作文件与目录使用；变基会在文件/目录冲突中生成无法预测的替代路径。为保护现有内容，已阻止执行。请先处理这个冲突或改用命令行完成这次变基。": "The range uses {path} as both a file and a directory, so the rebase would generate unpredictable alternative paths for the file/directory conflict. To protect existing content it was blocked; resolve the conflict first or use the command line.",  "变基没有完成，请查看命令账本中的诊断信息。": "The rebase did not finish. Check the diagnostics in the command ledger.",
   "变基已执行，但无法完整读取当前状态，请刷新后检查当前分支、HEAD、工作区与冲突状态。": "The rebase ran, but the current state could not be read completely. Refresh and check the current branch, HEAD, worktree and conflicts.",
   "变基已执行，但无法读取改写后的连续提交，请刷新后核对当前分支。": "The rebase ran, but the rewritten linear commits could not be read. Refresh and check the current branch.",
   // 阻止原因（主进程的中文兜底文案，渲染层按当前语言显示）

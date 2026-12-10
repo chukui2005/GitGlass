@@ -225,9 +225,10 @@ export function useRebase({
       if (stoppedInGit) {
         onNeedsWorkspace?.();
       }
-      // Git 已经运行过（或预览已被消费）时计划不能复用；本地拒绝则保留面板，
-      // 用户清理工作区后可以重新预览。
-      if (result?.execution || ["conflict", "rebased", "stopped", "unconfirmed", "unchanged"].includes(result?.outcome)) {
+      // 真正改写了历史的结局才关闭面板；「序列编辑器拒绝」虽然也跑过 Git，但仓库一行
+      // 都没变、预览已经消费，因此保留面板并清掉计划，让用户直接重新预览。
+      const refused = result?.outcome === "refused";
+      if (!refused && (result?.execution || ["conflict", "rebased", "stopped", "unconfirmed", "unchanged"].includes(result?.outcome))) {
         setTask(null);
       } else {
         setTask((value) =>
@@ -235,7 +236,7 @@ export function useRebase({
             ? {
                 ...value,
                 plan: null,
-                blocked: Boolean(result?.blocked),
+                blocked: Boolean(result?.blocked) || refused,
                 reason: String(result?.reason || "").trim() || PREPARE_ERROR,
                 reasonCode: result?.reasonCode || "",
                 reasonParams: result?.reasonParams || null,

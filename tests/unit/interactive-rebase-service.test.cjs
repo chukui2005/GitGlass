@@ -13,9 +13,10 @@ const {
   describeStaleRebase,
   classifyRebaseOutcome,
   operationBlockReason,
-  directoryOf,
+  fileDirectoryCollision,
   REBASE_INTENT,
   PREVIEW_EXPIRED,
+  REFUSED_REASON,
   BISECT_BLOCK_REASON,
   OUTCOME_REASONS,
   MAX_REBASE_COMMITS,
@@ -133,15 +134,42 @@ describe('todo and fixed command', () => {
     expect(rebaseTodo([])).toBe('')
   })
 
-  it('drives Git with a fixed sequence editor and never an interactive one', () => {
-    const command = sequenceEditorCommand(`pick ${A}\n`, 'C:/work/repo/.git/rebase-merge/git-rebase-todo')
+  it('drives Git with a fixed sequence editor that also re-checks the branch', () => {
+    const command = sequenceEditorCommand({
+      todoText: `pick ${A}\n`,
+      todoPath: 'C:/work/repo/.git/rebase-merge/git-rebase-todo',
+      head: A,
+      branch: 'main',
+      base: B,
+      refusalPath: 'C:/temp/refused',
+    })
     // 末尾的 `#` 让 Git 附加的 todo 路径变成注释：路径里的空格与 & 不参与解析。
     expect(command.endsWith(' #')).toBe(true)
-    expect(command.startsWith('printf ')).toBe(true)
-    expect(command).toContain(`pick ${A}`)
+    expect(command.startsWith('if ')).toBe(true)
+    // 通过时才写 todo，并把预览过的内容原样写进去。
+    expect(command).toContain(`then printf 'pick ${A}`)
     expect(command).toContain('C:/work/repo/.git/rebase-merge/git-rebase-todo')
+    // 核对项：HEAD、当前分支名、分支完整引用、提交清单非空且与预览一致。
+    expect(command).toContain(`test "$(git rev-parse --verify --quiet HEAD)" = '${A}'`)
+    expect(command).toContain(`test "$(git symbolic-ref --short -q HEAD)" = 'main'`)
+    expect(command).toContain(`test "$(git rev-parse --verify --quiet 'refs/heads/main')" = '${A}'`)
+    expect(command).toContain(`git rev-list --reverse '${B}..HEAD'`)
+    expect(command).toContain(`git rev-list --reverse '${B}..${A}'`)
+    // 任一不符：写拒绝标记并以非零状态退出，Git 因此放弃这次变基。
+    expect(command).toContain('else printf')
+    expect(command).toContain('C:/temp/refused')
+    expect(command).toContain('exit 1')
     // 单引号被正确转义，因此含引号的路径也不会截断命令。
-    expect(sequenceEditorCommand('x', "C:/it's here/todo")).toContain(`'C:/it'\\''s here/todo'`)
+    const quoted = sequenceEditorCommand({
+      todoText: 'x',
+      todoPath: "C:/it's here/todo",
+      head: A,
+      branch: 'main',
+      base: B,
+      refusalPath: "C:/it's here/refused",
+    })
+    expect(quoted).toContain(`'C:/it'\\''s here/todo'`)
+    expect(quoted).toContain(`'C:/it'\\''s here/refused'`)
   })
 
   it('pins the argv so autostash, autosquash and option injection cannot change the plan', () => {
@@ -166,6 +194,9 @@ describe('todo and fixed command', () => {
     expect(OUTCOME_REASONS.conflict).toContain('git rebase --abort')
     expect(OUTCOME_REASONS.stopped).toContain('git rebase --skip')
     expect(OUTCOME_REASONS.failed).toContain('命令账本')
+    // 序列编辑器拒绝是一条独立结局：仓库未改动，需要重新预览。
+    expect(OUTCOME_REASONS.refused).toBe(REFUSED_REASON)
+    expect(REFUSED_REASON).toContain('仓库未改动')
     // 二分与 rebase-apply 的区分是独立原因，不与「其他操作」混用。
     expect(BISECT_BLOCK_REASON).toContain('git bisect reset')
     expect(MAX_SIMULATED_STEPS).toBeGreaterThan(0)
@@ -274,10 +305,12 @@ describe('outcome classification', () => {
   })
 
   it('separates directories so a rename can be recognised as cross-directory', () => {
-    expect(directoryOf('src/a.txt')).toBe('src')
-    expect(directoryOf('a.txt')).toBe('')
-    expect(directoryOf('src\\nested\\a.txt')).toBe('src/nested')
-    expect(directoryOf(null)).toBe('')
+    expect(fileDirectoryCollision(['a.txt', 'src/a.txt'])).toBe('')
+    expect(fileDirectoryCollision(['foo', 'foo/bar'])).toBe('foo')
+    expect(fileDirectoryCollision(['src', 'src/a.txt', 'src/b.txt'])).toBe('src')
+    // 前缀相同但不是上级目录：`foobar` 不在 `foo` 之下。
+    expect(fileDirectoryCollision(['foo', 'foobar'])).toBe('')
+    expect(fileDirectoryCollision([])).toBe('')
   })
 })
 
