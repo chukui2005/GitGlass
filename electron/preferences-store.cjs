@@ -25,6 +25,12 @@ const MAX_FILE_BYTES = 64 * 1024
 // user data folder's write permission.
 const PREFERENCES_TOO_LARGE = 'PREFERENCES_TOO_LARGE'
 const PREFERENCES_TOO_LARGE_MESSAGE = '偏好配置超过 64 KiB 上限，未保存。'
+// An existing preferences file that cannot be read right now (Windows holds an
+// exclusive lock → EBUSY, or the file is temporarily denied → EACCES). The
+// in-memory value is only the defaults, so writing it back would destroy the
+// real configuration; the store refuses every write until a reload succeeds.
+const PREFERENCES_UNREADABLE = 'PREFERENCES_UNREADABLE'
+const PREFERENCES_UNREADABLE_MESSAGE = '偏好配置暂时无法读取，未保存。'
 // Windows paths are limited to 32,767 characters by the platform. Keeping the
 // stored value under that limit also keeps the preferences file bounded.
 const MAX_EDITOR_PATH = 32767
@@ -340,6 +346,9 @@ class PreferencesStore {
   /** @param {string} file absolute path under Electron's userData directory */
   constructor(file) {
     this.file = file
+    // True when the file exists but could not be read (EBUSY/EACCES/…). While
+    // it is set, `value` only holds defaults and must never be written back.
+    this.unreadable = false
     this.value = this.load()
   }
 
@@ -351,11 +360,22 @@ class PreferencesStore {
       editor: { ...DEFAULT_EDITOR },
       diffReading: { ...DEFAULT_DIFF_READING },
     })
+    this.unreadable = false
+    let raw
     try {
       if (fs.statSync(this.file).size > MAX_FILE_BYTES) {
         return defaults()
       }
-      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'))
+      raw = fs.readFileSync(this.file, 'utf8')
+    } catch (error) {
+      // A missing file is a normal first start: the defaults become the real
+      // configuration and may be saved. Any other failure means a file exists
+      // that we cannot read right now, so keep the defaults for display only.
+      if (!isMissingFileError(error)) this.unreadable = true
+      return defaults()
+    }
+    try {
+      const saved = JSON.parse(raw)
       if (!isPlainObject(saved)) {
         return defaults()
       }
@@ -376,9 +396,21 @@ class PreferencesStore {
         diffReading: normalizeStoredDiffReading(saved.diffReading),
       }
     } catch {
-      // A missing, oversized or damaged preferences file must not block launch.
+      // A damaged file must not block launch; its groups fall back one by one
+      // and the next save replaces it, as before.
       return defaults()
     }
+  }
+
+  /**
+   * Try to read the file again after a transient failure. Used when the settings
+   * surface retries, and before any write is accepted while unreadable.
+   *
+   * @returns {{ ok: boolean, value: PreferencesValue }}
+   */
+  reload() {
+    this.value = this.load()
+    return { ok: !this.unreadable, value: this.value }
   }
 
   /**
@@ -443,10 +475,24 @@ class PreferencesStore {
    * Replace only the named group. Sibling groups (the other owned groups and
    * anything written by a newer build) survive every save, in memory and on disk.
    *
+   * While the file is unreadable the in-memory value is only the defaults, so a
+   * save would erase the real configuration. The store therefore tries one more
+   * read first: if it succeeds, the new group is merged onto the real values; if
+   * it still fails, the save is refused and nothing is written.
+   *
    * @param {'appearance' | 'language' | 'editor' | 'diffReading'} group
    * @param {Appearance | Language | EditorPreference | DiffReading} value
    */
   commit(group, value) {
+    if (this.unreadable) {
+      const restored = this.reload()
+      if (!restored.ok) {
+        const error = new Error(PREFERENCES_UNREADABLE_MESSAGE)
+        // @ts-expect-error 自定义错误码：服务层据此说明「配置暂时读不到」。
+        error.code = PREFERENCES_UNREADABLE
+        throw error
+      }
+    }
     /** @type {PreferencesValue} */
     const next = { ...this.value, [group]: { ...value } }
     this.write(next)
@@ -495,6 +541,29 @@ function isPreferencesTooLargeError(error) {
   return Boolean(error) && typeof error === 'object' && /** @type {any} */ (error).code === PREFERENCES_TOO_LARGE
 }
 
+/**
+ * True when a save was refused because the existing preferences file could not
+ * be read (so writing the defaults would destroy it).
+ *
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isPreferencesUnreadableError(error) {
+  return Boolean(error) && typeof error === 'object' && /** @type {any} */ (error).code === PREFERENCES_UNREADABLE
+}
+
+/**
+ * A missing file is a normal first start; everything else (EBUSY from an
+ * exclusive Windows lock, EACCES, EPERM, EMFILE, …) means a file exists that we
+ * cannot read right now.
+ *
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isMissingFileError(error) {
+  return Boolean(error) && typeof error === 'object' && /** @type {any} */ (error).code === 'ENOENT'
+}
+
 module.exports = {
   DEFAULT_APPEARANCE,
   DEFAULT_LANGUAGE,
@@ -509,6 +578,8 @@ module.exports = {
   MAX_FILE_BYTES,
   PREFERENCES_TOO_LARGE,
   PREFERENCES_TOO_LARGE_MESSAGE,
+  PREFERENCES_UNREADABLE,
+  PREFERENCES_UNREADABLE_MESSAGE,
   PreferencesStore,
   normalizeStoredAppearance,
   normalizeStoredLanguage,
@@ -519,5 +590,7 @@ module.exports = {
   parseEditorUpdate,
   parseDiffReadingUpdate,
   isAbsoluteEditorPath,
+  isMissingFileError,
   isPreferencesTooLargeError,
+  isPreferencesUnreadableError,
 }

@@ -81,6 +81,14 @@ const MESSAGES = {
   "外观设置保存后会让偏好配置超过 64 KiB 上限，未保存。": "Saving appearance settings would push the preferences past the 64 KiB limit; nothing was saved.",
   "语言设置保存后会让偏好配置超过 64 KiB 上限，未保存。": "Saving language settings would push the preferences past the 64 KiB limit; nothing was saved.",
   "编辑器设置保存后会让偏好配置超过 64 KiB 上限，未保存。": "Saving editor settings would push the preferences past the 64 KiB limit; nothing was saved.",
+  "偏好配置暂时无法读取，未保存。": "The preferences cannot be read right now; nothing was saved.",
+  "偏好配置暂时无法读取，Diff 阅读设置将使用默认值。": "The preferences cannot be read right now; the defaults are shown for diff reading.",
+  "偏好配置暂时无法读取，Diff 阅读设置未保存。请稍后重试。": "The preferences cannot be read right now; the diff reading settings were not saved. Try again later.",
+  "偏好配置暂时无法读取，外观设置未保存。请稍后重试。": "The preferences cannot be read right now; the appearance settings were not saved. Try again later.",
+  "偏好配置暂时无法读取，语言设置未保存。请稍后重试。": "The preferences cannot be read right now; the language settings were not saved. Try again later.",
+  "偏好配置暂时无法读取，编辑器设置未保存。请稍后重试。": "The preferences cannot be read right now; the editor settings were not saved. Try again later.",
+  "偏好配置暂时无法读取，Diff 阅读设置已锁定；恢复可读后重新读取再修改。": "The preferences cannot be read right now, so the diff reading settings are locked; read them again once the file is available.",
+  "重新读取偏好": "Read preferences again",
 
   // ---------------------------------------------------------------- top bar
   "跳至主工作区": "Skip to main workspace",

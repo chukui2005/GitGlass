@@ -1,4 +1,4 @@
-const { isPreferencesTooLargeError, parseAppearanceUpdate } = require('./preferences-store.cjs')
+const { isPreferencesTooLargeError, isPreferencesUnreadableError, parseAppearanceUpdate } = require('./preferences-store.cjs')
 
 /**
  * @typedef {'light' | 'dark' | 'system'} AppearanceTheme
@@ -127,6 +127,9 @@ class AppearanceService {
     } catch (error) {
       if (isPreferencesTooLargeError(error)) {
         return { ok: false, reason: '外观设置保存后会让偏好配置超过 64 KiB 上限，未保存。' }
+      }
+      if (isPreferencesUnreadableError(error)) {
+        return { ok: false, reason: '偏好配置暂时无法读取，外观设置未保存。请稍后重试。' }
       }
       return { ok: false, reason: '无法保存外观设置，请检查用户数据目录的写入权限后重试。' }
     }
