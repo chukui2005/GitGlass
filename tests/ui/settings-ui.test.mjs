@@ -51,7 +51,7 @@ describe('appearance settings (rendered)', () => {
     const dialog = await screen.findByRole('dialog', { name: '设置' })
     expect(within(dialog).getByRole('radio', { name: '浅色' })).toBeChecked()
     expect(within(dialog).getByRole('radio', { name: '蓝色' })).toBeChecked()
-    expect(within(dialog).getByRole('button', { name: '恢复本组默认' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: '恢复主题默认' })).toBeDisabled()
     // 右上 X + Esc 已是完整关闭路径，底栏不再重复一个「关闭」。
     expect(within(dialog).getByRole('button', { name: '关闭设置' })).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: '关闭' })).toBeNull()
@@ -166,7 +166,7 @@ describe('appearance settings (rendered)', () => {
       expect(document.documentElement.dataset.accent).toBe('violet')
     })
     const dialog = await openSettings(view)
-    const reset = within(dialog).getByRole('button', { name: '恢复本组默认' })
+    const reset = within(dialog).getByRole('button', { name: '恢复主题默认' })
     expect(reset).toBeEnabled()
 
     await view.user.click(reset)

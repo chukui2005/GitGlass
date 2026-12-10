@@ -3,13 +3,16 @@ const os = require('node:os')
 const path = require('node:path')
 const {
   DEFAULT_APPEARANCE,
+  DEFAULT_DIFF_READING,
   DEFAULT_EDITOR,
   DEFAULT_LANGUAGE,
   PreferencesStore,
   normalizeStoredAppearance,
+  normalizeStoredDiffReading,
   normalizeStoredEditor,
   normalizeStoredLanguage,
   parseAppearanceUpdate,
+  parseDiffReadingUpdate,
   parseEditorUpdate,
   parseLanguageUpdate,
 } = require('../../electron/preferences-store.cjs')
@@ -26,6 +29,7 @@ const defaults = () => ({
   appearance: { ...DEFAULT_APPEARANCE },
   language: { ...DEFAULT_LANGUAGE },
   editor: { ...DEFAULT_EDITOR },
+  diffReading: { ...DEFAULT_DIFF_READING },
 })
 
 afterEach(() => {
@@ -51,6 +55,7 @@ describe('preferences.json appearance store', () => {
       appearance: { theme: 'dark', accent: 'blue' },
       language: { locale: 'en-US' },
       editor: { ...DEFAULT_EDITOR },
+      diffReading: { ...DEFAULT_DIFF_READING },
     })
 
     fs.writeFileSync(file, JSON.stringify({ appearance: { theme: 42, accent: 'violet' }, editor: customEditor }))
@@ -58,6 +63,7 @@ describe('preferences.json appearance store', () => {
       appearance: { theme: 'light', accent: 'violet' },
       language: { ...DEFAULT_LANGUAGE },
       editor: customEditor,
+      diffReading: { ...DEFAULT_DIFF_READING },
     })
 
     fs.writeFileSync(file, JSON.stringify({ appearance: 'dark' }))
@@ -109,12 +115,14 @@ describe('preferences.json appearance store', () => {
       appearance: { theme: 'dark', accent: 'teal' },
       language: { locale: 'zh-CN' },
       editor: customEditor,
+      diffReading: { ...DEFAULT_DIFF_READING },
     })
     const restarted = new PreferencesStore(file)
     expect(restarted.value).toEqual({
       appearance: { theme: 'dark', accent: 'teal' },
       language: { locale: 'zh-CN' },
       editor: customEditor,
+      diffReading: { ...DEFAULT_DIFF_READING },
     })
   })
 
@@ -133,6 +141,7 @@ describe('preferences.json appearance store', () => {
       appearance: { theme: 'light', accent: 'violet' },
       language: { locale: 'zh-CN' },
       editor: customEditor,
+      diffReading: { ...DEFAULT_DIFF_READING },
       updates: { automatic: false },
     })
 
@@ -141,6 +150,7 @@ describe('preferences.json appearance store', () => {
       appearance: { theme: 'light', accent: 'violet' },
       language: { locale: 'zh-CN' },
       editor: { kind: 'idea', path: '' },
+      diffReading: { ...DEFAULT_DIFF_READING },
       updates: { automatic: false },
     })
   })
@@ -163,6 +173,7 @@ describe('preferences.json appearance store', () => {
       appearance: { theme: 'dark', accent: 'teal' },
       language: { ...DEFAULT_LANGUAGE },
       editor: { ...DEFAULT_EDITOR },
+      diffReading: { ...DEFAULT_DIFF_READING },
     }
     expect(store.value).toEqual(expected)
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(expected)
@@ -253,6 +264,7 @@ describe('preferences.json language group', () => {
       appearance: { theme: 'dark', accent: 'teal' },
       language: { locale: 'en-US' },
       editor: { kind: 'vscode', path: '' },
+      diffReading: { ...DEFAULT_DIFF_READING },
     })
     expect(new PreferencesStore(file).value.language).toEqual({ locale: 'en-US' })
   })
@@ -285,9 +297,11 @@ describe('preferences.json joint groups', () => {
       ['appearance', { theme: 'dark', accent: 'teal' }],
       ['language', { locale: 'en-US' }],
       ['editor', customEditor],
+      ['diffReading', { fontSize: 16, wrap: true, tabSize: 2 }],
       ['appearance', { theme: 'light', accent: 'violet' }],
       ['language', { locale: 'system' }],
       ['editor', { kind: 'idea', path: '' }],
+      ['diffReading', { fontSize: 11, wrap: false, tabSize: 4 }],
       ['language', { locale: 'zh-CN' }],
       ['appearance', { theme: 'system', accent: 'blue' }],
       ['editor', { kind: 'system', path: '' }],
@@ -296,7 +310,8 @@ describe('preferences.json joint groups', () => {
     for (const [group, value] of steps) {
       if (group === 'appearance') store.saveAppearance(value)
       else if (group === 'language') store.saveLanguage(value)
-      else store.saveEditor(value)
+      else if (group === 'editor') store.saveEditor(value)
+      else store.saveDiffReading(value)
       expected[group] = { ...value }
       expect(store.value).toEqual(expected)
       expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(expected)
@@ -306,18 +321,20 @@ describe('preferences.json joint groups', () => {
     }
   })
 
-  it('does not let a failed write of one group damage the other two', () => {
+  it('does not let a failed write of one group damage the other groups', () => {
     const file = path.join(temporaryDirectory(), 'preferences.json')
     const store = new PreferencesStore(file)
     store.saveAppearance({ theme: 'dark', accent: 'teal' })
     store.saveLanguage({ locale: 'en-US' })
     store.saveEditor(customEditor)
+    store.saveDiffReading({ fontSize: 14, wrap: true, tabSize: 2 })
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
 
     for (const attempt of [
       () => store.saveAppearance({ theme: 'light', accent: 'blue' }),
       () => store.saveLanguage({ locale: 'zh-CN' }),
       () => store.saveEditor({ kind: 'vscode', path: '' }),
+      () => store.saveDiffReading({ fontSize: 12, wrap: false, tabSize: 8 }),
     ]) {
       const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
         throw Object.assign(new Error('access denied'), { code: 'EACCES' })
@@ -350,6 +367,7 @@ describe('preferences.json joint groups', () => {
       appearance: { theme: 'light', accent: 'blue' },
       language: { locale: 'system' },
       editor: { kind: 'vscode', path: '' },
+      diffReading: { ...DEFAULT_DIFF_READING },
       future: { experimental: true },
     })
   })
@@ -362,7 +380,123 @@ describe('preferences.json joint groups', () => {
     expect(() => store.saveAppearance({ theme: 'sepia', accent: 'blue' })).toThrow()
     expect(() => store.saveLanguage({ locale: 'fr-FR' })).toThrow()
     expect(() => store.saveEditor({ kind: 'custom', path: 'relative.exe' })).toThrow()
+    expect(() => store.saveDiffReading({ fontSize: 15, wrap: true, tabSize: 2 })).toThrow()
     expect(fs.readFileSync(file, 'utf8')).toBe(before)
     expect(store.value).toEqual({ ...defaults(), language: { locale: 'en-US' } })
+  })
+})
+
+describe('preferences.json diff reading group', () => {
+  it('starts from 12px, no wrapping and 8-column tabs when the file predates the group', () => {
+    const file = path.join(temporaryDirectory(), 'preferences.json')
+    // A preferences file written by the previous release: no `diffReading` key.
+    fs.writeFileSync(file, JSON.stringify({
+      appearance: { theme: 'dark', accent: 'teal' },
+      language: { locale: 'en-US' },
+      editor: { kind: 'vscode', path: '' },
+    }))
+    const store = new PreferencesStore(file)
+    expect(store.value.diffReading).toEqual({ fontSize: 12, wrap: false, tabSize: 8 })
+    expect(store.value.appearance).toEqual({ theme: 'dark', accent: 'teal' })
+    expect(store.value.language).toEqual({ locale: 'en-US' })
+    expect(store.value.editor).toEqual({ kind: 'vscode', path: '' })
+  })
+
+  it('accepts only a complete, known diff reading group', () => {
+    expect(parseDiffReadingUpdate({ fontSize: 16, wrap: true, tabSize: 2 })).toEqual({
+      ok: true,
+      diffReading: { fontSize: 16, wrap: true, tabSize: 2 },
+    })
+    expect(parseDiffReadingUpdate({ fontSize: 11, wrap: false, tabSize: 4 }).ok).toBe(true)
+    for (const input of [
+      null,
+      [],
+      'dark',
+      {},
+      { fontSize: 12, wrap: false },
+      { fontSize: 12, tabSize: 8 },
+      { wrap: false, tabSize: 8 },
+      { fontSize: 15, wrap: false, tabSize: 8 },
+      { fontSize: 12, wrap: 'false', tabSize: 8 },
+      { fontSize: 12, wrap: 0, tabSize: 8 },
+      { fontSize: 12, wrap: false, tabSize: 3 },
+      { fontSize: 12, wrap: false, tabSize: '8' },
+      { fontSize: 12, wrap: false, tabSize: 8, extra: true },
+    ]) {
+      expect(parseDiffReadingUpdate(input).ok, JSON.stringify(input)).toBe(false)
+    }
+  })
+
+  it('normalizes stored fields one at a time so one bad value cannot reset the others', () => {
+    expect(normalizeStoredDiffReading({ fontSize: 14, wrap: true, tabSize: 4 })).toEqual({
+      fontSize: 14,
+      wrap: true,
+      tabSize: 4,
+    })
+    expect(normalizeStoredDiffReading({ fontSize: 99, wrap: true, tabSize: 2 })).toEqual({
+      fontSize: 12,
+      wrap: true,
+      tabSize: 2,
+    })
+    expect(normalizeStoredDiffReading({ fontSize: 16, wrap: 'yes', tabSize: 2 })).toEqual({
+      fontSize: 16,
+      wrap: false,
+      tabSize: 2,
+    })
+    expect(normalizeStoredDiffReading({ fontSize: 16, wrap: true, tabSize: 3 })).toEqual({
+      fontSize: 16,
+      wrap: true,
+      tabSize: 8,
+    })
+    expect(normalizeStoredDiffReading(null)).toEqual({ ...DEFAULT_DIFF_READING })
+    expect(normalizeStoredDiffReading('wrap')).toEqual({ ...DEFAULT_DIFF_READING })
+  })
+
+  it('persists only its own group and survives a restart', () => {
+    const directory = path.join(temporaryDirectory(), 'nested')
+    fs.mkdirSync(directory, { recursive: true })
+    const file = path.join(directory, 'preferences.json')
+    fs.writeFileSync(file, JSON.stringify({
+      appearance: { theme: 'dark', accent: 'teal' },
+      language: { locale: 'en-US' },
+      editor: customEditor,
+    }))
+    const store = new PreferencesStore(file)
+    expect(store.saveDiffReading({ fontSize: 13, wrap: true, tabSize: 4 })).toEqual({
+      fontSize: 13,
+      wrap: true,
+      tabSize: 4,
+    })
+    expect(fs.existsSync(`${file}.tmp`)).toBe(false)
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({
+      appearance: { theme: 'dark', accent: 'teal' },
+      language: { locale: 'en-US' },
+      editor: customEditor,
+      diffReading: { fontSize: 13, wrap: true, tabSize: 4 },
+    })
+    // The other three groups are untouched by a diff reading write.
+    expect(new PreferencesStore(file).value).toEqual({
+      appearance: { theme: 'dark', accent: 'teal' },
+      language: { locale: 'en-US' },
+      editor: customEditor,
+      diffReading: { fontSize: 13, wrap: true, tabSize: 4 },
+    })
+  })
+
+  it('keeps the saved diff reading group when the write fails', () => {
+    const file = path.join(temporaryDirectory(), 'preferences.json')
+    const store = new PreferencesStore(file)
+    store.saveDiffReading({ fontSize: 14, wrap: true, tabSize: 2 })
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('access denied'), { code: 'EACCES' })
+    })
+    try {
+      expect(() => store.saveDiffReading({ fontSize: 12, wrap: false, tabSize: 8 })).toThrow('access denied')
+    } finally {
+      rename.mockRestore()
+    }
+    expect(store.value.diffReading).toEqual({ fontSize: 14, wrap: true, tabSize: 2 })
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).diffReading).toEqual({ fontSize: 14, wrap: true, tabSize: 2 })
+    expect(fs.existsSync(`${file}.tmp`)).toBe(false)
   })
 })

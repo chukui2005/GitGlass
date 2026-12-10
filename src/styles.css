@@ -592,6 +592,32 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .history-blame-state p{max-width:52ch;line-height:var(--line-secondary)}
 .history-blame-state .secondary-action{margin-top:4px}
 [data-theme="dark"] .blame-table th{background:var(--surface)}
+
+/* Diff 阅读偏好（设置 → 外观）：字号、自动换行与 Tab 宽度。
+   三项都只改变排版，不改变数据：代码仍是原来那个 <code> 文本节点（制表符原样保留），
+   每个源代码行仍是单独一条 `.diff-line`，所以行号、块定位、行选择下标、复制内容
+   以及按块/按行暂存全部照旧。默认值等于本功能之前的样子：12px、不换行、8 列 Tab。
+   设置对话框只写根节点上的这两个变量与 data-diff-wrap，所以工作区两段 Diff、
+   历史文件 Diff 与提交比较会一起生效。 */
+:root{--diff-font-size:12px;--diff-tab-size:8}
+.diff-content{font-size:var(--diff-font-size);line-height:max(var(--line-diff),calc(var(--diff-font-size) * 1.5))}
+.diff-line code{tab-size:var(--diff-tab-size)}
+:root[data-diff-wrap="true"] .diff-content{overflow-x:hidden}
+:root[data-diff-wrap="true"] .diff-line{min-width:0;grid-template-columns:40px 40px 20px minmax(0,1fr)}
+/* 块头比普通行多一个操作单元：按钮列按内容取宽，代码列吃掉剩余宽度。 */
+:root[data-diff-wrap="true"] .diff-line:has(.diff-hunk-actions){grid-template-columns:40px 40px 20px auto minmax(0,1fr)}
+/* 元信息行隐藏了行号槽，只剩标签列 + 内容列。 */
+:root[data-diff-wrap="true"] .diff-line.metadata{grid-template-columns:96px minmax(0,1fr)}
+:root[data-diff-wrap="true"] .diff-line.binary{grid-template-columns:96px minmax(0,1fr)}
+:root[data-diff-wrap="true"] .diff-line code{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* 设置 → 外观里的 Diff 阅读子组：与主题、强调色同组，但单独保存、单独恢复。 */
+.settings-subgroup{margin-top:10px;padding-top:4px;border-top:1px solid var(--line)}
+.settings-subheading{margin:0;padding:8px 0 0;color:var(--muted);font-size:var(--font-aux);font-weight:600}
+.settings-select{height:30px;min-width:96px;padding:0 8px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);color:var(--text);font-size:var(--font-secondary)}
+.settings-select:not(:disabled):hover{border-color:var(--line-strong)}
+.settings-select:disabled{border-color:var(--line);background:var(--sunken);color:var(--faint)}
+
 /* 交互式变基（首版）：调整后的提交顺序与 fixup 目标。颜色与字号全部走既有 token，
    深色主题不需要额外覆盖。 */
 .rebase-entries{display:grid;gap:4px;margin:0;padding:0;list-style:none}

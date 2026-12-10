@@ -151,4 +151,9 @@ contextBridge.exposeInMainWorld('gitglass', {
     ipcRenderer.on('language:changed', listener)
     return () => ipcRenderer.removeListener('language:changed', listener)
   },
+  // Diff 阅读偏好（设置 → 外观）：只传完整的一组 `{ fontSize, wrap, tabSize }`。
+  // 这组偏好只影响渲染层排版，没有推送通道：设置对话框是唯一写入方，
+  // invoke 的返回值就是提交后的快照。
+  getDiffReading: () => ipcRenderer.invoke('diff-reading:get'),
+  setDiffReading: (diffReading) => ipcRenderer.invoke('diff-reading:set', diffReading),
 })

@@ -77,21 +77,21 @@ function rawPath(path) {
 }
 
 // 一个文件只留一行面包屑：改动用路径本身，重命名用「旧 → 新」。
-function breadcrumb(oldPath, newPath) {
+function breadcrumb(oldPath, newPath, translate = t) {
   if (oldPath && newPath && oldPath !== newPath) return `${oldPath} → ${newPath}`
-  return newPath || oldPath || t('（无路径）')
+  return newPath || oldPath || translate('（无路径）')
 }
 
-function metadataRow(line) {
+function metadataRow(line, translate = t) {
   if (line.startsWith('index ')) return null
-  if (line.startsWith('new file mode ')) return { type: 'metadata', label: t('新增文件'), content: t('权限 {mode}', { mode: line.slice(14) }) }
-  if (line.startsWith('deleted file mode ')) return { type: 'metadata', label: t('删除文件'), content: t('权限 {mode}', { mode: line.slice(18) }) }
-  if (line.startsWith('old mode ')) return { type: 'metadata', label: t('原文件权限'), content: line.slice(9) }
-  if (line.startsWith('new mode ')) return { type: 'metadata', label: t('新文件权限'), content: line.slice(9) }
-  if (line.startsWith('similarity index ')) return { type: 'metadata', label: t('内容相似度'), content: line.slice(17) }
-  if (/^Binary files .+ differ$/.test(line)) return { type: 'binary', label: t('二进制文件差异'), content: t('Git 无法生成文本内容') }
-  if (line === '\\ No newline at end of file') return { type: 'metadata', label: t('文件提示'), content: t('文件末尾没有换行符') }
-  return { type: 'metadata', label: t('Git 信息'), content: line }
+  if (line.startsWith('new file mode ')) return { type: 'metadata', label: translate('新增文件'), content: translate('权限 {mode}', { mode: line.slice(14) }) }
+  if (line.startsWith('deleted file mode ')) return { type: 'metadata', label: translate('删除文件'), content: translate('权限 {mode}', { mode: line.slice(18) }) }
+  if (line.startsWith('old mode ')) return { type: 'metadata', label: translate('原文件权限'), content: line.slice(9) }
+  if (line.startsWith('new mode ')) return { type: 'metadata', label: translate('新文件权限'), content: line.slice(9) }
+  if (line.startsWith('similarity index ')) return { type: 'metadata', label: translate('内容相似度'), content: line.slice(17) }
+  if (/^Binary files .+ differ$/.test(line)) return { type: 'binary', label: translate('二进制文件差异'), content: translate('Git 无法生成文本内容') }
+  if (line === '\\ No newline at end of file') return { type: 'metadata', label: translate('文件提示'), content: translate('文件末尾没有换行符') }
+  return { type: 'metadata', label: translate('Git 信息'), content: line }
 }
 
 // `diff --git <old> <new>`：两侧都可能带引号（非 ASCII / 含引号的路径），也可能都不带。
@@ -142,10 +142,13 @@ export function redundantFileHeader(rows, path) {
 // 文件头的 diff --git / --- / +++ / rename 四类行都写回同一个 row，所以头部只占一行面包屑。
 /**
  * @param {string} diff
- * @param {{ dropFileHeaderFor?: string }} [options] 与标题重复的文件头路径
+ * @param {{ dropFileHeaderFor?: string, translate?: (source: string, params?: Record<string, unknown>) => string }} [options]
+ *   `dropFileHeaderFor`：与标题重复的文件头路径；
+ *   `translate`：界面语言切换后必须重算这些文案，所以允许调用方注入当前语言的翻译器。
  * @returns {DiffRow[]}
  */
 export function presentDiff(diff, options = {}) {
+  const translate = typeof options.translate === 'function' ? options.translate : t
   const lines = String(diff || '').split('\n')
   if (lines.at(-1) === '') lines.pop()
   /** @type {DiffRow[]} */
@@ -165,7 +168,7 @@ export function presentDiff(diff, options = {}) {
     oldPath = ''
     newPath = ''
     headerComplete = false
-    fileRow = { type: 'file', content: breadcrumb('', '') }
+    fileRow = { type: 'file', content: breadcrumb('', '', translate) }
     rows.push(fileRow)
   }
   /** @param {{ old?: string, new?: string, done?: boolean }} next */
@@ -174,7 +177,7 @@ export function presentDiff(diff, options = {}) {
     if (next.old !== undefined) oldPath = next.old
     if (next.new !== undefined) newPath = next.new
     if (next.done) headerComplete = true
-    fileRow.content = breadcrumb(oldPath, newPath)
+    fileRow.content = breadcrumb(oldPath, newPath, translate)
   }
   // 改动行（+ / − / 上下文）。返回 false 表示这一行不是改动行。
   // hunkLine 是这一行在块体内的下标（含标记行，但不含块头）：按行暂存只回传
@@ -210,7 +213,7 @@ export function presentDiff(diff, options = {}) {
       newLine = Number(newStart)
       const oldEnd = oldLine + Number(oldCount) - 1
       const newEnd = newLine + Number(newCount) - 1
-      rows.push({ type: 'hunk', rawHeader: line, oldLine: null, newLine: null, marker: '…', content: t('旧版第 {oldStart} 行 → 新版第 {newStart} 行{heading}', { oldStart: `${oldLine}${oldEnd === oldLine ? '' : `–${oldEnd}`}`, newStart: `${newLine}${newEnd === newLine ? '' : `–${newEnd}`}`, heading: heading ? ` · ${heading}` : '' }) })
+      rows.push({ type: 'hunk', rawHeader: line, oldLine: null, newLine: null, marker: '…', content: translate('旧版第 {oldStart} 行 → 新版第 {newStart} 行{heading}', { oldStart: `${oldLine}${oldEnd === oldLine ? '' : `–${oldEnd}`}`, newStart: `${newLine}${newEnd === newLine ? '' : `–${newEnd}`}`, heading: heading ? ` · ${heading}` : '' }) })
       inHunk = true
       hunkLine = -1
       continue
@@ -219,7 +222,7 @@ export function presentDiff(diff, options = {}) {
       hunkLine += 1
       // 标记行只用于展示提示；它同样占用块体内下标，保证后续行与主进程编号一致。
       if (line.startsWith('\\')) {
-        rows.push({ ...metadataRow(line), hunkLine })
+        rows.push({ ...metadataRow(line, translate), hunkLine })
         continue
       }
       if (pushChangeRow(line, hunkLine)) continue
@@ -252,7 +255,7 @@ export function presentDiff(diff, options = {}) {
     }
     // 没有 hunk 头的 +/- 输出（截断或手工拼的 patch）仍按改动行展示。
     if (pushChangeRow(line)) continue
-    const row = metadataRow(line)
+    const row = metadataRow(line, translate)
     if (row) rows.push(row)
   }
   const redundant = options.dropFileHeaderFor
