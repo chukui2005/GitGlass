@@ -10,7 +10,10 @@ const path = require('node:path')
 //                     "accent": "blue" | "teal" | "violet" },
 //     "language":   { "locale": "zh-CN" | "en-US" | "system" },
 //     "editor": { "kind": "system" | "vscode" | "idea" | "custom",
-//                 "path": "" }}
+//                 "path": "" },
+//     "diffReading": { "fontSize": 11 | 12 | 13 | 14 | 16,
+//                      "wrap": false | true,
+//                      "tabSize": 2 | 4 | 8 }}
 //
 // Loading is fault tolerant per group and per field: a missing or damaged file,
 // an unknown value, or a damaged sibling group falls back to that group's default
@@ -31,7 +34,10 @@ const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
  * @typedef {{ locale: LanguageLocale }} Language
  * @typedef {'system' | 'vscode' | 'idea' | 'custom'} EditorKind
  * @typedef {{ kind: EditorKind, path: string }} EditorPreference
- * @typedef {Record<string, unknown> & { appearance: Appearance, language: Language, editor: EditorPreference }} PreferencesValue
+ * @typedef {11 | 12 | 13 | 14 | 16} DiffFontSize
+ * @typedef {2 | 4 | 8} DiffTabSize
+ * @typedef {{ fontSize: DiffFontSize, wrap: boolean, tabSize: DiffTabSize }} DiffReading
+ * @typedef {Record<string, unknown> & { appearance: Appearance, language: Language, editor: EditorPreference, diffReading: DiffReading }} PreferencesValue
  */
 
 /** @type {Appearance} */
@@ -49,6 +55,18 @@ const LANGUAGE_LOCALES = Object.freeze(['zh-CN', 'en-US', 'system'])
 const DEFAULT_EDITOR = Object.freeze({ kind: 'system', path: '' })
 /** @type {readonly EditorKind[]} */
 const EDITOR_KINDS = Object.freeze(['system', 'vscode', 'idea', 'custom'])
+
+// The diff reading group only changes how an existing diff is laid out. Its
+// defaults reproduce the display that shipped before this group existed:
+// 12px code (--font-diff), no wrapping (every row keeps its own line) and the
+// browser's default 8-column tabs. Nothing here touches the patch, the hunk
+// locators or the line indexes.
+/** @type {DiffReading} */
+const DEFAULT_DIFF_READING = Object.freeze({ fontSize: 12, wrap: false, tabSize: 8 })
+/** @type {readonly DiffFontSize[]} */
+const DIFF_FONT_SIZES = Object.freeze([11, 12, 13, 14, 16])
+/** @type {readonly DiffTabSize[]} */
+const DIFF_TAB_SIZES = Object.freeze([2, 4, 8])
 
 /**
  * @param {unknown} value
@@ -156,6 +174,74 @@ function normalizeStoredLanguage(value) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {value is DiffFontSize}
+ */
+function isDiffFontSize(value) {
+  return DIFF_FONT_SIZES.some((size) => size === value)
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is DiffTabSize}
+ */
+function isDiffTabSize(value) {
+  return DIFF_TAB_SIZES.some((size) => size === value)
+}
+
+/**
+ * Read the diff reading group from disk, falling back one field at a time. A
+ * preferences file written before this group existed has no such group at all,
+ * so all three fields keep their defaults; a file with one damaged field keeps
+ * the other two.
+ *
+ * @param {unknown} value
+ * @returns {DiffReading}
+ */
+function normalizeStoredDiffReading(value) {
+  const diffReading = isPlainObject(value) ? value : /** @type {Record<string, unknown>} */ ({})
+  return {
+    fontSize: isDiffFontSize(diffReading.fontSize) ? diffReading.fontSize : DEFAULT_DIFF_READING.fontSize,
+    wrap: typeof diffReading.wrap === 'boolean' ? diffReading.wrap : DEFAULT_DIFF_READING.wrap,
+    tabSize: isDiffTabSize(diffReading.tabSize) ? diffReading.tabSize : DEFAULT_DIFF_READING.tabSize,
+  }
+}
+
+/**
+ * Validate a complete diff reading update from the renderer. As with the other
+ * groups, a partial group, an unknown key or an unsupported value is rejected
+ * instead of being coerced; `wrap` must be a real boolean so the string
+ * "false" cannot silently read as true.
+ *
+ * @param {unknown} value
+ * @returns {{ ok: true, diffReading: DiffReading } | { ok: false, reason: string }}
+ */
+function parseDiffReadingUpdate(value) {
+  if (!isPlainObject(value)) {
+    return { ok: false, reason: 'Diff 阅读设置必须是包含字号、自动换行和 Tab 宽度的对象。' }
+  }
+  const keys = Object.keys(value)
+  if (keys.some((key) => key !== 'fontSize' && key !== 'wrap' && key !== 'tabSize')) {
+    return { ok: false, reason: 'Diff 阅读设置包含未知字段，未保存。' }
+  }
+  for (const key of ['fontSize', 'wrap', 'tabSize']) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) {
+      return { ok: false, reason: 'Diff 阅读设置必须同时包含字号、自动换行和 Tab 宽度。' }
+    }
+  }
+  if (!isDiffFontSize(value.fontSize)) {
+    return { ok: false, reason: 'Diff 字号只能是 11、12、13、14 或 16 像素。' }
+  }
+  if (typeof value.wrap !== 'boolean') {
+    return { ok: false, reason: '自动换行只能是开启或关闭。' }
+  }
+  if (!isDiffTabSize(value.tabSize)) {
+    return { ok: false, reason: 'Tab 宽度只能是 2、4 或 8。' }
+  }
+  return { ok: true, diffReading: { fontSize: value.fontSize, wrap: value.wrap, tabSize: value.tabSize } }
+}
+
+/**
  * Validate a complete appearance update from the renderer. Unknown keys,
  * missing fields, non-strings and unsupported values are rejected instead of
  * being silently coerced. A controlled delta API is deliberately not exposed
@@ -258,6 +344,7 @@ class PreferencesStore {
       appearance: { ...DEFAULT_APPEARANCE },
       language: { ...DEFAULT_LANGUAGE },
       editor: { ...DEFAULT_EDITOR },
+      diffReading: { ...DEFAULT_DIFF_READING },
     })
     try {
       if (fs.statSync(this.file).size > MAX_FILE_BYTES) {
@@ -272,13 +359,16 @@ class PreferencesStore {
       /** @type {Record<string, unknown>} */
       const siblings = {}
       for (const [key, value] of Object.entries(saved)) {
-        if (key !== 'appearance' && key !== 'language' && key !== 'editor') siblings[key] = value
+        if (key !== 'appearance' && key !== 'language' && key !== 'editor' && key !== 'diffReading') {
+          siblings[key] = value
+        }
       }
       return {
         ...siblings,
         appearance: normalizeStoredAppearance(saved.appearance),
         language: normalizeStoredLanguage(saved.language),
         editor: normalizeStoredEditor(saved.editor),
+        diffReading: normalizeStoredDiffReading(saved.diffReading),
       }
     } catch {
       // A missing, oversized or damaged preferences file must not block launch.
@@ -331,11 +421,25 @@ class PreferencesStore {
   }
 
   /**
-   * Replace only the named group. Sibling groups (the other two owned groups and
+   * Persist a complete diff reading group. Only the reading layout is stored:
+   * the patch, the hunk locators and the line indexes never pass through here.
+   *
+   * @param {DiffReading} diffReading
+   * @returns {DiffReading}
+   */
+  saveDiffReading(diffReading) {
+    const parsed = parseDiffReadingUpdate(diffReading)
+    if (parsed.ok === false) throw new Error(parsed.reason)
+    this.commit('diffReading', parsed.diffReading)
+    return { ...this.value.diffReading }
+  }
+
+  /**
+   * Replace only the named group. Sibling groups (the other owned groups and
    * anything written by a newer build) survive every save, in memory and on disk.
    *
-   * @param {'appearance' | 'language' | 'editor'} group
-   * @param {Appearance | Language | EditorPreference} value
+   * @param {'appearance' | 'language' | 'editor' | 'diffReading'} group
+   * @param {Appearance | Language | EditorPreference | DiffReading} value
    */
   commit(group, value) {
     /** @type {PreferencesValue} */
@@ -369,12 +473,17 @@ module.exports = {
   LANGUAGE_LOCALES,
   DEFAULT_EDITOR,
   EDITOR_KINDS,
+  DEFAULT_DIFF_READING,
+  DIFF_FONT_SIZES,
+  DIFF_TAB_SIZES,
   PreferencesStore,
   normalizeStoredAppearance,
   normalizeStoredLanguage,
   normalizeStoredEditor,
+  normalizeStoredDiffReading,
   parseAppearanceUpdate,
   parseLanguageUpdate,
   parseEditorUpdate,
+  parseDiffReadingUpdate,
   isAbsoluteEditorPath,
 }

@@ -8,6 +8,12 @@ import {
   isDefaultAppearance,
 } from "./appearance-model.js";
 import {
+  FONT_SIZE_OPTIONS,
+  TAB_SIZE_OPTIONS,
+  WRAP_OPTIONS,
+  isDefaultDiffReading,
+} from "./diff-reading-model.js";
+import {
   EDITOR_OPTIONS,
   editorAvailabilityText,
   isDefaultEditor,
@@ -35,6 +41,11 @@ import { t } from "./i18n.js";
  * @param {(kind: string) => void} props.onEditorKind
  * @param {() => void} props.onChooseEditorProgram
  * @param {() => void} props.onResetEditor
+ * @param {{ fontSize: number, wrap: boolean, tabSize: number }} props.diffReading
+ * @param {boolean} props.diffReadingSaving
+ * @param {string} props.diffReadingError
+ * @param {(diffReading: { fontSize: number, wrap: boolean, tabSize: number }) => void} props.onDiffReadingChange
+ * @param {() => void} props.onDiffReadingReset
  * @param {() => void} props.onClose
  */
 export function SettingsDialog({
@@ -56,6 +67,11 @@ export function SettingsDialog({
   onEditorKind,
   onChooseEditorProgram,
   onResetEditor,
+  diffReading,
+  diffReadingSaving,
+  diffReadingError,
+  onDiffReadingChange,
+  onDiffReadingReset,
   onClose,
 }) {
   const ref = useRef(null);
@@ -72,11 +88,16 @@ export function SettingsDialog({
   const choose = (field, value) => {
     onChange({ ...appearance, [field]: value });
   };
-  const busy = saving || editorSaving || editorChoosing;
+  // Diff 阅读偏好与主题同属「外观」，但单独保存、单独恢复：三项只改变 Diff 的
+  // 阅读排版，改主题不会连带重置字号。
+  const chooseDiffReading = (field, value) => {
+    onDiffReadingChange({ ...diffReading, [field]: value });
+  };
+  const busy = saving || editorSaving || editorChoosing || diffReadingSaving;
   const availabilityNote = editorAvailabilityText(editor, editorAvailability);
-  // 三组偏好各自独立保存；同一时刻只显示一条错误，编辑器优先、语言其次，
-  // 与「最后一次操作」一致，也避免多个 role=alert 抢读屏。
-  const activeError = editorError || languageError || error;
+  // 四组偏好各自独立保存；同一时刻只显示一条错误，编辑器优先、语言其次、
+  // Diff 阅读再次，与「最后一次操作」一致，也避免多个 role=alert 抢读屏。
+  const activeError = editorError || languageError || diffReadingError || error;
 
   return (
     <dialog
@@ -184,8 +205,81 @@ export function SettingsDialog({
               onClick={onReset}
               disabled={saving || isDefaultAppearance(appearance)}
             >
-              {t("恢复本组默认")}
+              {t("恢复主题默认")}
             </button>
+          </div>
+          {/* Diff 阅读偏好放在「外观」组内，但单独保存、单独恢复：它只改变 Diff 的
+              阅读排版（字号、换行、Tab 宽度），不改主题，也不影响补丁与行选择。 */}
+          <div
+            className="settings-subgroup"
+            role="group"
+            aria-labelledby="settings-diff-reading"
+            aria-busy={diffReadingSaving}
+          >
+            <h3 className="settings-subheading" id="settings-diff-reading">{t("Diff 阅读")}</h3>
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="diff-reading-font-size">{t("字号")}</label>
+              <div className="settings-choices">
+                <select
+                  id="diff-reading-font-size"
+                  className="settings-select"
+                  value={diffReading.fontSize}
+                  disabled={diffReadingSaving}
+                  onChange={(event) => chooseDiffReading("fontSize", Number(event.target.value))}
+                >
+                  {FONT_SIZE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="settings-row">
+              <span className="settings-label">{t("自动换行")}</span>
+              <div className="settings-choices" role="group" aria-label={t("自动换行")}>
+                {WRAP_OPTIONS.map((option) => (
+                  <label className="settings-choice" key={String(option.value)}>
+                    <input
+                      type="radio"
+                      name="diff-reading-wrap"
+                      value={String(option.value)}
+                      checked={diffReading.wrap === option.value}
+                      disabled={diffReadingSaving}
+                      onChange={() => chooseDiffReading("wrap", option.value)}
+                    />
+                    <span>{t(option.label)}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="diff-reading-tab-size">{t("Tab 宽度")}</label>
+              <div className="settings-choices">
+                <select
+                  id="diff-reading-tab-size"
+                  className="settings-select"
+                  value={diffReading.tabSize}
+                  disabled={diffReadingSaving}
+                  onChange={(event) => chooseDiffReading("tabSize", Number(event.target.value))}
+                >
+                  {TAB_SIZE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <p className="settings-hint">
+              {t("换行只改变排版；行号、按块或按行操作与复制内容仍按原始代码行处理。")}
+            </p>
+            <div className="settings-group-actions">
+              <button
+                type="button"
+                className="secondary-action"
+                onClick={onDiffReadingReset}
+                disabled={diffReadingSaving || isDefaultDiffReading(diffReading)}
+              >
+                {t("恢复 Diff 阅读默认")}
+              </button>
+            </div>
           </div>
         </fieldset>
 

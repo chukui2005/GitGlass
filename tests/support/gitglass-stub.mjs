@@ -80,6 +80,21 @@ export function createGitglassStub(overrides = {}) {
       systemTheme: 'light',
     })),
 
+    // Diff 阅读偏好（设置 → 外观）：默认 12px / 不换行 / 8 列 Tab，写回时按同一份
+    // 最小 schema 回显。没有推送通道：设置对话框是唯一写入方。
+    getDiffReading: vi.fn(async () => ({
+      ok: true,
+      diffReading: { fontSize: 12, wrap: false, tabSize: 8 },
+    })),
+    setDiffReading: vi.fn(async (diffReading) => ({
+      ok: true,
+      diffReading: {
+        fontSize: [11, 12, 13, 14, 16].includes(diffReading?.fontSize) ? diffReading.fontSize : 12,
+        wrap: diffReading?.wrap === true,
+        tabSize: [2, 4, 8].includes(diffReading?.tabSize) ? diffReading.tabSize : 8,
+      },
+    })),
+
     // 编辑器偏好（v0.6.12）：默认系统程序，检测结果与真服务同形。
     getEditor: vi.fn(async () => ({
       ok: true,

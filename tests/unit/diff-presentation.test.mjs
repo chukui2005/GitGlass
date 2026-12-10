@@ -1,10 +1,33 @@
 import { describe, expect, it } from 'vitest'
 import { presentDiff } from '../../src/diff-presentation.js'
+import { createTranslator } from '../../src/i18n.js'
 
 // 用数组拼 patch：每一行的前缀（空格 / + / -）都是断言的一部分，不能被缩进吃掉。
 const patch = (...lines) => `${lines.join('\n')}\n`
 
 describe('review-oriented diff presentation', () => {
+  it('re-translates labels and hunk headers when the caller injects a translator', () => {
+    // 界面语言切换后必须重算这些行，否则英文界面会留着中文块头与元信息标签。
+    const english = createTranslator('en-US')
+    const rows = presentDiff(patch(
+      'diff --git a/GUIDE.md b/GUIDE.md',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/GUIDE.md',
+      '@@ -1,2 +1,3 @@',
+      '+added',
+      '\\ No newline at end of file',
+    ), { translate: english })
+    const hunk = rows.find((row) => row.type === 'hunk')
+    expect(hunk.content).toBe('Old line 1–2 → new line 1–3')
+    // 原始 @@ 块头不翻译：块定位用的是 Git 原文。
+    expect(hunk.rawHeader).toBe('@@ -1,2 +1,3 @@')
+    expect(rows.find((row) => row.type === 'metadata' && row.label === 'New file')).toBeTruthy()
+    expect(rows.some((row) => row.label === 'File note')).toBe(true)
+    // 行号与块内下标不受翻译影响。
+    expect(rows.find((row) => row.type === 'plus')).toMatchObject({ newLine: 1, hunkLine: 0 })
+  })
+
   it('replaces the three protocol header lines with one breadcrumb and shows both line coordinates', () => {
     const rows = presentDiff(patch(
       'diff --git a/GUIDE.md b/GUIDE.md',

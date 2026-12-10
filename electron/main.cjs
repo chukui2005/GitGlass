@@ -29,6 +29,9 @@ const { AppearanceService, applyWindowAppearance, titleBarOverlay, windowThemeCo
 // v0.6.12：编辑器选择与打开是独立 IPC 边界（editor:*），argv 由主进程固定构造。
 const { EditorService } = require('./editor-service.cjs')
 const { LanguageService } = require('./language-service.cjs')
+// Diff 阅读偏好（字号 / 自动换行 / Tab 宽度）是显示层偏好：独立 IPC 边界
+// （diff-reading:*），只读写 preferences.json 的这一组，不参与任何 Git 写入。
+const { DiffReadingService } = require('./diff-reading-service.cjs')
 const { WindowStateStore, resolveLaunchBounds, trackWindowBounds } = require('./window-state.cjs')
 // 启动探针（scripts/report-startup.mjs 用）：GITGLASS_STARTUP_PROBE 未设置时是空函数，
 // 下面的 startupProbe() 调用在正常运行与打包产物里都不产生任何副作用。
@@ -113,6 +116,7 @@ let preferencesStore
 let appearanceService
 let editorService
 let languageService
+let diffReadingService
 const UPDATES_NOT_STARTED = '更新服务正在准备，请稍候。'
 
 function assertMainFrame(event) {
@@ -510,6 +514,17 @@ if (primaryInstance) app.whenReady().then(async () => {
   ipcMain.handle('language:set', (event, input) => {
     assertMainFrame(event)
     return languageService.update(input)
+  })
+  // Diff 阅读偏好同样是独立的一组：字号、自动换行与 Tab 宽度只改变阅读排版，
+  // 不参与补丁构造、块定位或行选择，所以它既不经过操作门禁也不写命令账本。
+  diffReadingService = new DiffReadingService({ store: preferencesStore })
+  ipcMain.handle('diff-reading:get', (event) => {
+    assertMainFrame(event)
+    return diffReadingService.read()
+  })
+  ipcMain.handle('diff-reading:set', (event, input) => {
+    assertMainFrame(event)
+    return diffReadingService.update(input)
   })
   // `system` is resolved once at startup from Electron's preferred system
   // languages. There is no cross-platform locale-change event we can rely on,

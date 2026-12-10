@@ -62,6 +62,38 @@ describe('renderer translation catalog', () => {
     )
   })
 
+  it('translates every diff reading label, notice and rejection', () => {
+    // 设置 → 外观的 Diff 阅读组：标签、提示、读写失败与主进程的拒绝原因都必须在
+    // 英文模式下有对应文案，否则会回落到中文。
+    const keys = [
+      'Diff 阅读',
+      '字号',
+      '自动换行',
+      '不换行',
+      'Tab 宽度',
+      '恢复 Diff 阅读默认',
+      '恢复主题默认',
+      '换行只改变排版；行号、按块或按行操作与复制内容仍按原始代码行处理。',
+      '无法读取 Diff 阅读设置，将使用默认值。',
+      '当前环境不支持保存 Diff 阅读设置。',
+      '无法保存 Diff 阅读设置，请稍后重试。',
+      '无法保存 Diff 阅读设置，请检查用户数据目录的写入权限后重试。',
+      'Diff 阅读设置必须是包含字号、自动换行和 Tab 宽度的对象。',
+      'Diff 阅读设置包含未知字段，未保存。',
+      'Diff 阅读设置必须同时包含字号、自动换行和 Tab 宽度。',
+      'Diff 字号只能是 11、12、13、14 或 16 像素。',
+      '自动换行只能是开启或关闭。',
+      'Tab 宽度只能是 2、4 或 8。',
+    ]
+    for (const key of keys) {
+      const english = translate('en-US', key)
+      expect(english, key).not.toBe(key)
+      expect(hasChinese(english), key).toBe(false)
+    }
+    // 字号选项是纯数字加单位，中文界面里也原样显示，不参与翻译。
+    expect(translate('en-US', '12 px')).toBe('12 px')
+  })
+
   it('exposes small pure helpers for tests and call sites', () => {
     expect(hasChinese('设置')).toBe(true)
     expect(hasChinese('Settings')).toBe(false)

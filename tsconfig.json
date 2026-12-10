@@ -23,6 +23,7 @@
     "src/repository-refresh.js",
     "src/user-notices.js",
     "src/diff-presentation.js",
+    "src/diff-reading-model.js",
     "src/editor-model.js",
     "src/file-labels.js",
     "src/command-display.js",

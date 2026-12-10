@@ -171,6 +171,43 @@ describe('workbench style contracts', () => {
     expect(declarations(styles, '.caution-action')).toMatchObject({ background: 'var(--orange-soft)', color: 'var(--orange-ink)' })
   })
 
+  it('keeps diff reading preferences to layout: root values, one row per source line', () => {
+    // 字号与 Tab 宽度走根节点变量（设置对话框只写这两个值 + data-diff-wrap），
+    // 默认值必须等于本功能之前的样子：12px、8 列 Tab、不换行。
+    expect(styles).toContain(':root{--diff-font-size:12px;--diff-tab-size:8}')
+    expect(declarations(styles, '.diff-content')).toMatchObject({ 'font-size': 'var(--diff-font-size)' })
+    expect(declarations(styles, '.diff-content')['line-height']).toContain('max(var(--line-diff)')
+    expect(declarations(styles, '.diff-line code')).toMatchObject({ 'tab-size': 'var(--diff-tab-size)' })
+    // 换行只让代码列折行：行本身仍是 grid 的一行，行号/标记列宽不变，
+    // 宽度从 max-content 改成 minmax(0,1fr)，横向滚动条随之消失。
+    const wrapRow = ':root[data-diff-wrap="true"] .diff-line'
+    expect(declarations(styles, wrapRow)).toMatchObject({
+      'min-width': '0',
+      'grid-template-columns': '40px 40px 20px minmax(0,1fr)',
+    })
+    expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-content')).toMatchObject({
+      'overflow-x': 'hidden',
+    })
+    expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-line code')).toMatchObject({
+      'white-space': 'pre-wrap',
+      'overflow-wrap': 'anywhere',
+    })
+    // 块头多一个操作单元、元信息行少两个行号槽，各自的列模板单独给。
+    expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-line:has(.diff-hunk-actions)')['grid-template-columns'])
+      .toBe('40px 40px 20px auto minmax(0,1fr)')
+    expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-line.metadata')['grid-template-columns'])
+      .toBe('96px minmax(0,1fr)')
+    // 设置里的子组标题与下拉沿用现有设置组的分隔与控件高度。
+    expect(declarations(styles, '.settings-subgroup')).toMatchObject({
+      'border-top': '1px solid var(--line)',
+    })
+    expect(declarations(styles, '.settings-select')).toMatchObject({
+      height: '30px',
+      background: 'var(--surface)',
+      color: 'var(--text)',
+    })
+  })
+
   it('styles the two-row batch toolbar and its checkboxes with the restrained visual language', () => {
     // 提示属于次级正文：字号不低于 11px，颜色走统一的 --muted。
     expect(declarations(styles, '.batch-hint')).toMatchObject({

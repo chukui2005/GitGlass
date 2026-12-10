@@ -3,6 +3,7 @@
 //
 // 只用于 tests/support 的探针窗口，不进入产品构建；产品 preload 仍然只走 IPC。
 const { contextBridge } = require('electron')
+const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
 const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat, parseNameStatusZ } = require('../../electron/git-parsers.cjs')
 const { REF_ARGV, parseRefs, buildHead } = require('../../electron/git-refs.cjs')
@@ -235,6 +236,48 @@ const updateState = {
   notes: '',
 }
 
+// Diff 阅读偏好（设置 → 外观）在探针里就是一个小 JSON 文件：重新加载页面等于
+// 一次「重启后恢复」，因为 preload 会重新读同一个文件。
+const diffPreferencesFile = process.env.GITGLASS_DIFF_PREFERENCES_FILE || ''
+const DEFAULT_DIFF_READING = { fontSize: 12, wrap: false, tabSize: 8 }
+
+function readDiffReading() {
+  if (!diffPreferencesFile) return { ...DEFAULT_DIFF_READING }
+  try {
+    const saved = JSON.parse(fs.readFileSync(diffPreferencesFile, 'utf8'))
+    return {
+      fontSize: [11, 12, 13, 14, 16].includes(saved?.fontSize) ? saved.fontSize : 12,
+      wrap: saved?.wrap === true,
+      tabSize: [2, 4, 8].includes(saved?.tabSize) ? saved.tabSize : 8,
+    }
+  } catch {
+    // 没有文件、文件损坏或字段异常都回落到默认值，和主进程 store 一致。
+    return { ...DEFAULT_DIFF_READING }
+  }
+}
+
+function writeDiffReading(value) {
+  if (!diffPreferencesFile) return
+  fs.writeFileSync(diffPreferencesFile, JSON.stringify({
+    fontSize: value?.fontSize,
+    wrap: value?.wrap,
+    tabSize: value?.tabSize,
+  }))
+}
+
+// 界面语言：探针只需要「切换后一直生效」，所以放在内存里。默认仍是简体中文，
+// 现有探针断言的中文标签因此不受影响。
+let languageState = { locale: 'zh-CN' }
+
+function languageSnapshot() {
+  const locale = languageState.locale
+  return {
+    language: { ...languageState },
+    effectiveLanguage: locale === 'en-US' ? 'en-US' : 'zh-CN',
+    systemLanguage: 'zh-CN',
+  }
+}
+
 contextBridge.exposeInMainWorld('gitglass', {
   getUpdateState: async () => updateState,
   onUpdateState: () => () => {},
@@ -246,6 +289,20 @@ contextBridge.exposeInMainWorld('gitglass', {
   installUpdate: async () => ({ ok: false }),
 
   getState: async () => repositoryState(),
+  // Diff 阅读偏好：探针窗口里的唯一写入方是设置对话框，没有推送通道。
+  getDiffReading: async () => ({ ok: true, diffReading: readDiffReading() }),
+  setDiffReading: async (diffReading) => {
+    writeDiffReading(diffReading)
+    return { ok: true, diffReading: readDiffReading() }
+  },
+  // 界面语言：切换后一直生效（同一份内存状态），没有推送通道。
+  getLanguage: async () => ({ ok: true, ...languageSnapshot() }),
+  setLanguage: async (language) => {
+    const locale = language?.locale === 'en-US' || language?.locale === 'system' ? language.locale : 'zh-CN'
+    languageState = { locale }
+    return { ok: true, ...languageSnapshot() }
+  },
+  onLanguageChanged: () => () => {},
   getLedger: async () => records.slice(),
   onRepositoryChanged: () => () => {},
   getWatcherState: async () => ({ active: true }),
