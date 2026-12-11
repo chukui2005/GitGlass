@@ -64,6 +64,7 @@ async function waitUntil(check, label, timeout = 20_000) {
 const git = (args) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8', windowsHide: true })
 
 const FILE_PATH = 'src/telemetry.ts'
+const VIEWPORT = { width: 1024, height: 680 }
 // 已暂存区域用的第二个文件：同样带一条长行，保证两段 Diff 都能复现块头折行。
 const STAGED_PATH = 'src/telemetry-staged.ts'
 // 一条 240 字符、以制表符缩进的长行：不折行时必然超出 1024px 窗口的中栏。
@@ -213,8 +214,8 @@ app.whenReady().then(async () => {
     process.env.GITGLASS_DIFF_PREFERENCES_FILE = preferencesFile
 
     window = new BrowserWindow({
-      width: 1024,
-      height: 680,
+      width: 1100,
+      height: 740,
       show: false,
       useContentSize: true,
       paintWhenInitiallyHidden: true,
@@ -231,15 +232,35 @@ app.whenReady().then(async () => {
       if (event.level === 'error') console.error('[RENDERER] ' + event.message)
     })
 
-    const waitForWorkspace = () => waitUntil(() => js(`(() => {
-      const title = document.querySelector('.diff-title')
-      const content = document.querySelector('.diff-content')
-      if (!title || !content) return false
-      return window.innerWidth === 1024
-        && window.innerHeight === 680
-        && title.textContent.includes(${JSON.stringify(FILE_PATH)})
-        && content.textContent.includes('telemetry-telemetry')
-    })()`), '工作区在 1024×680 下显示长行 Diff')
+    const readViewport = () => js('({ width: window.innerWidth, height: window.innerHeight })')
+    const waitForViewport = async () => {
+      let viewport
+      try {
+        await waitUntil(async () => {
+          viewport = await readViewport()
+          return viewport.width === VIEWPORT.width && viewport.height === VIEWPORT.height
+        }, `视口稳定在 ${VIEWPORT.width}×${VIEWPORT.height}`)
+      } catch (error) {
+        throw new Error(`${error.message}；渲染视口=${JSON.stringify(viewport)}；窗口内容尺寸=${JSON.stringify(window.getContentSize())}`, { cause: error })
+      }
+    }
+
+    const readWorkspace = () => js(`(() => ({
+      title: document.querySelector('.diff-title')?.textContent || '',
+      rows: document.querySelectorAll('.diff-content .diff-line').length,
+      containsLongLine: document.querySelector('.diff-content')?.textContent.includes('telemetry-telemetry') || false,
+    }))()`)
+    const waitForWorkspace = async () => {
+      let workspace
+      try {
+        await waitUntil(async () => {
+          workspace = await readWorkspace()
+          return workspace.title.includes(FILE_PATH) && workspace.containsLongLine
+        }, '工作区显示未暂存的长行 Diff')
+      } catch (error) {
+        throw new Error(`${error.message}；Diff 状态=${JSON.stringify(workspace)}`, { cause: error })
+      }
+    }
 
     // 仓库里有两个文件，打开后默认选中的可能是已暂存的那个：先显式选中未暂存文件。
     const openUnstagedDiff = () => waitUntil(() => js(`(() => {
@@ -377,10 +398,11 @@ app.whenReady().then(async () => {
     })()`), 'Enter 打开当前行')
 
     await window.loadFile(path.join(root, 'dist', 'index.html'))
-    await openUnstagedDiff()
-    await waitForWorkspace()
     window.show()
     await waitUntil(() => js('document.hasFocus() && !document.hidden'), '探针窗口获得焦点且可见')
+    // Windows publishes the renderer's final viewport after the visible resize.
+    window.setContentSize(VIEWPORT.width, VIEWPORT.height)
+    await waitForViewport()
     await openUnstagedDiff()
     await waitForWorkspace()
 
@@ -555,6 +577,7 @@ app.whenReady().then(async () => {
 
     // —— 4. 重新加载页面 = 重启：三项偏好从偏好文件恢复 ——
     await window.loadFile(path.join(root, 'dist', 'index.html'))
+    await waitForViewport()
     await openUnstagedDiff()
     await waitForWorkspace()
     const restarted = await js(measure)
