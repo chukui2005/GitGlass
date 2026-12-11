@@ -14,9 +14,13 @@ const {
   classifyRebaseOutcome,
   operationBlockReason,
   fileDirectoryCollision,
+  rebaseGuardScript,
+  refusedReason,
   REBASE_INTENT,
   PREVIEW_EXPIRED,
   REFUSED_REASON,
+  REFUSED_FILES_REASON,
+  REFUSED_CHECK_REASON,
   BISECT_BLOCK_REASON,
   OUTCOME_REASONS,
   MAX_REBASE_COMMITS,
@@ -135,61 +139,91 @@ describe('todo and fixed command', () => {
     expect(rebaseTodo([])).toBe('')
   })
 
-  it('drives Git with a fixed sequence editor that also re-checks the branch', () => {
+  it('drives Git with a fixed sequence editor that re-checks the branch', () => {
     const command = sequenceEditorCommand({
-      todoText: `pick ${A}\n`,
+      guardPath: '/tmp/guard.sh',
+      manifestPath: '/tmp/paths',
+      todoFile: '/tmp/todo.txt',
       todoPath: 'C:/work/repo/.git/rebase-merge/git-rebase-todo',
+      refusalPath: 'C:/temp/refused',
       head: A,
       branch: 'main',
       base: B,
-      refusalPath: 'C:/temp/refused',
     })
     // 末尾的 `#` 让 Git 附加的 todo 路径变成注释：路径里的空格与 & 不参与解析。
     expect(command.endsWith(' #')).toBe(true)
-    expect(command.startsWith('if ')).toBe(true)
-    // 通过时才写 todo，并把预览过的内容原样写进去。
-    expect(command).toContain(`then printf 'pick ${A}`)
-    expect(command).toContain('C:/work/repo/.git/rebase-merge/git-rebase-todo')
-    // 核对项：HEAD、当前分支名、分支完整引用、提交清单非空且与预览一致。
-    expect(command).toContain(`test "$(git rev-parse --verify --quiet HEAD)" = '${A}'`)
-    expect(command).toContain(`test "$(git symbolic-ref --short -q HEAD)" = 'main'`)
-    expect(command).toContain(`test "$(git rev-parse --verify --quiet 'refs/heads/main')" = '${A}'`)
-    expect(command).toContain(`git rev-list --reverse '${B}..HEAD'`)
-    expect(command).toContain(`git rev-list --reverse '${B}..${A}'`)
-    // 任一不符：写拒绝标记并以非零状态退出，Git 因此放弃这次变基。
-    expect(command).toContain('else printf')
-    expect(command).toContain('C:/temp/refused')
-    expect(command).toContain('exit 1')
+    expect(command.startsWith('sh ')).toBe(true)
+    // 命令只引用固定文件，不内联任何路径内容。
+    expect(command).toContain("'/tmp/guard.sh'")
+    expect(command).toContain("'/tmp/paths'")
+    expect(command).toContain("'/tmp/todo.txt'")
+    expect(command).toContain("'C:/work/repo/.git/rebase-merge/git-rebase-todo'")
+    expect(command).toContain("'C:/temp/refused'")
+    expect(command).toContain(`'${A}'`)
+    expect(command).toContain("'main'")
+    expect(command).toContain(`'${B}'`)
     // 单引号被正确转义，因此含引号的路径也不会截断命令。
     const quoted = sequenceEditorCommand({
-      todoText: 'x',
+      guardPath: "C:/it's here/guard.sh",
+      manifestPath: "C:/it's here/paths",
+      todoFile: "C:/it's here/todo.txt",
       todoPath: "C:/it's here/todo",
+      refusalPath: "C:/it's here/refused",
       head: A,
       branch: 'main',
       base: B,
-      refusalPath: "C:/it's here/refused",
     })
     expect(quoted).toContain(`'C:/it'\\''s here/todo'`)
     expect(quoted).toContain(`'C:/it'\\''s here/refused'`)
   })
 
-  it('re-checks the computed write paths against the disk before accepting the todo', () => {
-    const command = sequenceEditorCommand({
-      todoText: `pick ${A}\n`,
+  it('keeps the editor command the same length regardless of how many paths a plan writes', () => {
+    const build = (manifestPath) => sequenceEditorCommand({
+      guardPath: '/tmp/guard.sh',
+      manifestPath,
+      todoFile: '/tmp/todo.txt',
       todoPath: '/tmp/todo',
+      refusalPath: '/tmp/refused',
       head: A,
       branch: 'main',
       base: B,
-      refusalPath: '/tmp/refused',
-      writePaths: ['old.txt', 'dir with space/中文.md'],
     })
-    // 每条路径都单独检查：只有 check-ignore 返回 1（没有匹配）才放行；
-    // 0（被忽略）与 >=2（检查失败）都会让整条链失败，从而拒绝这次变基。
-    expect(command).toContain(`git check-ignore -q -- 'old.txt'; test $? -eq 1`)
-    expect(command).toContain(`git check-ignore -q -- 'dir with space/中文.md'; test $? -eq 1`)
-    // 没有写入路径时不额外加检查项。
-    const bare = sequenceEditorCommand({ todoText: 'x', todoPath: '/tmp/todo', head: A, branch: 'main', base: B, refusalPath: '/tmp/refused' })
-    expect(bare).not.toContain('check-ignore')
+    // 同一份计划参数生成同一条命令：路径数量在清单文件里，不进入命令。
+    expect(build('/tmp/paths')).toBe(build('/tmp/paths'))
+    // 命令长度只取决于固定文件名，与路径数量无关。
+    expect(build('/tmp/paths').length).toBeLessThan(400)
+  })
+
+  it('puts every disk check in the guard script, not in the command', () => {
+    const script = rebaseGuardScript()
+    // 分支/提交清单核对。
+    expect(script).toContain('git rev-parse --verify --quiet HEAD')
+    expect(script).toContain('git symbolic-ref --short -q HEAD')
+    expect(script).toContain('git rev-list --reverse "$base..HEAD"')
+    // 磁盘占用：一次批量 check-ignore，一次批量 ls-files。
+    expect(script).toContain('git check-ignore --stdin -q < "$existing"')
+    expect(script).toContain('git ls-files --others --ignored --exclude-standard -z')
+    // 上级路径与悬空链接。
+    expect(script).toContain('[ -L "$parent" ]')
+    expect(script).toContain('[ -e "$path" ] || [ -L "$path" ]')
+    // 三类拒绝原因。
+    expect(script).toContain('refuse branch')
+    expect(script).toContain('refuse files')
+    expect(script).toContain('refuse check')
+    // 通过后才写 todo。
+    expect(script).toContain('cat "$todo_file" > "$todo_path"')
+    // 脚本里不出现具体路径。
+    expect(script).not.toContain(A)
+  })
+
+  it('maps each refusal kind to its own reason', () => {
+    expect(refusedReason('branch')).toBe(REFUSED_REASON)
+    expect(refusedReason('files')).toBe(REFUSED_FILES_REASON)
+    expect(refusedReason('check')).toBe(REFUSED_CHECK_REASON)
+    // 三种原因互不相同，用户能区分发生了什么。
+    expect(new Set([REFUSED_REASON, REFUSED_FILES_REASON, REFUSED_CHECK_REASON]).size).toBe(3)
+    expect(REFUSED_FILES_REASON).toContain('被忽略的本地文件')
+    expect(REFUSED_CHECK_REASON).toContain('无法可靠检查')
   })
 
   it('pins the argv so autostash, autosquash and option injection cannot change the plan', () => {

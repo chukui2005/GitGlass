@@ -9,9 +9,11 @@ const {
   REBASE_INTENT,
   PREVIEW_EXPIRED,
   REFUSED_REASON,
+  REFUSED_FILES_REASON,
   BISECT_BLOCK_REASON,
   MAX_REBASE_COMMITS,
   sequenceEditorCommand,
+  rebaseGuardScript,
 } = require('../../electron/interactive-rebase-service.cjs')
 
 // 交互式变基首版的真实 Git 验收：重排、fixup、取消预览、计划过期、冲突、重启后
@@ -1225,22 +1227,32 @@ describe('interactive rebase editor-time verification (real Git)', () => {
   })
 
   it('pins the editor guard to the previewed head and branch', () => {
-    // 纯字符串层面：核对命令里必须出现预览 HEAD、分支完整引用与提交清单比较。
+    // 命令只引用固定的脚本与文件名；核对内容都在脚本里。
     const command = sequenceEditorCommand({
-      todoText: 'pick a\n',
+      guardPath: '/tmp/guard.sh',
+      manifestPath: '/tmp/paths',
+      todoFile: '/tmp/todo.txt',
       todoPath: '/tmp/todo',
+      refusalPath: '/tmp/refused',
       head: 'a'.repeat(40),
       branch: 'main',
       base: 'b'.repeat(40),
-      refusalPath: '/tmp/refused',
     })
-    expect(command).toContain('refs/heads/main')
-    expect(command).toContain('a'.repeat(40))
-    expect(command).toContain('rev-list')
-    expect(command).toContain('exit 1')
+    expect(command.startsWith('sh ')).toBe(true)
     expect(command.endsWith(' #')).toBe(true)
-    // 通过时才写 todo。
-    expect(command).toContain("then printf 'pick a")
+    expect(command).toContain("'/tmp/guard.sh'")
+    expect(command).toContain("'/tmp/paths'")
+    expect(command).toContain(`'${'a'.repeat(40)}'`)
+    expect(command).toContain("'main'")
+    // 命令长度与计划里的路径数量无关。
+    expect(command.length).toBeLessThan(400)
+    // 核对内容在脚本里：分支引用、提交清单与三类拒绝。
+    const script = rebaseGuardScript()
+    expect(script).toContain('refs/heads/$branch')
+    expect(script).toContain('rev-list')
+    expect(script).toContain('refuse branch')
+    expect(script).toContain('refuse files')
+    expect(script).toContain('refuse check')
   })
 })
 
@@ -1281,7 +1293,8 @@ describe('interactive rebase hook-created ignored files (real Git)', () => {
     const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
     expect(executed.ok).toBe(false)
     expect(executed.outcome).toBe('refused')
-    expect(executed.reason).toBe(REFUSED_REASON)
+    // 这是文件保护，不是分支变化：编辑器把两类原因分开报告。
+    expect(executed.reason).toBe(REFUSED_FILES_REASON)
     // 钩子确实写出了文件，而它原样保留：字节、索引与分支引用都没有被改动。
     expect(read(work, 'old.txt')).toBe('LOCAL-FROM-HOOK')
     expect(trim(await git(work, ['ls-files', 'old.txt']))).toBe('')
@@ -1379,5 +1392,256 @@ describe('interactive rebase alternative-path conflicts (real Git)', () => {
     expect(await rev(work, 'refs/heads/main')).toBe(before.main)
     expect(await status(work)).toBe('')
     expect(exists(work, '.git/rebase-merge')).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 回归：序列编辑器是 Git 写入前的最后一道文件保护。
+// 钩子可以在主进程复核之后改变磁盘，也可以只创建目录内的被忽略缓存；执行时还可能
+// 出现新的写入落点。编辑器必须按**执行时**重新算出的写入路径、用与主进程相同的语义
+// （实际存在的文件、悬空链接、上级路径、目录内被忽略内容）再查一次。
+// ---------------------------------------------------------------------------
+describe('interactive rebase editor-time file protection (real Git)', () => {
+  async function snapshot(work, files) {
+    const contents = {}
+    for (const file of files) contents[file] = fs.existsSync(path.join(work, file)) ? read(work, file) : null
+    return {
+      contents,
+      index: trim(await git(work, ['ls-files', '-s'])),
+      status: await status(work),
+      head: await rev(work),
+      main: await rev(work, 'refs/heads/main'),
+    }
+  }
+
+  // 在仓库里装一个 pre-rebase 钩子；body 为空表示「钩子会运行但不写文件」。
+  function installHook(work, body) {
+    const hookPath = path.join(work, '.git', 'hooks', 'pre-rebase')
+    fs.mkdirSync(path.dirname(hookPath), { recursive: true })
+    fs.writeFileSync(hookPath, `#!/bin/sh\n${body}\nexit 0\n`, 'utf8')
+    return hookPath
+  }
+
+  it('refuses when a hook creates an ignored cache inside a directory the rebase deletes', async () => {
+    const work = await initRepo(tempWorkspace())
+    // 基点跟踪普通文件 foo；当前 HEAD 已删除它，因此 foo 是写入路径（会被删除）。
+    write(work, 'foo', 'tracked\n')
+    write(work, 'keep.txt', 'keep\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    await git(work, ['rm', '-q', 'foo'])
+    await git(work, ['commit', '-q', '-m', 'feat: delete foo'])
+    const removed = await rev(work)
+    // 只有目录内的缓存文件被忽略：foo 本身不匹配任何忽略规则。
+    write(work, '.gitignore', 'foo/work.cache\n')
+    await git(work, ['add', '.gitignore'])
+    await git(work, ['commit', '-q', '-m', 'chore: ignore cache'])
+    const head = await rev(work)
+    expect(await status(work)).toBe('')
+    // 钩子创建 foo/work.cache：foo 变成目录，缓存是被忽略的内容。
+    installHook(work, "mkdir -p foo\nprintf 'CACHE' > foo/work.cache")
+    const { rebase, commands } = serviceFor(work)
+    const order = [
+      { commit: head, action: 'pick' },
+      { commit: removed, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const before = await snapshot(work, ['foo/work.cache', 'keep.txt'])
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.ok).toBe(false)
+    expect(executed.outcome).toBe('refused')
+    // 目录内被忽略的缓存 → 文件保护原因。
+    expect(executed.reason).toBe(REFUSED_FILES_REASON)
+    // 钩子确实执行并写出了缓存，而它原样保留。
+    expect(read(work, 'foo/work.cache')).toBe('CACHE')
+    expect(trim(await git(work, ['ls-files', 'foo/work.cache']))).toBe('')
+    expect(await rev(work)).toBe(head)
+    expect(await rev(work, 'refs/heads/main')).toBe(head)
+    expect(trim(await git(work, ['ls-files', '-s']))).toBe(before.index)
+    // 没有进行中的变基。
+    expect(exists(work, '.git/rebase-merge')).toBe(false)
+    expect(exists(work, '.git/rebase-apply')).toBe(false)
+    const succeeded = commands.history().filter((record) => record.argv[1] === 'rebase' && record.source === 'user' && !record.rejected && record.ok)
+    expect(succeeded).toHaveLength(0)
+  })
+
+  it('checks the landing paths recomputed at execution time, not the previewed set', async () => {
+    const work = await initRepo(tempWorkspace())
+    // 基点有 src/a.txt；一条提交新增 src/new.txt，另一条把 src/a.txt 移到 dest/a.txt。
+    write(work, 'src/a.txt', 'a\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    write(work, 'src/new.txt', 'ADDED\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'feat: add src/new'])
+    const added = await rev(work)
+    fs.mkdirSync(path.join(work, 'dest'), { recursive: true })
+    fs.renameSync(path.join(work, 'src', 'a.txt'), path.join(work, 'dest', 'a.txt'))
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'feat: move src/a to dest/a'])
+    const moved = await rev(work)
+    write(work, '.gitignore', 'dest/new.txt\n')
+    await git(work, ['add', '.gitignore'])
+    await git(work, ['commit', '-q', '-m', 'chore: ignore dest/new.txt'])
+    const head = await rev(work)
+    expect(await status(work)).toBe('')
+    // 预览时关掉目录改名检测：写入路径里没有 dest/new.txt。
+    await git(work, ['config', 'merge.directoryRenames', 'false'])
+    const { rebase, commands } = serviceFor(work)
+    const order = [
+      { commit: moved, action: 'pick' },
+      { commit: added, action: 'pick' },
+      { commit: head, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    // 确认前打开目录改名：执行复核会算出 dest/new.txt。
+    await git(work, ['config', 'merge.directoryRenames', 'true'])
+    // 钩子随后创建被忽略的 dest/new.txt。
+    installHook(work, "mkdir -p dest\nprintf 'LOCAL' > dest/new.txt")
+    const before = await snapshot(work, ['dest/new.txt'])
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.ok).toBe(false)
+    expect(executed.outcome).toBe('refused')
+    expect(executed.reason).toBe(REFUSED_FILES_REASON)
+    // 编辑器检查的是最新落点，因此 LOCAL 原样保留。
+    expect(read(work, 'dest/new.txt')).toBe('LOCAL')
+    expect(await rev(work)).toBe(head)
+    expect(trim(await git(work, ['ls-files', '-s']))).toBe(before.index)
+    expect(exists(work, '.git/rebase-merge')).toBe(false)
+    // Git 进程确实启动过（编辑器在其中拒绝），但没有任何一次成功改写。
+    const succeeded = commands.history().filter((record) => record.argv[1] === 'rebase' && record.source === 'user' && !record.rejected && record.ok)
+    expect(succeeded).toHaveLength(0)
+  })
+
+  it('does not refuse a clean repository whose paths merely match an ignore rule', async () => {
+    // 对照组：同一个仓库、同一个钩子位置，但钩子不创建文件。被忽略的路径在规则里存在，
+    // 磁盘上却不存在 —— check-ignore 仍会返回 0，只有真正的磁盘占用才该被拒绝。
+    const work = await initRepo(tempWorkspace())
+    write(work, 'foo', 'tracked\n')
+    write(work, 'keep.txt', 'keep\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    await git(work, ['rm', '-q', 'foo'])
+    await git(work, ['commit', '-q', '-m', 'feat: delete foo'])
+    const removed = await rev(work)
+    write(work, '.gitignore', 'foo/work.cache\n')
+    await git(work, ['add', '.gitignore'])
+    await git(work, ['commit', '-q', '-m', 'chore: ignore cache'])
+    const head = await rev(work)
+    const { rebase } = serviceFor(work)
+    const order = [
+      { commit: head, action: 'pick' },
+      { commit: removed, action: 'pick' },
+    ]
+    // 规则匹配 foo/work.cache，但磁盘上没有它。
+    expect(trim(await git(work, ['check-ignore', 'foo/work.cache']))).toBe('foo/work.cache')
+    expect(fs.existsSync(path.join(work, 'foo', 'work.cache'))).toBe(false)
+    // 钩子运行但不写文件。
+    installHook(work, 'true')
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.ok, executed.reason).toBe(true)
+    expect(executed.outcome).toBe('rebased')
+    expect(await subjects(work, `${base}..HEAD`)).toEqual(['chore: ignore cache', 'feat: delete foo'])
+    expect(await status(work)).toBe('')
+
+    // 同一个仓库、同一份计划，钩子改成创建被忽略的缓存 → 拒绝并保留文件。
+    // 第一次改写已经换了提交 ID，因此按当前真实范围重新取一次；顺序要真的与自然顺序
+    // 不同，否则会被「计划没有任何变化」挡在前面。
+    const rewritten = (await git(work, ['rev-list', '--reverse', `${base}..HEAD`])).trim().split('\n').filter(Boolean)
+    expect(rewritten).toHaveLength(2)
+    const retryOrder = [
+      { commit: rewritten[1], action: 'pick' },
+      { commit: rewritten[0], action: 'pick' },
+    ]
+    installHook(work, "mkdir -p foo\nprintf 'CACHE' > foo/work.cache")
+    const again = await rebase.prepareRebase({ base, order: retryOrder })
+    expect(again.ok, again.reason).toBe(true)
+    const refused = await rebase.executeRebase({ base, order: retryOrder }, again.plan.operationId)
+    expect(refused.ok).toBe(false)
+    expect(refused.outcome).toBe('refused')
+    expect(refused.reason).toBe(REFUSED_FILES_REASON)
+    expect(read(work, 'foo/work.cache')).toBe('CACHE')
+  })
+
+  it('protects a path that contains spaces', async () => {
+    // 清单按行分隔，路径里的空格不能被拆开：编辑器必须命中整条路径。
+    const work = await initRepo(tempWorkspace())
+    write(work, 'dir with space/old file.txt', 'tracked\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    await git(work, ['mv', 'dir with space/old file.txt', 'dir with space/new file.txt'])
+    await git(work, ['commit', '-q', '-m', 'feat: rename'])
+    const renamed = await rev(work)
+    write(work, '.gitignore', 'dir with space/old file.txt\n')
+    await git(work, ['add', '.gitignore'])
+    await git(work, ['commit', '-q', '-m', 'chore: ignore'])
+    const head = await rev(work)
+    installHook(work, "printf 'LOCAL' > 'dir with space/old file.txt'")
+    const { rebase } = serviceFor(work)
+    const order = [
+      { commit: head, action: 'pick' },
+      { commit: renamed, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.outcome).toBe('refused')
+    expect(executed.reason).toBe(REFUSED_FILES_REASON)
+    expect(read(work, 'dir with space/old file.txt')).toBe('LOCAL')
+    expect(await rev(work)).toBe(head)
+    expect(exists(work, '.git/rebase-merge')).toBe(false)
+  })
+
+  it('handles a large plan whose paths would overflow the editor command', async () => {
+    const work = await initRepo(tempWorkspace())
+    // 约 330 个路径：一次提交创建 165 个文件，另一条修改其中一半并新增 165 个。
+    const firstBatch = 165
+    for (let index = 0; index < firstBatch; index += 1) {
+      write(work, `a/deeply-nested-directory-name-${index}/file-with-a-long-name-${index}.txt`, `first ${index}\n`)
+    }
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    for (let index = 0; index < firstBatch; index += 1) {
+      write(work, `a/deeply-nested-directory-name-${index}/file-with-a-long-name-${index}.txt`, `second ${index}\n`)
+    }
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'feat: rewrite first batch'])
+    const first = await rev(work)
+    for (let index = 0; index < firstBatch; index += 1) {
+      write(work, `b/deeply-nested-directory-name-${index}/file-with-a-long-name-${index}.txt`, `third ${index}\n`)
+    }
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'feat: add second batch'])
+    const second = await rev(work)
+    const { rebase, commands } = serviceFor(work)
+    // 两条提交各自独立，交换顺序不会冲突。
+    const order = [
+      { commit: second, action: 'pick' },
+      { commit: first, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    // 命令长度固定：不随路径数量增长（旧实现会生成约 5 万字符）。
+    const preview = rebase.repository.previews.get(prepared.plan.operationId)
+    expect(preview, '预览记录应存在').toBeTruthy()
+    expect(preview.env.GIT_SEQUENCE_EDITOR.length).toBeLessThan(600)
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.ok, executed.reason).toBe(true)
+    expect(executed.outcome).toBe('rebased')
+    // 改写结果正确：新顺序、说明与文件内容都对。
+    expect(await subjects(work, `${base}..HEAD`)).toEqual(['feat: add second batch', 'feat: rewrite first batch'])
+    expect(read(work, 'a/deeply-nested-directory-name-0/file-with-a-long-name-0.txt')).toBe('second 0\n')
+    expect(read(work, 'b/deeply-nested-directory-name-0/file-with-a-long-name-0.txt')).toBe('third 0\n')
+    expect(await status(work)).toBe('')
+    expect(executedRebases(commands)).toHaveLength(1)
   })
 })

@@ -31,8 +31,21 @@ const REBASE_INTENT = 'Start interactive rebase'
 const PREVIEW_EXPIRED = '这份预览已过期，请重新预览后再执行。'
 // 序列编辑器在 Git 接手后发现分支/提交清单与预览不一致时写下的标记内容。
 const REFUSAL_MARKER = 'gitglass-rebase-refused'
-// 编辑器拒绝时的原因：Git 已经接手，但一行都没改写。
+// 编辑器拒绝时的原因：Git 已经接手，但一行都没改写。三类原因分开说明。
 const REFUSED_REASON = 'Git 开始改写前发现分支或提交清单已经变化，已放弃这次变基；仓库未改动。请重新预览。'
+const REFUSED_FILES_REASON = 'Git 开始改写前发现写入路径上出现了被忽略的本地文件或符号链接，已放弃这次变基；仓库未改动。请先备份或移除它们后重新预览。'
+const REFUSED_CHECK_REASON = 'Git 开始改写前无法可靠检查写入路径上的本地内容，已放弃这次变基；仓库未改动。请刷新后重新预览。'
+
+/**
+ * 按编辑器给出的类别选择原因。
+ * @param {string} kind
+ * @returns {string}
+ */
+function refusedReason(kind) {
+  if (kind === 'files') return REFUSED_FILES_REASON
+  if (kind === 'check') return REFUSED_CHECK_REASON
+  return REFUSED_REASON
+}
 const BISECT_BLOCK_REASON = '仓库正在进行二分查找（git bisect）。二分期间改写历史会破坏正在定位的范围；请先运行 git bisect reset 结束二分后再变基。'
 // 一次计划里能列出的提交上限：超出时无法逐条核对范围，宁可阻止也不截断。
 const MAX_REBASE_COMMITS = 200
@@ -149,67 +162,111 @@ function fileDirectoryCollision(paths) {
 }
 
 /**
- * 固定的序列编辑器命令。
+ * 序列编辑器执行的核对脚本。
  *
- * Git 会把 todo 路径作为额外参数附加到编辑器命令后面（`sh -c`）。末尾的 `#` 让这些
- * 附加参数变成 shell 注释：todo 路径本身可能含空格或 `&`，不参与命令解析。真正的
- * 写入目标是我们自己算出的绝对路径，内容来自主进程按计划生成的 todo。
+ * 编辑器是**唯一**在「主进程写前校验通过」与「Git 开始改写」之间执行的代码，因此它
+ * 承担最后一道核对：分支引用、HEAD、当前分支、Git 即将重放的提交清单，以及写入路径
+ * 在磁盘上的真实占用（`pre-rebase` 钩子在这之前运行，可以新建被忽略的本地文件）。
  *
- * 编辑器是**唯一**在「写前校验通过」与「Git 开始改写」之间执行的代码，因此它还承担
- * 最后一道核对：分支引用、HEAD、当前分支，以及 Git 此刻准备重放的提交清单，必须仍然
- * 与预览一致。任一不符就写拒绝标记并以非零状态退出——Git 会放弃这次变基，分支、HEAD
- * 与工作区保持不变，也不会留下进行中的变基。
+ * 写入路径通过**清单文件**传入，脚本内容与命令行长度都不随路径数量增长。路径按行
+ * 分隔：主进程在调用前已经用 `isRepositoryRelativePath` 排除了含控制字符的路径，因此
+ * 换行不会出现在单个路径里。
  *
- * 提交清单用 `git rev-list` 比较而不是解析 todo：todo 里是缩写 ID，长度取决于仓库，
- * 解析它既脆弱又多依赖。`base..HEAD` 与 `base..<预览 HEAD>` 相等，就证明 Git 将要
- * 重放的正是预览过的那串提交。
+ * 脚本里的检查尽量用 shell 内建（`test`、参数展开），Git 只做两次批量查询：
+ * `check-ignore --stdin` 一次判定所有已存在路径，`ls-files --others --ignored` 一次
+ * 列出目标目录内被忽略的内容。
  *
- * 除分支状态外，还要复核**写入路径**在磁盘上是否仍然干净：`pre-rebase` 钩子在序列
- * 编辑器**之前**运行，可以在最后一次主进程复核之后创建一个被忽略的本地文件，而 HEAD
- * 与提交清单完全不变。保护集里每个路径都用 `git check-ignore` 判断是否被忽略，被忽略
- * 且确实存在就拒绝；只要有一条检查跑不动（非「没有匹配」的失败）也拒绝，不猜。
+ * 拒绝时写入 `<marker> <kind> <head>`，kind 区分 `branch`（分支或提交清单变化）、
+ * `files`（文件保护）与 `check`（检查本身失败），供上层给出不同的原因。
  *
- * @param {{ todoText: string, todoPath: string, head: string, branch: string, base: string, refusalPath: string, writePaths?: string[] }} input
  * @returns {string}
  */
-function sequenceEditorCommand({ todoText, todoPath, head, branch, base, refusalPath, writePaths = [] }) {
-  const quote = shellSingleQuote
-  const branchRef = `refs/heads/${branch}`
-  const checks = [
-    `test "$(git rev-parse --verify --quiet HEAD)" = ${quote(head)}`,
-    `test "$(git symbolic-ref --short -q HEAD)" = ${quote(branch)}`,
-    `test "$(git rev-parse --verify --quiet ${quote(branchRef)})" = ${quote(head)}`,
-    `test -n "$(git rev-list --reverse ${quote(`${base}..HEAD`)})"`,
-    `test "$(git rev-list --reverse ${quote(`${base}..HEAD`)})" = "$(git rev-list --reverse ${quote(`${base}..${head}`)})"`,
-    // 写入路径在磁盘上的占用：被忽略且存在 → 拒绝；检查本身失败 → 拒绝。
-    ignoredPathCheck(writePaths),
-  ].filter(Boolean)
-  const accept = `printf ${quote(todoText)} > ${quote(todoPath)}`
-  // 拒绝标记里带上编辑器当时看到的 HEAD：执行后用它确认 Git 一行都没改。
-  const refuse = `printf '%s %s' ${quote(REFUSAL_MARKER)} "$(git rev-parse --verify --quiet HEAD)" > ${quote(refusalPath)}; exit 1`
-  // 条件链写在一行 `if` 里：`&&` 换行会被 Git 附加的路径打断。
-  return `if ${checks.join(' && ')}; then ${accept}; else ${refuse}; fi #`
+function rebaseGuardScript() {
+  return [
+    '#!/bin/sh',
+    '# GitGlass 序列编辑器：Git 接手后、改写前的最后一道核对。',
+    '# argv: manifest todoFile todoPath refusal head branch base',
+    'manifest=$1; todo_file=$2; todo_path=$3; refusal=$4; head=$5; branch=$6; base=$7',
+    '',
+    'refuse() {',
+    `  printf '%s %s %s' ${shellSingleQuote(REFUSAL_MARKER)} "$1" "$(git rev-parse --verify --quiet HEAD)" > "$refusal"`,
+    '  exit 1',
+    '}',
+    '',
+    '# 1) 分支、HEAD 与提交清单必须仍是预览时的那一份。',
+    '[ "$(git rev-parse --verify --quiet HEAD)" = "$head" ] || refuse branch',
+    '[ "$(git symbolic-ref --short -q HEAD)" = "$branch" ] || refuse branch',
+    '[ "$(git rev-parse --verify --quiet "refs/heads/$branch")" = "$head" ] || refuse branch',
+    '[ -n "$(git rev-list --reverse "$base..HEAD")" ] || refuse branch',
+    '[ "$(git rev-list --reverse "$base..HEAD")" = "$(git rev-list --reverse "$base..$head")" ] || refuse branch',
+    '',
+    '# 2) 逐个路径检查磁盘占用：上级路径、悬空链接与已存在的内容。',
+    'existing="$manifest.existing"',
+    'dirs="$manifest.dirs"',
+    ': > "$existing"',
+    ': > "$dirs"',
+    'while IFS= read -r path; do',
+    '  [ -n "$path" ] || continue',
+    '  parent=$path',
+    '  while :; do',
+    '    case $parent in',
+    '      */*) parent=${parent%/*} ;;',
+    '      *) break ;;',
+    '    esac',
+    '    [ -n "$parent" ] || break',
+    '    [ -L "$parent" ] && refuse check',
+    '    if [ -e "$parent" ] && [ ! -d "$parent" ]; then refuse check; fi',
+    '  done',
+    '  if [ -e "$path" ] || [ -L "$path" ]; then',
+    '    printf \'%s\\n\' "$path" >> "$existing"',
+    '    if [ -d "$path" ] && [ ! -L "$path" ]; then printf \'%s\\n\' "$path" >> "$dirs"; fi',
+    '  fi',
+    // `IFS=` 必须显式设为空：只写 `IFS= read` 只对该次读取生效，写成 `IFS=; read` 会
+    // 让后续读取重新按空白分词，含空格的路径就会被拆开。
+    'done < "$manifest"',    '',
+    '# 3) 已存在且被忽略 → 文件保护。一次批量查询覆盖全部候选。',
+    'if [ -s "$existing" ]; then',
+    '  git check-ignore --stdin -q < "$existing"',
+    '  rc=$?',
+    '  [ "$rc" -eq 0 ] && refuse files',
+    '  [ "$rc" -eq 1 ] || refuse check',
+    'fi',
+    '',
+    '# 4) 目标路径是目录时，目录内被忽略的内容同样会被删除。',
+    'if [ -s "$dirs" ]; then',
+    '  count=$(wc -l < "$dirs")',
+    '  [ "$count" -le 200 ] || refuse check',
+    '  set --',
+    '  while IFS= read -r dir; do set -- "$@" "$dir"; done < "$dirs"',
+    '  git ls-files --others --ignored --exclude-standard -z -- "$@" > "$manifest.inside"',
+    '  [ $? -eq 0 ] || refuse check',
+    '  [ -s "$manifest.inside" ] && refuse files',
+    'fi',
+    '',
+    '# 5) 全部通过：写入计划。',
+    'cat "$todo_file" > "$todo_path" || refuse check',
+    'exit 0',
+    '',
+  ].join('\n')
 }
 
 /**
- * 生成「保护路径在磁盘上仍未被占用」的 shell 断言。
+ * 固定的序列编辑器命令。
  *
- * `git check-ignore --stdin` 退出 0 表示有被忽略的匹配、1 表示没有匹配、其他是真实失败。
- * 这里用 `-q` 的单个路径形式逐条判断：0（被忽略）或 >=2（检查失败）都拒绝，只有 1
- * 才继续。路径以字面量传入（`--` 之后），因此空格、中文与 `~` 都不会被特殊解释。
+ * Git 会把 todo 路径作为额外参数附加到编辑器命令后面（`sh -c`）。末尾的 `#` 让这些
+ * 附加参数变成 shell 注释：todo 路径本身可能含空格或 `&`，不参与命令解析。
  *
- * 路径数量在预览阶段已经受 MAX_AFFECTED_PATHS 限制，命令长度可控。
+ * 命令只包含固定的脚本路径与几个文件名，因此长度与计划里的路径数量无关：330 个路径
+ * 的计划和 2 个路径的计划生成同样长的命令。所有路径、todo 内容与拒绝标记都通过文件
+ * 传递。
  *
- * @param {string[]} paths
- * @returns {string} 空字符串表示没有需要检查的路径
+ * @param {{ guardPath: string, manifestPath: string, todoFile: string, todoPath: string, refusalPath: string, head: string, branch: string, base: string }} input
+ * @returns {string}
  */
-function ignoredPathCheck(paths) {
-  const list = Array.isArray(paths) ? paths.filter((entry) => typeof entry === 'string' && entry) : []
-  if (!list.length) return ''
-  // 每条用 `{ …; …; }` 分组：分组内部的 `;` 不会提前结束 `if` 的条件列表，
-  // 整串因此仍是同一个 `&&` 链。
-  const checks = list.map((entry) => `{ git check-ignore -q -- ${shellSingleQuote(entry)}; test $? -eq 1; }`)
-  return checks.join(' && ')
+function sequenceEditorCommand({ guardPath, manifestPath, todoFile, todoPath, refusalPath, head, branch, base }) {
+  const quote = shellSingleQuote
+  const args = [guardPath, manifestPath, todoFile, todoPath, refusalPath, head, branch, base].map(quote)
+  return `sh ${args.join(' ')} #`
 }
 
 /**
@@ -809,9 +866,13 @@ class InteractiveRebaseService extends CommitSafetyService {
     const argv = rebaseArgv(base, state.branch)
     const plan = this.plan(argv, REBASE_INTENT, operationId)
     const snapshot = { repo, branch: state.branch, head: head.commit, base, range: planSignature(naturalOrder) }
-    // 序列编辑器的拒绝标记放在系统临时目录：执行前先删掉，编辑器只在核对失败时写入。
-    // 用 operationId 命名，因此不需要额外创建目录，也不会与别的预览互相干扰。
-    const refusalPath = path.join(os.tmpdir(), `gitglass-rebase-${plan.operationId}.refused`)
+    // 序列编辑器要用的文件都放在系统临时目录，按 operationId 命名，因此不需要额外创建
+    // 目录，也不会与别的预览互相干扰。
+    //
+    // 编辑器命令只引用这些文件名，长度固定；真正的内容（todo、写入路径清单）在执行时
+    // 才写入。写入路径清单必须用**执行时**重新计算的那一份（`merge.directoryRenames`
+    // 之类的配置可能在预览后改变落点），所以这里只记路径，不写内容。
+    const guard = this.guardFiles(plan.operationId)
     this.repository.rememberPreview(plan.operationId, {
       family: 'rebase',
       argv,
@@ -820,17 +881,19 @@ class InteractiveRebaseService extends CommitSafetyService {
       base,
       branch: state.branch,
       order,
-      refusalPath,
+      guard,
+      refusalPath: guard.refusal,
       // 执行时用同一份 todo 与序列编辑器：预览过的顺序就是真正写进 Git 的顺序。
       env: {
         GIT_SEQUENCE_EDITOR: sequenceEditorCommand({
-          todoText: todo,
+          guardPath: guard.script,
+          manifestPath: guard.manifest,
+          todoFile: guard.todo,
           todoPath: todoPath.path,
+          refusalPath: guard.refusal,
           head: head.commit,
           branch: state.branch,
           base,
-          refusalPath,
-          writePaths: paths.paths,
         }),
       },
       todo,
@@ -859,6 +922,77 @@ class InteractiveRebaseService extends CommitSafetyService {
         noop: planSignature(order) === planSignature(naturalOrder),
       },
       state,
+    }
+  }
+
+  /**
+   * 序列编辑器要用的四个临时文件。都用同一个 operationId 前缀，互不干扰。
+   *
+   * @param {string} operationId
+   */
+  guardFiles(operationId) {
+    const prefix = path.join(os.tmpdir(), `gitglass-rebase-${operationId}`)
+    return {
+      script: `${prefix}.guard.sh`,
+      manifest: `${prefix}.paths`,
+      todo: `${prefix}.todo`,
+      refusal: `${prefix}.refused`,
+    }
+  }
+
+  /**
+   * 写下编辑器脚本与 todo 内容。两者在一次预览里都不再变化，因此只在预览时写一次；
+   * 写入路径清单则每次执行前重写。
+   *
+   * @param {{ script: string, manifest: string, todo: string, refusal: string }} guard
+   * @param {string} todoText
+   * @returns {{ ok: boolean, reason: string }}
+   */
+  writeGuardFiles(guard, todoText) {
+    try {
+      // 脚本用 LF 结尾：Git 通过 sh 执行它，CRLF 会让 `#!/bin/sh` 行带上 \r。
+      fs.writeFileSync(guard.script, rebaseGuardScript(), 'utf8')
+      fs.writeFileSync(guard.todo, todoText, 'utf8')
+    } catch {
+      return { ok: false, reason: '无法准备变基前的最后核对脚本，请检查临时目录权限后重试。' }
+    }
+    return { ok: true, reason: '' }
+  }
+
+  /**
+   * 把执行时重新计算的写入路径写进清单，供序列编辑器批量检查。
+   *
+   * 清单按行分隔：`isRepositoryRelativePath` 已在路径计算阶段排除了含控制字符的路径，
+   * 因此单个路径里不会出现换行。
+   *
+   * @param {{ manifest: string }} guard
+   * @param {string[]} paths
+   * @returns {{ ok: boolean, reason: string }}
+   */
+  writePathManifest(guard, paths) {
+    const list = Array.isArray(paths) ? paths : []
+    const unsafe = list.find((entry) => typeof entry !== 'string' || !entry || CONTROL_CHARACTERS.test(entry))
+    if (unsafe !== undefined) {
+      return { ok: false, reason: '写入路径清单包含无法安全传递的路径，已阻止执行。请刷新后重新预览。' }
+    }
+    try {
+      fs.writeFileSync(guard.manifest, list.length ? `${list.join('\n')}\n` : '', 'utf8')
+    } catch {
+      return { ok: false, reason: '无法准备变基前的路径清单，请检查临时目录权限后重试。' }
+    }
+    return { ok: true, reason: '' }
+  }
+
+  /** 清掉这次预览留下的临时文件；删不掉也不影响结论。 */
+  clearGuardFiles(guard) {
+    if (!guard || typeof guard !== 'object') return
+    for (const file of [guard.script, guard.manifest, guard.todo, guard.refusal, `${guard.manifest}.existing`, `${guard.manifest}.dirs`, `${guard.manifest}.inside`]) {
+      if (typeof file !== 'string' || !file) continue
+      try {
+        fs.rmSync(file, { force: true })
+      } catch {
+        // 临时文件删不掉只是留个文件，不能改变这次执行的结果。
+      }
     }
   }
 
@@ -965,6 +1099,8 @@ class InteractiveRebaseService extends CommitSafetyService {
       clean: state.files.length === 0 && index.count === 0,
       operation: state.operation,
       remoteRefs: published.refs,
+      // 执行时重新算出的写入路径：序列编辑器按这一份做最后核对。
+      writePaths: paths.paths,
     }
   }
 
@@ -1033,7 +1169,23 @@ class InteractiveRebaseService extends CommitSafetyService {
     // 保护检查可能读了很多次 Git，这段时间足够外部切走分支。
     const gate = await this.writeGate(preview, repo)
     if (gate.reason) {
+      this.clearGuardFiles(preview.guard)
       return { ok: false, blocked: true, reason: gate.reason, outcome: 'failed', execution: null, record: this.rejectRebase(preview.argv, gate.reason), state: current.state || null, conflicts: null, head: '', headShort: '' }
+    }
+    // 写入路径清单用**执行时**重新算出的那一份：`merge.directoryRenames` 之类的配置
+    // 可能在预览后改变落点，编辑器必须按最新结果检查。
+    //
+    // 脚本、todo 与清单都在这里一次写完：预览本身不落任何临时文件，因此被放弃的预览
+    // 不会留下残留；执行结束（无论结果）都会清掉。
+    const guardWritten = this.writeGuardFiles(preview.guard, preview.todo)
+    if (!guardWritten.ok) {
+      this.clearGuardFiles(preview.guard)
+      return { ok: false, blocked: true, reason: guardWritten.reason, outcome: 'failed', execution: null, record: this.rejectRebase(preview.argv, guardWritten.reason), state: current.state || null, conflicts: null, head: '', headShort: '' }
+    }
+    const manifest = this.writePathManifest(preview.guard, current.writePaths || [])
+    if (!manifest.ok) {
+      this.clearGuardFiles(preview.guard)
+      return { ok: false, blocked: true, reason: manifest.reason, outcome: 'failed', execution: null, record: this.rejectRebase(preview.argv, manifest.reason), state: current.state || null, conflicts: null, head: '', headShort: '' }
     }
     // 拒绝标记必须先清掉：否则上一次执行留下的标记会被当成本次的拒绝。
     this.clearRefusal(preview.refusalPath)
@@ -1048,30 +1200,35 @@ class InteractiveRebaseService extends CommitSafetyService {
     // 序列编辑器是唯一在「写前校验」之后、Git 改写之前执行的代码。它拒绝时仓库一行
     // 都没变，因此这里要如实报告「已拒绝」，而不是普通的执行失败。
     const refusal = this.readRefusal(preview.refusalPath)
-    this.clearRefusal(preview.refusalPath)
+    this.clearGuardFiles(preview.guard)
     return this.finishOutcome({ execution, preview, repo, refusal })
   }
 
   /**
-   * 读取序列编辑器的拒绝标记：标记内容 + 编辑器当时看到的 HEAD。
+   * 读取序列编辑器的拒绝标记：`<marker> <kind> <head>`。
+   *
+   * kind 区分 `branch`（分支或提交清单变化）、`files`（文件保护）与 `check`
+   * （检查本身失败），上层据此给出不同的原因。
    *
    * 读不出来（例如权限问题）按「未拒绝」处理：后面还有提交链校验，绝不能因为标记文件
    * 读不到就报告成功。
    *
    * @param {string | undefined} refusalPath
-   * @returns {{ refused: boolean, head: string }}
+   * @returns {{ refused: boolean, kind: string, head: string }}
    */
   readRefusal(refusalPath) {
-    if (typeof refusalPath !== 'string' || !refusalPath) return { refused: false, head: '' }
+    if (typeof refusalPath !== 'string' || !refusalPath) return { refused: false, kind: '', head: '' }
     let raw
     try {
       raw = fs.readFileSync(refusalPath, 'utf8')
     } catch {
-      return { refused: false, head: '' }
+      return { refused: false, kind: '', head: '' }
     }
-    if (!raw.includes(REFUSAL_MARKER)) return { refused: false, head: '' }
-    const head = raw.split(/\s+/).map((token) => token.trim().toLowerCase()).find((token) => isCommitId(token)) || ''
-    return { refused: true, head }
+    if (!raw.includes(REFUSAL_MARKER)) return { refused: false, kind: '', head: '' }
+    const tokens = raw.trim().split(/\s+/)
+    const kind = ['branch', 'files', 'check'].includes(tokens[1]) ? tokens[1] : 'branch'
+    const head = tokens.map((token) => token.trim().toLowerCase()).find((token) => isCommitId(token)) || ''
+    return { refused: true, kind, head }
   }
 
   /** 清掉拒绝标记；删不掉也不影响结论。 */
@@ -1127,9 +1284,9 @@ class InteractiveRebaseService extends CommitSafetyService {
    * HEAD 指向同一个提交（拒绝发生在任何提交创建之前）。任一读不到就报「无法确认」，
    * 绝不因为「应该是干净的」就报告成功。
    *
-   * @param {{ execution: any, preview: any, repo: string, refusal?: { refused: boolean, head: string } }} input
+   * @param {{ execution: any, preview: any, repo: string, refusal?: { refused: boolean, kind: string, head: string } }} input
    */
-  async finishOutcome({ execution, preview, repo, refusal = { refused: false, head: '' } }) {
+  async finishOutcome({ execution, preview, repo, refusal = { refused: false, kind: '', head: '' } }) {
     const state = await this.repository.state(repo)
     const conflicts = await this.merge.conflicts(repo)
     const head = await this.readHead('Read HEAD after interactive rebase', repo)
@@ -1154,7 +1311,7 @@ class InteractiveRebaseService extends CommitSafetyService {
         blocked: false,
         outcome: untouched ? 'refused' : 'unconfirmed',
         reason: untouched
-          ? REFUSED_REASON
+          ? refusedReason(refusal.kind)
           : '序列编辑器拒绝了这次变基，但无法确认仓库完全没有改动。请刷新后核对当前分支、HEAD、工作区与冲突状态。',
         execution,
         state,
@@ -1329,11 +1486,14 @@ module.exports = {
   classifyRebaseOutcome,
   operationBlockReason,
   fileDirectoryCollision,
-  ignoredPathCheck,
+  rebaseGuardScript,
+  refusedReason,
   ALTERNATIVE_PATH_CONFLICTS,
   REBASE_INTENT,
   PREVIEW_EXPIRED,
   REFUSED_REASON,
+  REFUSED_FILES_REASON,
+  REFUSED_CHECK_REASON,
   BISECT_BLOCK_REASON,
   OUTCOME_REASONS,
   MAX_REBASE_COMMITS,
