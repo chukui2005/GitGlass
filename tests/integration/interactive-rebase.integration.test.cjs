@@ -1243,3 +1243,141 @@ describe('interactive rebase editor-time verification (real Git)', () => {
     expect(command).toContain("then printf 'pick a")
   })
 })
+
+// ---------------------------------------------------------------------------
+// 回归：pre-rebase 钩子在最后一次主进程复核之后创建被忽略文件。
+// 钩子先于序列编辑器运行，HEAD 与提交清单都不变，因此只有编辑器里再查一次磁盘占用
+// 才拦得住；否则 Git 会删除那个文件并报告成功。
+// ---------------------------------------------------------------------------
+describe('interactive rebase hook-created ignored files (real Git)', () => {
+  it('refuses when a pre-rebase hook creates an ignored file the rebase would delete', async () => {
+    const work = await initRepo(tempWorkspace())
+    // 基点跟踪 old.txt，后续提交把它改名为 new.txt；old.txt 之后被忽略。
+    write(work, 'old.txt', 'tracked\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    await git(work, ['mv', 'old.txt', 'new.txt'])
+    await git(work, ['commit', '-q', '-m', 'feat: rename old to new'])
+    const renamed = await rev(work)
+    write(work, '.gitignore', 'old.txt\n')
+    await git(work, ['add', '.gitignore'])
+    await git(work, ['commit', '-q', '-m', 'chore: ignore old.txt'])
+    const head = await rev(work)
+    expect(await status(work)).toBe('')
+    // 钩子写出被忽略的 old.txt：它先于序列编辑器运行，因此主进程的复核看不到它。
+    const hookPath = path.join(work, '.git', 'hooks', 'pre-rebase')
+    fs.mkdirSync(path.dirname(hookPath), { recursive: true })
+    fs.writeFileSync(hookPath, "#!/bin/sh\nprintf 'LOCAL-FROM-HOOK' > old.txt\nexit 0\n", 'utf8')
+    expect(fs.existsSync(hookPath)).toBe(true)
+    expect(fs.existsSync(path.join(work, 'old.txt'))).toBe(false)
+    const { rebase, commands } = serviceFor(work)
+    const order = [
+      { commit: head, action: 'pick' },
+      { commit: renamed, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.ok).toBe(false)
+    expect(executed.outcome).toBe('refused')
+    expect(executed.reason).toBe(REFUSED_REASON)
+    // 钩子确实写出了文件，而它原样保留：字节、索引与分支引用都没有被改动。
+    expect(read(work, 'old.txt')).toBe('LOCAL-FROM-HOOK')
+    expect(trim(await git(work, ['ls-files', 'old.txt']))).toBe('')
+    expect(await rev(work)).toBe(head)
+    expect(await rev(work, 'refs/heads/main')).toBe(head)
+    // 没有变基状态，也没有成功执行的 rebase。
+    expect(exists(work, '.git/rebase-merge')).toBe(false)
+    expect(exists(work, '.git/rebase-apply')).toBe(false)
+    const succeeded = commands.history().filter((record) => record.argv[1] === 'rebase' && record.source === 'user' && !record.rejected && record.ok)
+    expect(succeeded).toHaveLength(0)
+  })
+
+  it('keeps a well-behaved pre-rebase hook working', async () => {
+    const { work, base, first, second, third, rebase } = await setupLinear()
+    // 只记录调用、不写文件的钩子必须照常通过，重排仍然成功。
+    const hookPath = path.join(work, '.git', 'hooks', 'pre-rebase')
+    fs.mkdirSync(path.dirname(hookPath), { recursive: true })
+    const logPath = path.join(path.dirname(work), 'hook.log')
+    fs.writeFileSync(hookPath, `#!/bin/sh\necho called >> '${logPath.replace(/\\/g, '/')}'\nexit 0\n`, 'utf8')
+    const order = [
+      { commit: third, action: 'pick' },
+      { commit: first, action: 'pick' },
+      { commit: second, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    expect(executed.ok, executed.reason).toBe(true)
+    expect(executed.outcome).toBe('rebased')
+    expect(await subjects(work, `${base}..HEAD`)).toEqual(['feat: three', 'feat: one', 'feat: two'])
+    expect(fs.existsSync(logPath)).toBe(true)
+    expect(read(work, 'a.txt')).toBe('one\n')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 回归：重排同一路径的普通文件新增与符号链接新增，产生 distinct-types 冲突。
+// 模拟给出的替代名是 `foo~<tree-id>`，真实 rebase 写的是 `foo~HEAD`；任何会生成
+// 替代路径的冲突都必须在预检阶段拒绝。
+// ---------------------------------------------------------------------------
+describe('interactive rebase alternative-path conflicts (real Git)', () => {
+  it('refuses a distinct-types conflict instead of predicting its alternative path', async () => {
+    const work = await initRepo(tempWorkspace())
+    // core.symlinks=false：符号链接在索引里仍是 120000，但工作区是普通文件，仓库保持干净。
+    await git(work, ['config', 'core.symlinks', 'false'])
+    write(work, 'base.txt', 'base\n')
+    write(work, 'foo', 'regular\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    await git(work, ['rm', '-q', '--cached', 'foo'])
+    fs.rmSync(path.join(work, 'foo'), { force: true })
+    await git(work, ['commit', '-q', '-m', 'feat: delete regular foo'])
+    const removed = await rev(work)
+    // `hash-object --stdin` 需要从 stdin 读内容，测试里的 git() 不传 stdin，这里直接用命令服务。
+    const blobRecord = await commandsFor().run({ argv: ['hash-object', '-w', '--stdin'], intent: 'Fixture', source: 'background', cwd: work, input: 'target.txt\n' })
+    expect(blobRecord.ok, blobRecord.stderr).toBe(true)
+    const blob = trim(blobRecord.stdout)
+    await git(work, ['update-index', '--add', '--cacheinfo', `120000,${blob},foo`])
+    await git(work, ['commit', '-q', '-m', 'feat: add symlink foo'])
+    const symlinked = await rev(work)
+    await git(work, ['reset', '-q', '--hard', 'HEAD'])
+    // 索引里确实是符号链接，而工作区保持干净。
+    expect(trim(await git(work, ['ls-files', '-s', 'foo']))).toMatch(/^120000 /)
+    expect(await status(work)).toBe('')
+    write(work, '.gitignore', 'foo~HEAD\n')
+    await git(work, ['add', '.gitignore'])
+    await git(work, ['commit', '-q', '-m', 'chore: ignore foo~HEAD'])
+    const head = await rev(work)
+    write(work, 'foo~HEAD', 'LOCAL')
+    expect(await status(work)).toBe('')
+    const { rebase, commands } = serviceFor(work)
+    const before = {
+      local: read(work, 'foo~HEAD'),
+      index: trim(await git(work, ['ls-files', '-s'])),
+      head: await rev(work),
+      main: await rev(work, 'refs/heads/main'),
+    }
+    // 把符号链接新增排到删除之前：Git 会生成替代路径。
+    const order = [
+      { commit: head, action: 'pick' },
+      { commit: symlinked, action: 'pick' },
+      { commit: removed, action: 'pick' },
+    ]
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok).toBe(false)
+    expect(prepared.blocked).toBe(true)
+    expect(prepared.reason).toMatch(/替代路径/)
+    // 预检没有启动真正的 rebase，foo~HEAD 原样保留。
+    expect(executedRebases(commands)).toHaveLength(0)
+    expect(read(work, 'foo~HEAD')).toBe('LOCAL')
+    expect(before.local).toBe('LOCAL')
+    expect(trim(await git(work, ['ls-files', '-s']))).toBe(before.index)
+    expect(await rev(work)).toBe(before.head)
+    expect(await rev(work, 'refs/heads/main')).toBe(before.main)
+    expect(await status(work)).toBe('')
+    expect(exists(work, '.git/rebase-merge')).toBe(false)
+  })
+})

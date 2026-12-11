@@ -76,17 +76,23 @@ export function useRebase({
   const clearRebaseOutcome = useCallback(() => setOutcomeNotice(null), []);
 
   /**
-   * 用当前任务里的基点与顺序重新生成计划。
+   * 用当前任务里的基点重新生成计划。
+   *
+   * `reload` 为真（「重新预览」按钮）时**只送基点**：基点之后可能已经多出提交（例如
+   * 序列编辑器刚因为新增提交拒绝了这次改写），继续沿用旧 order 会得到一份与真实范围
+   * 不符的计划，甚至因为数量不一致而被拒。让主进程按当前真实范围重新读取，顺序回到
+   * 自然顺序，用户在新的范围上重新调整。
    *
    * 主进程拒绝一次**调整**时，上一份有效草稿必须保留：面板继续显示上次校验过的顺序与
    * 计划，只把这次被拒的原因放在计划面里，用户可以接着编辑。只有初次预览失败才进入
    * 「被阻止」视图。
    *
-   * @param {{ base: string, order?: Array<{ commit: string, action: string }>, initial?: boolean } | null} [current]
+   * @param {{ base: string, order?: Array<{ commit: string, action: string }>, reload?: boolean } | null} [current]
    */
   async function prepareRebase(current = null) {
     const base = current?.base || task?.base;
-    const order = current?.order || task?.order;
+    const reload = current?.reload === true;
+    const order = reload ? null : current?.order || task?.order;
     if (!repo || !base || loading) return;
     const token = ++sequence.current;
     setPreparing(true);
@@ -104,9 +110,9 @@ export function useRebase({
             reasonCode: result?.reasonCode || "",
             reasonParams: result?.reasonParams || null,
           };
-          // 还没有有效草稿（初次预览被阻止）：这就是「被阻止」视图的原因。
-          if (!previous.preview || !previous.plan) {
-            return { ...previous, blocked: true, adjustment: null, reason: rejection.reason, reasonCode: rejection.reasonCode, reasonParams: rejection.reasonParams };
+          // 重新预览被阻止：旧草稿已经不对应当前范围，直接进入「被阻止」视图。
+          if (reload || !previous.preview || !previous.plan) {
+            return { ...previous, blocked: true, adjustment: null, plan: null, preview: null, order: [], reason: rejection.reason, reasonCode: rejection.reasonCode, reasonParams: rejection.reasonParams };
           }
           // 已有有效草稿：保留它，只记录这次调整被拒，用户可以接着编辑。
           return { ...previous, adjustment: rejection };
@@ -130,7 +136,9 @@ export function useRebase({
       if (token !== sequence.current) return;
       setTask((previous) =>
         previous && previous.base === base
-          ? { ...previous, adjustment: { reason: PREPARE_ERROR, reasonCode: "", reasonParams: null } }
+          ? reload
+            ? { ...previous, blocked: true, adjustment: null, plan: null, preview: null, order: [], reason: PREPARE_ERROR, reasonCode: "", reasonParams: null }
+            : { ...previous, adjustment: { reason: PREPARE_ERROR, reasonCode: "", reasonParams: null } }
           : previous,
       );
     } finally {

@@ -436,6 +436,77 @@ describe('interactive rebase from history review (rendered)', () => {
     expect(screen.queryByText(/已按计划改写/)).toBeNull()
   })
 
+  it('re-reads the range from the base when previewing again after a refusal', async () => {
+    // 序列编辑器因新增提交拒绝后，基点之后已经多出提交：重新预览必须重新读取范围，
+    // 而不是把旧 order 再发一次。
+    const LATE = commitFixture({
+      hash: '4'.repeat(40),
+      shortHash: '4444444',
+      subject: 'feat: late commit',
+      parents: [HEAD.hash],
+      authoredAt: minutesAgo(1),
+    })
+    const reason = 'Git 开始改写前发现分支或提交清单已经变化，已放弃这次变基；仓库未改动。请重新预览。'
+    const prepareRebase = vi.fn(async (request) => rebasePlan(request))
+    const { stub, user } = await renderHistory({ prepareRebase })
+    await openRebase(user)
+    let panel = await findPlanPanel()
+    // 先做一次调整，让草稿里有一份非自然顺序的 order。
+    await user.click(panel.getByRole('button', { name: `把提交 ${SECOND.shortHash} 改为 fixup` }))
+    await waitFor(() => {
+      expect(panel.getByRole('button', { name: '确认改写' })).toBeEnabled()
+    })
+    // 执行时被序列编辑器拒绝：面板保留、计划失效。
+    stub.executeRebase.mockImplementationOnce(async () => ({
+      ok: false,
+      blocked: false,
+      outcome: 'refused',
+      reason,
+      execution: { ok: false, operationId: 'op-rebase' },
+      state: repositoryState({ files: [] }),
+      conflicts: cleanConflicts(),
+      head: HEAD.hash,
+      headShort: HEAD.shortHash,
+    }))
+    await user.click(panel.getByRole('button', { name: '确认改写' }))
+    await screen.findAllByText(reason)
+    panel = within(screen.getByRole('region', { name: '交互式变基' }))
+
+    // 此时真实范围已经多出 late commit：下一次预览按新范围返回 4 条提交与新 operationId。
+    NATURAL.push(LATE)
+    SUBJECTS.set(LATE.hash, LATE.subject)
+    try {
+      prepareRebase.mockImplementation(async (request) => {
+        const plan = rebasePlan(request)
+        plan.plan = { operationId: 'op-rebase-2', displayCommand: REBASE_COMMAND }
+        // 新范围上再做一次 fixup：让刷新后的计划不是「没有变化」，确认按钮可用。
+        const order = request?.order || plan.preview.commits.map((entry) => ({ commit: entry.commit, action: entry.action }))
+        const withFixup = order.map((entry, index) => (index === 1 ? { ...entry, action: 'fixup' } : entry))
+        return { ...rebasePlan({ base: request?.base, order: withFixup }), plan: plan.plan }
+      })
+      await user.click(panel.getByRole('button', { name: '重新预览' }))
+      // 关键断言：重新预览只送基点，不带旧 order。
+      await waitFor(() => {
+        expect(prepareRebase).toHaveBeenLastCalledWith({ base: BASE.hash })
+      })
+      const refreshed = await findPlanPanel('在 main 上改写 4 个提交')
+      expect(refreshed.getByRole('list')).toHaveProperty('tagName', 'OL')
+      expect(refreshed.getAllByRole('listitem')).toHaveLength(4)
+      expect(refreshed.getByText(LATE.subject)).toBeInTheDocument()
+      // 新计划使用新的 operationId：确认时送出的是它，而不是第一次预览的那个。
+      await waitFor(() => {
+        expect(refreshed.getByRole('button', { name: '确认改写' })).toBeEnabled()
+      })
+      await user.click(refreshed.getByRole('button', { name: '确认改写' }))
+      await waitFor(() => {
+        expect(stub.executeRebase).toHaveBeenLastCalledWith(expect.objectContaining({ base: BASE.hash }), 'op-rebase-2')
+      })
+    } finally {
+      NATURAL.pop()
+      SUBJECTS.delete(LATE.hash)
+    }
+  })
+
   it('executes the reviewed plan with the previewed operationId and reports the result', async () => {
     const { stub, user } = await renderHistory()
     await openRebase(user)

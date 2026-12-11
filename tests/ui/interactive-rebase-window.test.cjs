@@ -126,4 +126,22 @@ describe('interactive rebase acceptance (real Electron)', () => {
     // late.txt 的提交确实在分支上：HEAD 不是预览时的提交。
     expect(late.after.head).not.toBe(late.fixture.head)
   }, 240_000)
+
+  it('refuses when a pre-rebase hook creates an ignored file', () => {
+    const data = readSummary()
+    const hook = data.scenarioF
+    // 序列编辑器在 Git 接手后拒绝：应用报告「放弃这次变基」，绝不报告成功。
+    expect(hook.notice).toContain('放弃这次变基')
+    expect(hook.notice).toContain('仓库未改动')
+    expect(hook.succeeded).toBe(0)
+    expect(hook.planStillOpen).toBe(true)
+    // 钩子确实写出了文件，而它原样保留：字节、索引与分支引用都没有被改动。
+    expect(hook.after.old).toBe('LOCAL-FROM-HOOK')
+    expect(hook.after.oldTracked).toBe('')
+    expect(hook.after.head).toBe(hook.fixture.head)
+    expect(hook.after.branch).toBe('main')
+    expect(hook.after.status).toBe('')
+    expect(hook.after.rebaseMerge).toBe(false)
+    expect(hook.after.rebaseApply).toBe(false)
+  }, 240_000)
 })

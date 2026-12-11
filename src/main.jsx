@@ -1373,7 +1373,7 @@ export function App() {
       preparing={rebase.rebasePreparing}
       onMove={(index, delta) => rebase.adjustRebase(moveRebaseEntry(rebase.rebaseTask?.order, index, delta))}
       onToggleFixup={(index) => rebase.adjustRebase(toggleRebaseFixup(rebase.rebaseTask?.order, index))}
-      onPrepare={() => rebase.prepareRebase()}
+      onPrepare={() => rebase.prepareRebase({ reload: true })}
       onConfirm={rebase.confirmRebase}
       onCancel={rebase.cancelRebase}
     />
@@ -1947,7 +1947,7 @@ export function App() {
               preparing={rebase.rebasePreparing}
               onMove={(index, delta) => rebase.adjustRebase(moveRebaseEntry(rebase.rebaseTask?.order, index, delta))}
               onToggleFixup={(index) => rebase.adjustRebase(toggleRebaseFixup(rebase.rebaseTask?.order, index))}
-              onPrepare={() => rebase.prepareRebase()}
+              onPrepare={() => rebase.prepareRebase({ reload: true })}
               onConfirm={rebase.confirmRebase}
               onCancel={rebase.cancelRebase}
             />
