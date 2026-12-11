@@ -63,8 +63,12 @@ export function useAppearance(gitglass) {
           receivedPush = true;
           // While a local write is pending, its invoke response is authoritative.
           if (savingRef.current) return;
+          // A push must never unlock a group the main process still refuses to
+          // save: while the appearance group is stale, only `read()` may refresh
+          // it (that is what confirms the group). Keep the lock and the retry
+          // entry, and keep showing the current values.
+          if (!readyRef.current) return;
           savedRef.current = snapshot;
-          readyRef.current = true;
           setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
         })
       : () => {};

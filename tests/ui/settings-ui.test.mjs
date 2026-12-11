@@ -26,8 +26,9 @@ function workspaceStub(overrides = {}) {
 async function renderWorkspace(overrides = {}) {
   const view = renderApp(workspaceStub(overrides))
   const user = userEvent.setup()
+  // 语言可能是 zh-CN 或 en-US（某些用例预置了 en-US），所以按路径而不是按标签等待。
   await waitFor(() => {
-    expect(screen.getByRole('button', { name: '选择文件 src/main.jsx' })).toBeInTheDocument()
+    expect(view.container.querySelector('.status-panel .file-select[title="src/main.jsx"]')).toBeInTheDocument()
   })
   await waitFor(() => {
     expect(view.container.querySelector('.diff-content')).toBeInTheDocument()
@@ -36,8 +37,10 @@ async function renderWorkspace(overrides = {}) {
 }
 
 async function openSettings(view) {
-  await view.user.click(screen.getByRole('button', { name: '设置' }))
-  return screen.findByRole('dialog', { name: '设置' })
+  // 界面语言可能已是 en-US（某些用例预置了英文），按两种标签之一打开。
+  const gear = screen.queryByRole('button', { name: '设置' }) || screen.getByRole('button', { name: 'Settings' })
+  await view.user.click(gear)
+  return screen.findByRole('dialog', { name: /设置|Settings/ })
 }
 
 describe('appearance settings (rendered)', () => {
@@ -245,31 +248,41 @@ describe('appearance settings (rendered)', () => {
 // 复现：preferences.json 保存深色/青色，启动时被独占锁挡住读取，外观界面显示浅色/蓝色。
 // 解锁后只改强调色，修复前会存成浅色/紫色（默认快照覆盖真实主题）。
 describe('appearance after a temporarily unreadable preferences file', () => {
+  // 推送监听器由 workspaceOverrides 装到假桥上；每个用例渲染前会重置。
+  let pushListener = null
+  beforeEach(() => { pushListener = null })
+
   const savedAppearance = { theme: 'dark', accent: 'teal' }
   const savedDiffReading = { fontSize: 14, wrap: true, tabSize: 4 }
 
   /**
    * 假桥：读取在解锁前失败、解锁后返回真实值；写入模拟主进程的合并语义
    * （只替换 appearance 组，其余组来自磁盘）。
+   *
+   * `pushAppearance` 模拟主进程的 `appearance:changed` 广播（nativeTheme 变化时
+   * 会推一次）。`saved` 可以换成 `system/teal` 来复现「跟随系统」的恢复顺序。
    */
-  function lockedBridge() {
-    const state = { readable: false }
+  function lockedBridge({ saved = savedAppearance } = {}) {
+    const state = { readable: false, saved: { ...saved } }
     const onDisk = {
-      appearance: { ...savedAppearance },
+      appearance: { ...state.saved },
       language: { locale: 'en-US' },
       editor: { kind: 'idea', path: '' },
       diffReading: { ...savedDiffReading },
       future: { experimental: true, note: '扩展组' },
     }
+    const snapshotOf = (appearance, systemTheme) => ({
+      appearance: { ...appearance },
+      effectiveTheme: appearance.theme === 'system' ? systemTheme : appearance.theme,
+      systemTheme,
+    })
     const getAppearance = vi.fn(async () => (
       state.readable
-        ? { ok: true, appearance: { ...onDisk.appearance }, effectiveTheme: onDisk.appearance.theme, systemTheme: 'light' }
+        ? { ok: true, ...snapshotOf(onDisk.appearance, 'light') }
         : {
           ok: false,
           reason: '偏好配置暂时无法读取，外观设置将使用默认外观。',
-          appearance: { theme: 'light', accent: 'blue' },
-          effectiveTheme: 'light',
-          systemTheme: 'light',
+          ...snapshotOf({ theme: 'light', accent: 'blue' }, 'light'),
         }
     ))
     const setAppearance = vi.fn(async (next) => {
@@ -277,7 +290,7 @@ describe('appearance after a temporarily unreadable preferences file', () => {
         return { ok: false, reason: '偏好配置暂时无法读取，外观设置未保存。请稍后重试。' }
       }
       onDisk.appearance = { ...next }
-      return { ok: true, appearance: { ...onDisk.appearance }, effectiveTheme: next.theme, systemTheme: 'light' }
+      return { ok: true, ...snapshotOf(onDisk.appearance, 'light') }
     })
     const getDiffReading = vi.fn(async () => (
       state.readable
@@ -335,6 +348,13 @@ describe('appearance after a temporarily unreadable preferences file', () => {
     return {
       state,
       onDisk,
+      snapshotOf,
+      // 模拟主进程的 appearance:changed 广播：`system` 模式在 nativeTheme 变化时会推一次。
+      pushAppearance(systemTheme = 'dark') {
+        const snapshot = snapshotOf(onDisk.appearance, systemTheme)
+        pushListener?.(snapshot)
+        return snapshot
+      },
       getAppearance,
       setAppearance,
       getDiffReading,
@@ -350,6 +370,10 @@ describe('appearance after a temporarily unreadable preferences file', () => {
     return {
       getAppearance: bridge.getAppearance,
       setAppearance: bridge.setAppearance,
+      onAppearanceChanged: (listener) => {
+        pushListener = listener
+        return () => { pushListener = null }
+      },
       getDiffReading: bridge.getDiffReading,
       setDiffReading: bridge.setDiffReading,
       getLanguage: bridge.getLanguage,
@@ -497,5 +521,69 @@ describe('appearance after a temporarily unreadable preferences file', () => {
       diffReading: savedDiffReading,
       future: { experimental: true, note: '扩展组' },
     })
+  })
+
+  it('keeps the retry entry when a system-theme push arrives before the appearance group is re-read', async () => {
+    // 复现顺序：保存 system/teal，锁住启动；解锁后只重读 Diff；再触发 nativeTheme 推送。
+    // 修复前这次推送会把外观控件解锁、重读入口消失，而主进程仍拒绝保存强调色。
+    const bridge = lockedBridge({ saved: { theme: 'system', accent: 'teal' } })
+    const view = await renderWorkspace(workspaceOverrides(bridge))
+    const dialog = await openSettings(view)
+    const diffGroup = within(dialog).getByRole('group', { name: 'Diff 阅读' })
+    const appearanceFieldset = within(dialog).getByText('外观').closest('fieldset')
+    expect(within(appearanceFieldset).getByRole('radio', { name: '跟随系统' })).toBeDisabled()
+
+    // 只重读 Diff：外观组仍是启动时的默认快照。
+    bridge.state.readable = true
+    await view.user.click(within(diffGroup).getByRole('button', { name: '重新读取偏好' }))
+    await waitFor(() => expect(within(diffGroup).getByLabelText('字号')).toHaveValue('14'))
+
+    // 主进程推一次 system 主题（nativeTheme 变化）。外观组未重读，推送必须被挡住。
+    bridge.pushAppearance('dark')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(within(appearanceFieldset).getByRole('radio', { name: '跟随系统' })).toBeDisabled()
+    expect(within(appearanceFieldset).getByRole('radio', { name: '青色' })).toBeDisabled()
+    expect(within(appearanceFieldset).getByRole('button', { name: '重新读取外观设置' })).toBeInTheDocument()
+    expect(bridge.setAppearance).not.toHaveBeenCalled()
+
+    // 点外观重读：拿回真实的 system/teal，再只改强调色为紫色。
+    await view.user.click(within(dialog).getByRole('button', { name: '重新读取外观设置' }))
+    await waitFor(() => {
+      expect(within(appearanceFieldset).getByRole('radio', { name: '跟随系统' })).toBeChecked()
+      expect(within(appearanceFieldset).getByRole('radio', { name: '青色' })).toBeChecked()
+      expect(within(appearanceFieldset).getByRole('radio', { name: '紫色' })).toBeEnabled()
+    })
+    await view.user.click(within(appearanceFieldset).getByRole('radio', { name: '紫色' }))
+    await waitFor(() => expect(bridge.setAppearance).toHaveBeenCalledTimes(1))
+    expect(bridge.setAppearance).toHaveBeenCalledWith({ theme: 'system', accent: 'violet' })
+    // 只替换外观组：其余组与扩展组原样保留。
+    expect(bridge.onDisk).toEqual({
+      appearance: { theme: 'system', accent: 'violet' },
+      language: { locale: 'en-US' },
+      editor: { kind: 'idea', path: '' },
+      diffReading: savedDiffReading,
+      future: { experimental: true, note: '扩展组' },
+    })
+  })
+
+  it('follows the system theme once the appearance group is ready', async () => {
+    // 正常就绪后，system 推送必须照常生效（不能因为上面的保护而失效）。
+    const bridge = lockedBridge({ saved: { theme: 'system', accent: 'teal' } })
+    bridge.state.readable = true
+    const view = await renderWorkspace(workspaceOverrides(bridge))
+    const dialog = await openSettings(view)
+    const appearanceFieldset = within(dialog).getByText(/外观|Appearance/).closest('fieldset')
+    await waitFor(() => {
+      expect(within(appearanceFieldset).getByRole('radio', { name: /跟随系统|Follow system/ })).toBeChecked()
+      expect(within(appearanceFieldset).getByRole('radio', { name: /青色|Teal/ })).toBeChecked()
+    })
+
+    bridge.pushAppearance('dark')
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'))
+    bridge.pushAppearance('light')
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
+    // 推送只改显示，不写入磁盘。
+    expect(bridge.setAppearance).not.toHaveBeenCalled()
+    expect(bridge.onDisk.appearance).toEqual({ theme: 'system', accent: 'teal' })
   })
 })

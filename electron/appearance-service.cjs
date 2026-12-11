@@ -16,6 +16,7 @@ const {
  * @property {boolean} [unreadable] 文件存在但暂时读不到时为 true
  * @property {() => { ok: boolean }} [reload] 重新读取磁盘配置
  * @property {(group: string) => void} [confirmGroup] 标记该组已读回真实值
+ * @property {(group: string) => boolean} [isStale] 该组仍显示着代替未知值的默认值
  * @property {(appearance: Appearance) => Appearance} saveAppearance
  */
 
@@ -152,6 +153,13 @@ class AppearanceService {
     // An explicit theme wins over the system preference: only `system` mode
     // needs to notify the renderer and repaint the window overlay.
     if (this.store.value.appearance.theme !== 'system') return
+    // A push must never hand the renderer a group it is not allowed to save. If
+    // the file was unreadable at startup, a reload triggered by another group
+    // can already have put the real `system` value in memory while the renderer
+    // still shows the defaults; publishing now would unlock the controls (and
+    // drop the retry entry) while `commit` keeps refusing the group. The group
+    // becomes pushable again only after `read()` confirmed it.
+    if (typeof this.store.isStale === 'function' && this.store.isStale('appearance')) return
     this.publish(this.snapshot())
   }
 

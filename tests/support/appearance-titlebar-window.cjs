@@ -58,6 +58,27 @@ app.whenReady().then(async () => {
     fs.readFileSync = readFileSync
 
     const applied = []
+    // 记录真正作用到原生窗口上的调用：背景色与 Windows 标题栏 overlay 各自一条。
+    // 断言针对这些实际调用，而不是用主题再推算一次颜色。
+    const nativeCalls = { backgroundColor: [], titleBarOverlay: [] }
+    const recordWindow = (window) => {
+      const originalBackground = window.setBackgroundColor.bind(window)
+      const originalOverlay = typeof window.setTitleBarOverlay === 'function'
+        ? window.setTitleBarOverlay.bind(window)
+        : null
+      window.setBackgroundColor = (color) => {
+        nativeCalls.backgroundColor.push(color)
+        return originalBackground(color)
+      }
+      if (originalOverlay) {
+        window.setTitleBarOverlay = (options) => {
+          nativeCalls.titleBarOverlay.push(options)
+          return originalOverlay(options)
+        }
+      }
+      return window
+    }
+
     const service = new AppearanceService({
       store,
       nativeTheme,
@@ -69,19 +90,22 @@ app.whenReady().then(async () => {
     service.start()
 
     const launchTheme = service.effectiveTheme()
-    const mainWindow = new BrowserWindow({
+    const mainWindow = recordWindow(new BrowserWindow({
       width: 800,
       height: 600,
       show: false,
       backgroundColor: windowThemeColors(launchTheme).background,
       ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: titleBarOverlay(launchTheme) } : {}),
-    })
+    }))
     applyWindowAppearance(mainWindow, launchTheme)
+    const overlayCallsAtLaunch = nativeCalls.titleBarOverlay.length
 
     const before = {
       unreadable: store.unreadable,
       effectiveTheme: launchTheme,
       background: mainWindow.getBackgroundColor(),
+      backgroundCalls: nativeCalls.backgroundColor.length,
+      overlayCalls: overlayCallsAtLaunch,
     }
 
     // 锁释放：read() 应读到深色，并通过 onChange 重新应用原生外观。
@@ -93,7 +117,9 @@ app.whenReady().then(async () => {
       background: mainWindow.getBackgroundColor(),
       applied,
       appliedTheme: service.appliedTheme,
-      overlay: process.platform === 'win32' ? titleBarOverlay(read.effectiveTheme) : null,
+      // 只统计 read() 之后新增的调用：这是「重读真的重绘了标题栏」的证据。
+      backgroundCallsAfterRead: nativeCalls.backgroundColor.slice(before.backgroundCalls),
+      overlayCallsAfterRead: nativeCalls.titleBarOverlay.slice(overlayCallsAtLaunch),
     }
 
     console.log('[TITLEBAR] ' + JSON.stringify({
@@ -101,7 +127,6 @@ app.whenReady().then(async () => {
       before,
       after,
       expectedDarkBackground: windowThemeColors('dark').background,
-      expectedDarkOverlay: titleBarOverlay('dark'),
     }))
     finish(0)
   } catch (error) {
