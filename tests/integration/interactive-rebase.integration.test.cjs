@@ -10,6 +10,7 @@ const {
   PREVIEW_EXPIRED,
   REFUSED_REASON,
   REFUSED_FILES_REASON,
+  REFUSED_CHECK_REASON,
   BISECT_BLOCK_REASON,
   MAX_REBASE_COMMITS,
   sequenceEditorCommand,
@@ -1643,5 +1644,175 @@ describe('interactive rebase editor-time file protection (real Git)', () => {
     expect(read(work, 'b/deeply-nested-directory-name-0/file-with-a-long-name-0.txt')).toBe('third 0\n')
     expect(await status(work)).toBe('')
     expect(executedRebases(commands)).toHaveLength(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 回归：序列编辑器自己的输入/中间文件 I/O 失败时不能放行。
+// `while … done < 缺失文件` 会安静地一次都不循环；`git check-ignore < 缺失文件` 让
+// shell 返回 1，与 Git 的「没有匹配」完全一样。两种情况都必须走检查失败分支。
+// ---------------------------------------------------------------------------
+describe('interactive rebase editor input failures (real Git)', () => {
+  async function setupHookScenario() {
+    const work = await initRepo(tempWorkspace())
+    write(work, 'old.txt', 'tracked\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-q', '-m', 'chore: base'])
+    const base = await rev(work)
+    await git(work, ['rm', '-q', 'old.txt'])
+    await git(work, ['commit', '-q', '-m', 'feat: delete old.txt'])
+    const removed = await rev(work)
+    write(work, '.gitignore', 'old.txt\n')
+    await git(work, ['add', '.gitignore'])
+    await git(work, ['commit', '-q', '-m', 'chore: ignore old.txt'])
+    const head = await rev(work)
+    // 钩子在编辑器之前创建被忽略的 old.txt：如果编辑器放行，Git 会删掉它。
+    const hookPath = path.join(work, '.git', 'hooks', 'pre-rebase')
+    fs.mkdirSync(path.dirname(hookPath), { recursive: true })
+    fs.writeFileSync(hookPath, "#!/bin/sh\nprintf 'LOCAL-FROM-HOOK' > old.txt\nexit 0\n", 'utf8')
+    return { work, base, head, removed, order: [{ commit: head, action: 'pick' }, { commit: removed, action: 'pick' }] }
+  }
+
+  // 在「写前校验通过、Git 启动」之间破坏编辑器的输入文件。脚本本身在执行前才生成，
+  // 因此 sabotagedScript 会在脚本写好后覆盖它。
+  function sabotageBeforeSpawn(rebase, sabotage, sabotagedScript) {
+    const originalExecute = rebase.commands.execute.bind(rebase.commands)
+    let done = false
+    rebase.commands.execute = async (request) => {
+      if (!done && Array.isArray(request?.argv) && request.argv[0] === 'rebase') {
+        done = true
+        sabotage()
+      }
+      return originalExecute(request)
+    }
+    const restore = () => { rebase.commands.execute = originalExecute }
+    if (typeof sabotagedScript === 'string') {
+      // 包在 writePathManifest 之后：脚本与清单都写好了，再把脚本换成改写版本。
+      const originalWrite = rebase.writePathManifest.bind(rebase)
+      rebase.writePathManifest = (guard, paths) => {
+        const result = originalWrite(guard, paths)
+        try {
+          fs.writeFileSync(guard.script, sabotagedScript, 'utf8')
+        } catch {
+          // 写不进去时让断言失败，不掩盖问题。
+        }
+        return result
+      }
+      return () => {
+        rebase.writePathManifest = originalWrite
+        restore()
+      }
+    }
+    return restore
+  }
+
+  async function assertRefusedAndIntact(work, head, executed, commands) {
+    expect(executed.ok).toBe(false)
+    expect(executed.outcome).toBe('refused')
+    // 检查失败与文件保护、分支变化是三类不同原因。
+    expect(executed.reason).toBe(REFUSED_CHECK_REASON)
+    // 钩子确实创建了文件，而它原样保留。
+    expect(read(work, 'old.txt')).toBe('LOCAL-FROM-HOOK')
+    expect(trim(await git(work, ['ls-files', 'old.txt']))).toBe('')
+    expect(await rev(work)).toBe(head)
+    expect(await rev(work, 'refs/heads/main')).toBe(head)
+    expect(exists(work, '.git/rebase-merge')).toBe(false)
+    expect(exists(work, '.git/rebase-apply')).toBe(false)
+    const succeeded = commands.history().filter((record) => record.argv[1] === 'rebase' && record.source === 'user' && !record.rejected && record.ok)
+    expect(succeeded).toHaveLength(0)
+  }
+
+  it('refuses when the path manifest disappeared before the editor read it', async () => {
+    const { work, base, head, order } = await setupHookScenario()
+    const { rebase, commands } = serviceFor(work)
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const preview = rebase.repository.previews.get(prepared.plan.operationId)
+    expect(preview).toBeTruthy()
+    const restore = sabotageBeforeSpawn(rebase, () => fs.rmSync(preview.guard.manifest, { force: true }))
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    restore()
+    await assertRefusedAndIntact(work, head, executed, commands)
+  })
+
+  it('refuses when the path manifest is truncated', async () => {
+    const { work, base, head, order } = await setupHookScenario()
+    const { rebase, commands } = serviceFor(work)
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const preview = rebase.repository.previews.get(prepared.plan.operationId)
+    const restore = sabotageBeforeSpawn(rebase, () => {
+      // 去掉结束标记：清单看起来仍是一个合法文件，只有完整性检查能发现。
+      const raw = fs.readFileSync(preview.guard.manifest, 'utf8')
+      const lines = raw.split('\n').filter(Boolean)
+      fs.writeFileSync(preview.guard.manifest, `${lines[0]}\n`, 'utf8')
+    })
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    restore()
+    await assertRefusedAndIntact(work, head, executed, commands)
+  })
+
+  it('refuses when an intermediate scratch file cannot be created', async () => {
+    const { work, base, head, order } = await setupHookScenario()
+    const { rebase, commands } = serviceFor(work)
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const preview = rebase.repository.previews.get(prepared.plan.operationId)
+    const restore = sabotageBeforeSpawn(rebase, () => {
+      // 让中间文件的位置被一个目录占住：创建/追加都会失败。
+      fs.mkdirSync(`${preview.guard.manifest}.existing`, { recursive: true })
+    })
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    restore()
+    await assertRefusedAndIntact(work, head, executed, commands)
+  })
+
+  it('distinguishes a shell input failure from Git returning 1', async () => {
+    // 关键歧义：`git check-ignore --stdin -q < <打不开的输入>` 时，返回 1 的是 **shell**
+    // 而不是 Git，与 Git 的「没有匹配」完全一样。这里先用真实 Git 证明两种情况下
+    // Git 自己的退出码都是 1，因此编辑器不能只看这个数字。
+    const probe = tempWorkspace()
+    const repo = path.join(probe, 'repo')
+    fs.mkdirSync(repo, { recursive: true })
+    await git(repo, ['init', '-q', '-b', 'main'])
+    await git(repo, ['config', 'user.name', 'Probe'])
+    await git(repo, ['config', 'user.email', 'probe@test.local'])
+    write(repo, 'keep.txt', 'keep\n')
+    await git(repo, ['add', '-A'])
+    await git(repo, ['commit', '-q', '-m', 'base'])
+    // Git 自己的「没有匹配」。
+    const noMatch = path.join(probe, 'no-match.txt')
+    fs.writeFileSync(noMatch, 'keep.txt\n', 'utf8')
+    const clean = await commandsFor().run({
+      argv: ['check-ignore', '--stdin', '-q'],
+      intent: 'Probe check-ignore',
+      source: 'background',
+      cwd: repo,
+      input: 'keep.txt\n',
+    })
+    expect(clean.ok).toBe(false)
+    expect(clean.exitCode).toBe(1)
+    // shell 打不开输入文件时同样看到 1：这条命令在 Git 之外就失败了。
+    const shell = await commandsFor().run({
+      argv: ['-c', 'git check-ignore --stdin -q < "/nonexistent/input"'],
+      intent: 'Probe shell redirect failure',
+      source: 'background',
+      cwd: repo,
+    })
+    expect(shell.ok).toBe(false)
+    expect(shell.exitCode).toBe(1)
+
+    // 因此在编辑器里，候选文件写不进/打不开必须走检查失败分支，而不是「没有匹配」。
+    const { work, base, head, order } = await setupHookScenario()
+    const { rebase, commands } = serviceFor(work)
+    const prepared = await rebase.prepareRebase({ base, order })
+    expect(prepared.ok, prepared.reason).toBe(true)
+    const preview = rebase.repository.previews.get(prepared.plan.operationId)
+    const restore = sabotageBeforeSpawn(rebase, () => {
+      fs.mkdirSync(`${preview.guard.manifest}.existing`, { recursive: true })
+    })
+    const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
+    restore()
+    await assertRefusedAndIntact(work, head, executed, commands)
   })
 })

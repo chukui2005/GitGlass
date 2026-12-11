@@ -16,6 +16,7 @@ const {
   fileDirectoryCollision,
   rebaseGuardScript,
   refusedReason,
+  MANIFEST_SENTINEL,
   REBASE_INTENT,
   PREVIEW_EXPIRED,
   REFUSED_REASON,
@@ -214,6 +215,45 @@ describe('todo and fixed command', () => {
     expect(script).toContain('cat "$todo_file" > "$todo_path"')
     // 脚本里不出现具体路径。
     expect(script).not.toContain(A)
+  })
+
+  it('never lets an input or scratch-file failure fall through to accepting the todo', () => {
+    const script = rebaseGuardScript()
+    // 清单必须先完整读入副本：`while … done < 缺失文件` 会安静地一次都不循环。
+    expect(script).toContain('cat "$manifest" > "$copy" 2>/dev/null || refuse check')
+    expect(script).toContain('[ -r "$copy" ] || refuse check')
+    // 完整性：最后一行必须是带行数的结束标记。
+    expect(script).toContain(`[ "$last" = "${MANIFEST_SENTINEL} $total" ] || refuse check`)
+    expect(script).toContain('[ "$count" -ge 1 ] || refuse check')
+    // 中间文件的创建与追加失败都要拒绝，且在子 shell 里试写（否则 shell 会直接终止）。
+    expect(script).toContain('( : > "$existing" ) 2>/dev/null || refuse check')
+    expect(script).toContain('( : > "$dirs" ) 2>/dev/null || refuse check')
+    expect(script).toContain('>> "$existing" 2>/dev/null || refuse check')
+    expect(script).toContain('>> "$dirs" 2>/dev/null || refuse check')
+    // 批量查询的输入必须先能打开：shell 打不开时也返回 1，与 Git 的「没有匹配」一样。
+    expect(script).toContain('( exec 8< "$existing" ) 2>/dev/null || refuse check')
+    expect(script).toContain('( exec 7< "$dirs" ) 2>/dev/null || refuse check')
+    // 每一处失败都在写 todo 之前退出。
+    const todoWrite = script.indexOf('cat "$todo_file" > "$todo_path"')
+    expect(todoWrite).toBeGreaterThan(0)
+    const beforeTodo = script.slice(0, todoWrite)
+    const guardLines = beforeTodo.split('\n').filter((line) => line.includes('|| refuse check'))
+    expect(guardLines.length).toBeGreaterThanOrEqual(10)
+    for (const guardLine of guardLines) {
+      expect(beforeTodo).toContain(guardLine)
+    }
+    // 写 todo 本身失败也要拒绝。
+    expect(script).toContain('cat "$todo_file" > "$todo_path" || refuse check')
+  })
+
+  it('ends the manifest with a sentinel that carries the path count', () => {
+    expect(MANIFEST_SENTINEL).toMatch(/^# /)
+    const script = rebaseGuardScript()
+    expect(script).toContain(MANIFEST_SENTINEL)
+    // 结束标记本身不计入路径数。
+    expect(script).toContain('total=$((count - 1))')
+    // 遍历时跳过结束标记。
+    expect(script).toContain('[ "$path" = "$last" ] && continue')
   })
 
   it('maps each refusal kind to its own reason', () => {
