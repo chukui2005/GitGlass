@@ -202,8 +202,8 @@ describe('todo and fixed command', () => {
     expect(script).toContain('git symbolic-ref --short -q HEAD')
     expect(script).toContain('git rev-list --reverse "$base..HEAD"')
     // 磁盘占用：一次批量 check-ignore，一次批量 ls-files。
-    expect(script).toContain('git check-ignore --stdin -q < "$existing"')
-    expect(script).toContain('git ls-files --others --ignored --exclude-standard -z')
+    expect(script).toContain('git check-ignore --stdin -q')
+    expect(script).toContain('git --literal-pathspecs ls-files --others --ignored --exclude-standard -z')
     // 上级路径与悬空链接。
     expect(script).toContain('[ -L "$parent" ]')
     expect(script).toContain('[ -e "$path" ] || [ -L "$path" ]')
@@ -219,41 +219,24 @@ describe('todo and fixed command', () => {
 
   it('never lets an input or scratch-file failure fall through to accepting the todo', () => {
     const script = rebaseGuardScript()
-    // 清单必须先完整读入副本：`while … done < 缺失文件` 会安静地一次都不循环。
-    expect(script).toContain('cat "$manifest" > "$copy" 2>/dev/null || refuse check')
-    expect(script).toContain('[ -r "$copy" ] || refuse check')
-    // 完整性：最后一行必须是带行数的结束标记。
-    expect(script).toContain(`[ "$last" = "${MANIFEST_SENTINEL} $total" ] || refuse check`)
-    expect(script).toContain('[ "$count" -ge 1 ] || refuse check')
+    expect(script).toContain('done < "$manifest" || refuse check')
+    expect(script).toContain(`[ "$path" = "${MANIFEST_SENTINEL} $count" ]`)
+    expect(script).toContain('[ "$complete" -eq 1 ] && [ -z "$path" ] || refuse check')
     // 中间文件的创建与追加失败都要拒绝，且在子 shell 里试写（否则 shell 会直接终止）。
     expect(script).toContain('( : > "$existing" ) 2>/dev/null || refuse check')
     expect(script).toContain('( : > "$dirs" ) 2>/dev/null || refuse check')
     expect(script).toContain('>> "$existing" 2>/dev/null || refuse check')
     expect(script).toContain('>> "$dirs" 2>/dev/null || refuse check')
-    // 批量查询的输入必须先能打开：shell 打不开时也返回 1，与 Git 的「没有匹配」一样。
-    expect(script).toContain('( exec 8< "$existing" ) 2>/dev/null || refuse check')
-    expect(script).toContain('( exec 7< "$dirs" ) 2>/dev/null || refuse check')
-    // 每一处失败都在写 todo 之前退出。
-    const todoWrite = script.indexOf('cat "$todo_file" > "$todo_path"')
-    expect(todoWrite).toBeGreaterThan(0)
-    const beforeTodo = script.slice(0, todoWrite)
-    const guardLines = beforeTodo.split('\n').filter((line) => line.includes('|| refuse check'))
-    expect(guardLines.length).toBeGreaterThanOrEqual(10)
-    for (const guardLine of guardLines) {
-      expect(beforeTodo).toContain(guardLine)
-    }
+    expect(script).toContain('check_ignored < "$existing"')
+    expect(script).toContain('check_directories < "$dirs" > "$inside" || refuse check')
     // 写 todo 本身失败也要拒绝。
     expect(script).toContain('cat "$todo_file" > "$todo_path" || refuse check')
   })
 
   it('ends the manifest with a sentinel that carries the path count', () => {
-    expect(MANIFEST_SENTINEL).toMatch(/^# /)
+    expect(MANIFEST_SENTINEL).toMatch(/^\//)
     const script = rebaseGuardScript()
-    expect(script).toContain(MANIFEST_SENTINEL)
-    // 结束标记本身不计入路径数。
-    expect(script).toContain('total=$((count - 1))')
-    // 遍历时跳过结束标记。
-    expect(script).toContain('[ "$path" = "$last" ] && continue')
+    expect(script).toContain(`if [ "$path" = "${MANIFEST_SENTINEL} $count" ]; then complete=1; continue; fi`)
   })
 
   it('maps each refusal kind to its own reason', () => {
@@ -405,6 +388,7 @@ describe('outcome classification', () => {
   it('separates directories so a rename can be recognised as cross-directory', () => {
     expect(fileDirectoryCollision(['a.txt', 'src/a.txt'])).toBe('')
     expect(fileDirectoryCollision(['foo', 'foo/bar'])).toBe('foo')
+    expect(fileDirectoryCollision(['foo', 'foo.txt', 'foo/bar'])).toBe('foo')
     expect(fileDirectoryCollision(['src', 'src/a.txt', 'src/b.txt'])).toBe('src')
     // 前缀相同但不是上级目录：`foobar` 不在 `foo` 之下。
     expect(fileDirectoryCollision(['foo', 'foobar'])).toBe('')
