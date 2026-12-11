@@ -1,4 +1,10 @@
-const { DEFAULT_LANGUAGE, isPreferencesTooLargeError, isPreferencesUnreadableError, parseLanguageUpdate } = require('./preferences-store.cjs')
+const {
+  DEFAULT_LANGUAGE,
+  isPreferencesStaleError,
+  isPreferencesTooLargeError,
+  isPreferencesUnreadableError,
+  parseLanguageUpdate,
+} = require('./preferences-store.cjs')
 
 /**
  * @typedef {'zh-CN' | 'en-US' | 'system'} LanguageLocale
@@ -7,6 +13,9 @@ const { DEFAULT_LANGUAGE, isPreferencesTooLargeError, isPreferencesUnreadableErr
  * @typedef {{ language: Language, effectiveLanguage: EffectiveLanguage, systemLanguage: EffectiveLanguage }} LanguageSnapshot
  * @typedef {object} PreferencesStoreLike
  * @property {{ language: Language }} value
+ * @property {boolean} [unreadable] 文件存在但暂时读不到时为 true
+ * @property {() => { ok: boolean }} [reload] 重新读取磁盘配置
+ * @property {(group: string) => void} [confirmGroup] 标记该组已读回真实值
  * @property {(language: Language) => Language} saveLanguage
  */
 
@@ -69,8 +78,21 @@ class LanguageService {
     }
   }
 
-  /** @returns {{ ok: true } & LanguageSnapshot} */
+  /**
+   * Read the saved language. A temporarily unreadable preferences file reports
+   * `ok: false` with the default snapshot, so the renderer keeps showing the
+   * default locale without treating it as the saved choice.
+   *
+   * @returns {{ ok: true } & LanguageSnapshot | { ok: false, reason: string } & LanguageSnapshot}
+   */
   read() {
+    if (this.store.unreadable && typeof this.store.reload === 'function') {
+      this.store.reload()
+    }
+    if (this.store.unreadable) {
+      return { ok: false, reason: '偏好配置暂时无法读取，界面语言将使用默认值。', ...this.snapshot() }
+    }
+    if (typeof this.store.confirmGroup === 'function') this.store.confirmGroup('language')
     return { ok: true, ...this.snapshot() }
   }
 
@@ -92,6 +114,9 @@ class LanguageService {
       }
       if (isPreferencesUnreadableError(error)) {
         return { ok: false, reason: '偏好配置暂时无法读取，语言设置未保存。请稍后重试。' }
+      }
+      if (isPreferencesStaleError(error)) {
+        return { ok: false, reason: '语言设置来自旧的默认值，未保存。请重新打开设置后再修改。' }
       }
       return { ok: false, reason: '无法保存语言设置，请检查用户数据目录的写入权限后重试。' }
     }

@@ -4,6 +4,7 @@ const {
   applyWindowAppearance,
   titleBarOverlay,
 } = require('../../electron/appearance-service.cjs')
+const { PREFERENCES_STALE, PREFERENCES_STALE_MESSAGE } = require('../../electron/preferences-store.cjs')
 
 function fakeStore(theme = 'light', accent = 'blue') {
   return {
@@ -106,6 +107,59 @@ describe('appearance service and nativeTheme', () => {
       appearance: { theme: 'dark', accent: 'teal' },
       effectiveTheme: 'dark',
       systemTheme: 'light',
+    })
+  })
+})
+
+describe('appearance service with an unreadable preferences file', () => {
+  function unreadableStore(realGroup = { theme: 'dark', accent: 'teal' }) {
+    return {
+      value: { appearance: { theme: 'light', accent: 'blue' } },
+      unreadable: true,
+      confirmGroup: vi.fn(),
+      reload: vi.fn(function reload() {
+        this.value = { appearance: { ...realGroup } }
+        this.unreadable = false
+        return { ok: true, value: this.value }
+      }),
+      saveAppearance: vi.fn(function saveAppearance(next) {
+        this.value = { appearance: { ...next } }
+        return { ...next }
+      }),
+    }
+  }
+
+  it('reports a failed read instead of pretending the defaults are saved', () => {
+    const store = unreadableStore()
+    store.reload = vi.fn(function reload() {
+      this.unreadable = true
+      return { ok: false, value: this.value }
+    })
+    const service = new AppearanceService({ store, nativeTheme: fakeNativeTheme(false) })
+    const read = service.read()
+    expect(read.ok).toBe(false)
+    expect(read.reason).toContain('暂时无法读取')
+    // 仍然给出默认外观，界面照常显示。
+    expect(read.appearance).toEqual({ theme: 'light', accent: 'blue' })
+    expect(store.confirmGroup).not.toHaveBeenCalled()
+  })
+
+  it('confirms the group only after a successful re-read', () => {
+    const store = unreadableStore()
+    const service = new AppearanceService({ store, nativeTheme: fakeNativeTheme(false) })
+    expect(service.read()).toMatchObject({ ok: true, appearance: { theme: 'dark', accent: 'teal' } })
+    expect(store.confirmGroup).toHaveBeenCalledWith('appearance')
+  })
+
+  it('names the stale-default refusal so the dialog can ask for a re-read', () => {
+    const store = unreadableStore()
+    store.saveAppearance = vi.fn(() => {
+      throw Object.assign(new Error(PREFERENCES_STALE_MESSAGE), { code: PREFERENCES_STALE })
+    })
+    const service = new AppearanceService({ store, nativeTheme: fakeNativeTheme(false) })
+    expect(service.update({ theme: 'light', accent: 'violet' })).toEqual({
+      ok: false,
+      reason: '外观设置来自旧的默认值，未保存。请重新打开设置后再修改。',
     })
   })
 })

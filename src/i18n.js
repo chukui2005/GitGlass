@@ -89,6 +89,16 @@ const MESSAGES = {
   "偏好配置暂时无法读取，编辑器设置未保存。请稍后重试。": "The preferences cannot be read right now; the editor settings were not saved. Try again later.",
   "偏好配置暂时无法读取，Diff 阅读设置已锁定；恢复可读后重新读取再修改。": "The preferences cannot be read right now, so the diff reading settings are locked; read them again once the file is available.",
   "重新读取偏好": "Read preferences again",
+  "重新读取外观设置": "Read appearance settings again",
+  "偏好配置暂时无法读取，外观设置将使用默认外观。": "The preferences cannot be read right now; the default appearance is shown.",
+  "偏好配置暂时无法读取，界面语言将使用默认值。": "The preferences cannot be read right now; the default interface language is shown.",
+  "偏好配置暂时无法读取，编辑器设置将使用系统默认程序。": "The preferences cannot be read right now; the system default program is shown.",
+  "偏好配置暂时无法读取，外观设置已锁定；恢复可读后重新读取再修改。": "The preferences cannot be read right now, so the appearance settings are locked; read them again once the file is available.",
+  "外观设置来自旧的默认值，未保存。请重新打开设置后再修改。": "The appearance settings came from the old defaults and were not saved. Reopen settings and try again.",
+  "语言设置来自旧的默认值，未保存。请重新打开设置后再修改。": "The language settings came from the old defaults and were not saved. Reopen settings and try again.",
+  "编辑器设置来自旧的默认值，未保存。请重新打开设置后再修改。": "The editor settings came from the old defaults and were not saved. Reopen settings and try again.",
+  "Diff 阅读设置来自旧的默认值，未保存。请重新读取偏好后再修改。": "The diff reading settings came from the old defaults and were not saved. Read the preferences again and try again.",
+  "偏好配置已重新读取，请基于最新值再修改。": "The preferences were read again; base the change on the latest values.",
 
   // ---------------------------------------------------------------- top bar
   "跳至主工作区": "Skip to main workspace",

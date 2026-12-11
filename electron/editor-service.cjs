@@ -4,6 +4,7 @@ const { spawn: nodeSpawn } = require('node:child_process')
 const {
   DEFAULT_EDITOR,
   isAbsoluteEditorPath,
+  isPreferencesStaleError,
   isPreferencesTooLargeError,
   isPreferencesUnreadableError,
   parseEditorUpdate,
@@ -349,7 +350,8 @@ function validateCustomProgram(candidate, context) {
 class EditorService {
   /**
    * @param {object} options
-   * @param {{ value: { editor: EditorPreference }, saveEditor: (editor: EditorPreference) => EditorPreference }} options.store
+   * @param {{ value: { editor: EditorPreference }, saveEditor: (editor: EditorPreference) => EditorPreference,
+   *   unreadable?: boolean, reload?: () => { ok: boolean }, confirmGroup?: (group: string) => void }} options.store
    * @param {{ cwd: string, state: () => Promise<any>, diff: (file: { path: string, area: string }) => Promise<any> }} options.repository
    * @param {NodeJS.Platform} [options.platform]
    * @param {Record<string, string | undefined>} [options.env]
@@ -439,8 +441,27 @@ class EditorService {
     }
   }
 
-  /** @returns {{ ok: true, editor: EditorPreference, availability: ReturnType<EditorService['availability']> }} */
+  /**
+   * Read the saved editor choice. A temporarily unreadable preferences file
+   * reports `ok: false` with the default snapshot, so the renderer keeps showing
+   * the system opener without treating it as the saved choice.
+   *
+   * @returns {{ ok: true, editor: EditorPreference, availability: ReturnType<EditorService['availability']> }
+   *   | { ok: false, reason: string, editor: EditorPreference, availability: ReturnType<EditorService['availability']> }}
+   */
   read() {
+    if (this.store.unreadable && typeof this.store.reload === 'function') {
+      this.store.reload()
+    }
+    if (this.store.unreadable) {
+      return {
+        ok: false,
+        reason: '偏好配置暂时无法读取，编辑器设置将使用系统默认程序。',
+        editor: this.editor(),
+        availability: this.availability(),
+      }
+    }
+    if (typeof this.store.confirmGroup === 'function') this.store.confirmGroup('editor')
     return { ok: true, editor: this.editor(), availability: this.availability() }
   }
 
@@ -463,6 +484,9 @@ class EditorService {
       }
       if (isPreferencesUnreadableError(error)) {
         return { ok: false, reason: '偏好配置暂时无法读取，编辑器设置未保存。请稍后重试。' }
+      }
+      if (isPreferencesStaleError(error)) {
+        return { ok: false, reason: '编辑器设置来自旧的默认值，未保存。请重新打开设置后再修改。' }
       }
       return { ok: false, reason: '无法保存编辑器设置，请检查用户数据目录的写入权限后重试。' }
     }

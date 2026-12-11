@@ -1,5 +1,6 @@
 const {
   DEFAULT_DIFF_READING,
+  isPreferencesStaleError,
   isPreferencesTooLargeError,
   isPreferencesUnreadableError,
   parseDiffReadingUpdate,
@@ -12,6 +13,7 @@ const {
  * @property {{ diffReading: DiffReading }} value
  * @property {boolean} [unreadable]
  * @property {() => { ok: boolean }} [reload]
+ * @property {(group: string) => void} [confirmGroup]
  * @property {(diffReading: DiffReading) => DiffReading} saveDiffReading
  */
 
@@ -58,6 +60,8 @@ class DiffReadingService {
         ...this.snapshot(),
       }
     }
+    // 真实值已经读回内存：本组现在可以写入了。
+    if (typeof this.store.confirmGroup === 'function') this.store.confirmGroup('diffReading')
     return { ok: true, ...this.snapshot() }
   }
 
@@ -82,6 +86,9 @@ class DiffReadingService {
       }
       if (isPreferencesUnreadableError(error)) {
         return { ok: false, reason: '偏好配置暂时无法读取，Diff 阅读设置未保存。请稍后重试。' }
+      }
+      if (isPreferencesStaleError(error)) {
+        return { ok: false, reason: 'Diff 阅读设置来自旧的默认值，未保存。请重新读取偏好后再修改。' }
       }
       return { ok: false, reason: '无法保存 Diff 阅读设置，请检查用户数据目录的写入权限后重试。' }
     }

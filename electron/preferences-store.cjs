@@ -31,6 +31,14 @@ const PREFERENCES_TOO_LARGE_MESSAGE = '偏好配置超过 64 KiB 上限，未保
 // real configuration; the store refuses every write until a reload succeeds.
 const PREFERENCES_UNREADABLE = 'PREFERENCES_UNREADABLE'
 const PREFERENCES_UNREADABLE_MESSAGE = '偏好配置暂时无法读取，未保存。'
+// A group whose displayed value came from the defaults while the file was
+// unreadable. Saving it back would replace the real group with those defaults,
+// so the store refuses the whole-group write until the renderer has re-read the
+// real value, even after the file itself becomes readable again.
+const PREFERENCES_STALE = 'PREFERENCES_STALE'
+const PREFERENCES_STALE_MESSAGE = '偏好配置已重新读取，请基于最新值再修改。'
+// The four groups this build owns.
+const OWNED_GROUPS = Object.freeze(['appearance', 'language', 'editor', 'diffReading'])
 // Windows paths are limited to 32,767 characters by the platform. Keeping the
 // stored value under that limit also keeps the preferences file bounded.
 const MAX_EDITOR_PATH = 32767
@@ -349,6 +357,11 @@ class PreferencesStore {
     // True when the file exists but could not be read (EBUSY/EACCES/…). While
     // it is set, `value` only holds defaults and must never be written back.
     this.unreadable = false
+    // Owned groups whose current in-memory value is a default that stands in for
+    // a real value we could not read. Cleared one group at a time once the real
+    // value has been read back into the renderer (see `confirmGroup`).
+    /** @type {Set<string>} */
+    this.staleGroups = new Set()
     this.value = this.load()
   }
 
@@ -371,7 +384,12 @@ class PreferencesStore {
       // A missing file is a normal first start: the defaults become the real
       // configuration and may be saved. Any other failure means a file exists
       // that we cannot read right now, so keep the defaults for display only.
-      if (!isMissingFileError(error)) this.unreadable = true
+      if (!isMissingFileError(error)) {
+        this.unreadable = true
+        // Every owned group is now showing a default in place of an unknown
+        // saved value.
+        this.staleGroups = new Set(OWNED_GROUPS)
+      }
       return defaults()
     }
     try {
@@ -384,9 +402,7 @@ class PreferencesStore {
       /** @type {Record<string, unknown>} */
       const siblings = {}
       for (const [key, value] of Object.entries(saved)) {
-        if (key !== 'appearance' && key !== 'language' && key !== 'editor' && key !== 'diffReading') {
-          siblings[key] = value
-        }
+        if (!OWNED_GROUPS.includes(key)) siblings[key] = value
       }
       return {
         ...siblings,
@@ -406,11 +422,41 @@ class PreferencesStore {
    * Try to read the file again after a transient failure. Used when the settings
    * surface retries, and before any write is accepted while unreadable.
    *
+   * A successful read clears `unreadable` and refreshes `value` with the real
+   * configuration, but the stale-group marks stay: the renderer still holds the
+   * old defaults until it reads again, so a write built from those defaults must
+   * keep being refused.
+   *
    * @returns {{ ok: boolean, value: PreferencesValue }}
    */
   reload() {
+    const stale = new Set(this.staleGroups)
     this.value = this.load()
+    // `load()` rebuilt `staleGroups` from the file state; keep the marks that
+    // were already there so a reload cannot silently re-authorize a stale group.
+    this.staleGroups = this.unreadable ? new Set(OWNED_GROUPS) : stale
     return { ok: !this.unreadable, value: this.value }
+  }
+
+  /**
+   * True when a group is still showing a default in place of an unknown value.
+   *
+   * @param {string} group
+   * @returns {boolean}
+   */
+  isStale(group) {
+    return this.staleGroups.has(group)
+  }
+
+  /**
+   * Mark a group as refreshed: the caller has read the real value back and may
+   * now write it. Called by a service's `read()` after it returns real values.
+   *
+   * @param {string} group
+   * @returns {void}
+   */
+  confirmGroup(group) {
+    this.staleGroups.delete(group)
   }
 
   /**
@@ -480,6 +526,11 @@ class PreferencesStore {
    * read first: if it succeeds, the new group is merged onto the real values; if
    * it still fails, the save is refused and nothing is written.
    *
+   * A group that was showing a default in place of an unknown value stays
+   * refused even after the file becomes readable: the caller's value was built
+   * from that default, so writing it would still replace the real group. The
+   * group is only writable again after its service read the real value back.
+   *
    * @param {'appearance' | 'language' | 'editor' | 'diffReading'} group
    * @param {Appearance | Language | EditorPreference | DiffReading} value
    */
@@ -492,6 +543,12 @@ class PreferencesStore {
         error.code = PREFERENCES_UNREADABLE
         throw error
       }
+    }
+    if (this.staleGroups.has(group)) {
+      const error = new Error(PREFERENCES_STALE_MESSAGE)
+      // @ts-expect-error 自定义错误码：服务层据此要求界面先重新读取。
+      error.code = PREFERENCES_STALE
+      throw error
     }
     /** @type {PreferencesValue} */
     const next = { ...this.value, [group]: { ...value } }
@@ -553,6 +610,17 @@ function isPreferencesUnreadableError(error) {
 }
 
 /**
+ * True when a save was refused because the caller's group was still built from
+ * the defaults that stood in for an unreadable file.
+ *
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isPreferencesStaleError(error) {
+  return Boolean(error) && typeof error === 'object' && /** @type {any} */ (error).code === PREFERENCES_STALE
+}
+
+/**
  * A missing file is a normal first start; everything else (EBUSY from an
  * exclusive Windows lock, EACCES, EPERM, EMFILE, …) means a file exists that we
  * cannot read right now.
@@ -576,10 +644,13 @@ module.exports = {
   DIFF_FONT_SIZES,
   DIFF_TAB_SIZES,
   MAX_FILE_BYTES,
+  OWNED_GROUPS,
   PREFERENCES_TOO_LARGE,
   PREFERENCES_TOO_LARGE_MESSAGE,
   PREFERENCES_UNREADABLE,
   PREFERENCES_UNREADABLE_MESSAGE,
+  PREFERENCES_STALE,
+  PREFERENCES_STALE_MESSAGE,
   PreferencesStore,
   normalizeStoredAppearance,
   normalizeStoredLanguage,
@@ -593,4 +664,5 @@ module.exports = {
   isMissingFileError,
   isPreferencesTooLargeError,
   isPreferencesUnreadableError,
+  isPreferencesStaleError,
 }

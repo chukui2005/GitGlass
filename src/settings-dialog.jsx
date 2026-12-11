@@ -25,6 +25,8 @@ import { t } from "./i18n.js";
  * @param {object} props
  * @param {{ locale: string }} props.language
  * @param {{ theme: string, accent: string }} props.appearance
+ * @param {boolean} props.appearanceReady
+ * @param {() => void} props.onAppearanceRetry
  * @param {boolean} props.saving
  * @param {boolean} props.languageSaving
  * @param {string} props.error
@@ -53,6 +55,8 @@ import { t } from "./i18n.js";
 export function SettingsDialog({
   language,
   appearance,
+  appearanceReady = true,
+  onAppearanceRetry,
   saving,
   languageSaving,
   error,
@@ -175,7 +179,7 @@ export function SettingsDialog({
                     name="appearance-theme"
                     value={option.value}
                     checked={appearance.theme === option.value}
-                    disabled={saving}
+                    disabled={saving || !appearanceReady}
                     onChange={() => choose("theme", option.value)}
                   />
                   <span>{t(option.label)}</span>
@@ -193,7 +197,7 @@ export function SettingsDialog({
                     name="appearance-accent"
                     value={option.value}
                     checked={appearance.accent === option.value}
-                    disabled={saving}
+                    disabled={saving || !appearanceReady}
                     onChange={() => choose("accent", option.value)}
                   />
                   <i className={`accent-dot ${option.value}`} aria-hidden="true" />
@@ -202,15 +206,32 @@ export function SettingsDialog({
               ))}
             </div>
           </div>
+          {!appearanceReady && (
+            <p className="settings-hint" role="status">
+              {t("偏好配置暂时无法读取，外观设置已锁定；恢复可读后重新读取再修改。")}
+            </p>
+          )}
           <div className="settings-group-actions">
             <button
               type="button"
               className="secondary-action"
               onClick={onReset}
-              disabled={saving || isDefaultAppearance(appearance)}
+              disabled={saving || !appearanceReady || isDefaultAppearance(appearance)}
             >
               {t("恢复主题默认")}
             </button>
+            {!appearanceReady && (
+              <button
+                type="button"
+                className="secondary-action"
+                aria-label={t("重新读取外观设置")}
+                title={t("重新读取外观设置")}
+                onClick={onAppearanceRetry}
+                disabled={saving}
+              >
+                {t("重新读取偏好")}
+              </button>
+            )}
           </div>
           {/* Diff 阅读偏好放在「外观」组内，但单独保存、单独恢复：它只改变 Diff 的
               阅读排版（字号、换行、Tab 宽度），不改主题，也不影响补丁与行选择。

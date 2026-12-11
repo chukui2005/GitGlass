@@ -8,6 +8,7 @@ const {
   DEFAULT_LANGUAGE,
   MAX_FILE_BYTES,
   PreferencesStore,
+  isPreferencesStaleError,
   isPreferencesTooLargeError,
   isPreferencesUnreadableError,
   normalizeStoredAppearance,
@@ -704,7 +705,7 @@ describe('preferences.json unreadable at startup', () => {
     expect(new PreferencesStore(file).value).toEqual(completePreferences)
   })
 
-  it('re-reads the real configuration before accepting a save once the file is readable', () => {
+  it('refuses a save built from the old defaults even after the file is readable', () => {
     const directory = temporaryDirectory()
     const file = writeComplete(directory)
     const read = failingRead('EBUSY')
@@ -715,14 +716,29 @@ describe('preferences.json unreadable at startup', () => {
       read.mockRestore()
     }
     expect(store.unreadable).toBe(true)
+    const before = fs.readFileSync(file)
 
-    // 文件恢复可读：只改字号，其余组必须原样保留（包括扩展组）。
+    // 文件已经解锁可读，但调用方手里的这一组仍是启动时的默认值：
+    // 直接写入必须被拒绝，否则真实值会被默认值覆盖（缺陷复现点）。
+    let thrown
+    try {
+      store.saveDiffReading({ fontSize: 16, wrap: true, tabSize: 4 })
+    } catch (error) {
+      thrown = error
+    }
+    expect(isPreferencesStaleError(thrown)).toBe(true)
+    expect(thrown.message).toContain('重新读取')
+    expect(fs.readFileSync(file).equals(before)).toBe(true)
+
+    // 读回真实值（服务层在 read() 里调用 confirmGroup）之后才允许写入。
+    expect(store.reload()).toMatchObject({ ok: true })
+    expect(store.value).toEqual(completePreferences)
+    store.confirmGroup('diffReading')
     expect(store.saveDiffReading({ fontSize: 16, wrap: true, tabSize: 4 })).toEqual({
       fontSize: 16,
       wrap: true,
       tabSize: 4,
     })
-    expect(store.unreadable).toBe(false)
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
     expect(saved).toEqual({
       ...completePreferences,
@@ -730,6 +746,41 @@ describe('preferences.json unreadable at startup', () => {
     })
     // 重启后读到的就是这份内容。
     expect(new PreferencesStore(file).value).toEqual(saved)
+  })
+
+  it('keeps every group stale until its own service confirms a real read', () => {
+    const directory = temporaryDirectory()
+    const file = writeComplete(directory)
+    const read = failingRead('EBUSY')
+    let store
+    try {
+      store = new PreferencesStore(file)
+    } finally {
+      read.mockRestore()
+    }
+    expect(store.reload()).toMatchObject({ ok: true })
+    // 解锁后四组都仍是「旧默认值」，逐一确认之前都不能写。
+    expect(store.isStale('appearance')).toBe(true)
+    expect(store.isStale('diffReading')).toBe(true)
+    for (const attempt of [
+      () => store.saveAppearance({ theme: 'light', accent: 'blue' }),
+      () => store.saveLanguage({ locale: 'zh-CN' }),
+      () => store.saveEditor({ kind: 'system', path: '' }),
+      () => store.saveDiffReading({ fontSize: 12, wrap: false, tabSize: 8 }),
+    ]) {
+      expect(() => attempt()).toThrow(/重新读取/)
+    }
+
+    // 只确认外观：其余三组仍然锁定，外观可以写，而且合并到真实值上。
+    store.confirmGroup('appearance')
+    expect(store.saveAppearance({ theme: 'dark', accent: 'violet' })).toEqual({ theme: 'dark', accent: 'violet' })
+    expect(store.isStale('diffReading')).toBe(true)
+    expect(() => store.saveDiffReading({ fontSize: 12, wrap: false, tabSize: 8 })).toThrow(/重新读取/)
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+    expect(saved).toEqual({
+      ...completePreferences,
+      appearance: { theme: 'dark', accent: 'violet' },
+    })
   })
 
   it('reports the reload outcome so a retry can reopen the controls', () => {

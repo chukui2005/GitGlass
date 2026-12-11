@@ -1,4 +1,9 @@
-const { isPreferencesTooLargeError, isPreferencesUnreadableError, parseAppearanceUpdate } = require('./preferences-store.cjs')
+const {
+  isPreferencesStaleError,
+  isPreferencesTooLargeError,
+  isPreferencesUnreadableError,
+  parseAppearanceUpdate,
+} = require('./preferences-store.cjs')
 
 /**
  * @typedef {'light' | 'dark' | 'system'} AppearanceTheme
@@ -8,6 +13,9 @@ const { isPreferencesTooLargeError, isPreferencesUnreadableError, parseAppearanc
  * @typedef {{ appearance: Appearance, effectiveTheme: EffectiveTheme, systemTheme: EffectiveTheme }} AppearanceSnapshot
  * @typedef {object} PreferencesStoreLike
  * @property {{ appearance: Appearance }} value
+ * @property {boolean} [unreadable] 文件存在但暂时读不到时为 true
+ * @property {() => { ok: boolean }} [reload] 重新读取磁盘配置
+ * @property {(group: string) => void} [confirmGroup] 标记该组已读回真实值
  * @property {(appearance: Appearance) => Appearance} saveAppearance
  */
 
@@ -85,8 +93,24 @@ class AppearanceService {
     }
   }
 
-  /** @returns {{ ok: true } & AppearanceSnapshot} */
+  /**
+   * Read the saved appearance. When the preferences file exists but could not be
+   * read at startup, one more read is attempted: if it now succeeds the real
+   * values come back, the group is confirmed writable and the renderer can
+   * refresh its preview; if it still fails the reply is `ok: false` so the
+   * renderer keeps showing the defaults without treating them as saved values.
+   *
+   * @returns {{ ok: true } & AppearanceSnapshot | { ok: false, reason: string } & AppearanceSnapshot}
+   */
   read() {
+    if (this.store.unreadable && typeof this.store.reload === 'function') {
+      this.store.reload()
+    }
+    if (this.store.unreadable) {
+      return { ok: false, reason: '偏好配置暂时无法读取，外观设置将使用默认外观。', ...this.snapshot() }
+    }
+    // The real group is in memory now: this group may be written again.
+    if (typeof this.store.confirmGroup === 'function') this.store.confirmGroup('appearance')
     return { ok: true, ...this.snapshot() }
   }
 
@@ -130,6 +154,9 @@ class AppearanceService {
       }
       if (isPreferencesUnreadableError(error)) {
         return { ok: false, reason: '偏好配置暂时无法读取，外观设置未保存。请稍后重试。' }
+      }
+      if (isPreferencesStaleError(error)) {
+        return { ok: false, reason: '外观设置来自旧的默认值，未保存。请重新打开设置后再修改。' }
       }
       return { ok: false, reason: '无法保存外观设置，请检查用户数据目录的写入权限后重试。' }
     }
