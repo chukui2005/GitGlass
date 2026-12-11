@@ -65,6 +65,61 @@ describe('appearance service and nativeTheme', () => {
     expect(systemChanged).toHaveBeenCalledTimes(1)
   })
 
+  it('does not push the system theme while the appearance group still needs a re-read', () => {
+    // 复现：保存 system/teal，锁住文件启动。解锁后只重读 Diff，另一个组的 reload
+    // 已经把真实的 system 放进内存，但渲染层仍显示默认值、外观组仍是 stale。
+    // 此时 nativeTheme 推送若照常发布，界面会被解锁（重读入口消失），而 commit 仍拒绝保存。
+    const nativeTheme = fakeNativeTheme(false)
+    const store = fakeStore('system', 'teal')
+    store.isStale = vi.fn(() => true)
+    store.confirmGroup = vi.fn()
+    store.unreadable = true
+    const onChange = vi.fn()
+    const service = new AppearanceService({ store, nativeTheme, onChange })
+    service.start()
+
+    nativeTheme.shouldUseDarkColors = true
+    nativeTheme.emit('updated')
+    // 外观组还没被 read() 确认：推送必须被拦住。
+    expect(store.isStale).toHaveBeenCalledWith('appearance')
+    expect(onChange).not.toHaveBeenCalled()
+
+    // read() 读到真实外观并确认本组之后，推送恢复正常。
+    store.unreadable = false
+    store.isStale = vi.fn(() => false)
+    expect(service.read()).toMatchObject({ ok: true, appearance: { theme: 'system', accent: 'teal' } })
+    expect(store.confirmGroup).toHaveBeenCalledWith('appearance')
+    onChange.mockClear()
+
+    nativeTheme.shouldUseDarkColors = false
+    nativeTheme.emit('updated')
+    expect(onChange).toHaveBeenCalledWith({
+      appearance: { theme: 'system', accent: 'teal' },
+      effectiveTheme: 'light',
+      systemTheme: 'light',
+    })
+    service.dispose()
+  })
+
+  it('still follows the system theme when the group is ready', () => {
+    const nativeTheme = fakeNativeTheme(false)
+    const store = fakeStore('system', 'teal')
+    store.isStale = vi.fn(() => false)
+    const onChange = vi.fn()
+    const service = new AppearanceService({ store, nativeTheme, onChange })
+    service.start()
+
+    nativeTheme.shouldUseDarkColors = true
+    nativeTheme.emit('updated')
+    expect(store.isStale).toHaveBeenCalledWith('appearance')
+    expect(onChange).toHaveBeenCalledWith({
+      appearance: { theme: 'system', accent: 'teal' },
+      effectiveTheme: 'dark',
+      systemTheme: 'dark',
+    })
+    service.dispose()
+  })
+
   it('rejects unknown fields and invalid values before touching disk', () => {
     const store = fakeStore()
     const onChange = vi.fn()
