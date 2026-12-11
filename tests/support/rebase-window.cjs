@@ -548,6 +548,74 @@ async function runScenarioE(repo) {
   return { fixture, notice, planStillOpen, after, succeeded: succeeded.length }
 }
 
+// A linear history whose only commit renames old.txt → new.txt, with a `pre-rebase`
+// hook that writes an ignored old.txt after the last main-process read.
+function buildHookRepository(repo) {
+  fs.mkdirSync(repo, { recursive: true })
+  execFileSync('git', ['init', '-q', '-b', 'main', repo], { encoding: 'utf8', windowsHide: true })
+  git(repo, ['config', 'user.name', 'Rebase Probe'])
+  git(repo, ['config', 'user.email', 'rebase-probe@test.local'])
+  git(repo, ['config', 'core.autocrlf', 'false'])
+  git(repo, ['config', 'core.editor', 'gitglass-editor-must-not-run'])
+  write(repo, 'old.txt', 'tracked\n')
+  git(repo, ['add', '-A'])
+  git(repo, ['commit', '-q', '-m', 'chore: base'])
+  const base = git(repo, ['rev-parse', 'HEAD']).trim()
+  git(repo, ['mv', 'old.txt', 'new.txt'])
+  git(repo, ['commit', '-q', '-m', 'feat: rename old to new'])
+  const renamed = git(repo, ['rev-parse', 'HEAD']).trim()
+  write(repo, '.gitignore', 'old.txt\n')
+  git(repo, ['add', '.gitignore'])
+  git(repo, ['commit', '-q', '-m', 'chore: ignore old.txt'])
+  const head = git(repo, ['rev-parse', 'HEAD']).trim()
+  // 钩子先于序列编辑器运行：它在主进程复核之后写出被忽略的 old.txt。
+  const hookPath = path.join(repo, '.git', 'hooks', 'pre-rebase')
+  fs.mkdirSync(path.dirname(hookPath), { recursive: true })
+  fs.writeFileSync(hookPath, "#!/bin/sh\nprintf 'LOCAL-FROM-HOOK' > old.txt\nexit 0\n", 'utf8')
+  return { base, renamed, head }
+}
+
+async function runScenarioF(repo) {
+  const fixture = buildHookRepository(repo)
+  const window = createWindow(repo)
+  const js = await openWorkbench(window)
+  await openPlanner(js, 'chore: base')
+  await waitUntil(async () => {
+    const facts = await planFacts(js)
+    return facts && facts.entries.length === 2 ? facts : false
+  }, '变基计划加载')
+  await clickWhenEnabled(js, labelSelector(`上移提交 ${fixture.head.slice(0, 7)}`), '上移忽略提交')
+  await waitUntil(async () => {
+    const facts = await planFacts(js)
+    return facts && facts.entries[0]?.code === fixture.head.slice(0, 7) ? facts : false
+  }, '顺序交换后的计划')
+  await clickTextWhenEnabled(js, '确认改写')
+  const observed = await waitUntil(async () => {
+    const state = await js(`(() => {
+      const panel = document.querySelector('.rebase-plan')
+      return {
+        notice: document.querySelector('.app-notice')?.textContent.trim() || '',
+        planOpen: Boolean(panel),
+        alert: panel?.querySelector('[role="alert"]')?.textContent.trim() || '',
+      }
+    })()`)
+    return state.notice || state.alert ? state : false
+  }, '钩子写出被忽略文件后的界面状态')
+  const after = {
+    old: fs.existsSync(path.join(repo, 'old.txt')) ? read(repo, 'old.txt') : null,
+    oldTracked: git(repo, ['ls-files', 'old.txt']).trim(),
+    head: git(repo, ['rev-parse', 'HEAD']).trim(),
+    branch: git(repo, ['branch', '--show-current']).trim(),
+    status: git(repo, ['status', '--porcelain=v1']).trim(),
+    rebaseMerge: exists(repo, '.git/rebase-merge'),
+    rebaseApply: exists(repo, '.git/rebase-apply'),
+  }
+  const ledger = await js(`window.gitglass.getLedger()`)
+  const succeeded = ledger.filter((record) => record.argv[1] === 'rebase' && record.source === 'user' && !record.rejected && record.ok)
+  window.destroy()
+  return { fixture, notice: observed.notice, planStillOpen: observed.planOpen, after, succeeded: succeeded.length }
+}
+
 app.whenReady().then(async () => {
   try {
     const scenarioA = await runScenarioA(path.join(temporaryRoot, 'work-a'))
@@ -555,7 +623,8 @@ app.whenReady().then(async () => {
     const scenarioC = await runScenarioC(path.join(temporaryRoot, 'work-c'))
     const scenarioD = await runScenarioD(path.join(temporaryRoot, 'work-d'))
     const scenarioE = await runScenarioE(path.join(temporaryRoot, 'work-e'))
-    console.log('[REBASE-WINDOW] ' + JSON.stringify({ scenarioA, scenarioB, scenarioC, scenarioD, scenarioE, screenshots: screenshotRoot }))
+    const scenarioF = await runScenarioF(path.join(temporaryRoot, 'work-f'))
+    console.log('[REBASE-WINDOW] ' + JSON.stringify({ scenarioA, scenarioB, scenarioC, scenarioD, scenarioE, scenarioF, screenshots: screenshotRoot }))
     finish(0)
   } catch (error) {
     fail(error)

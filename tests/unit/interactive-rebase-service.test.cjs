@@ -21,6 +21,7 @@ const {
   OUTCOME_REASONS,
   MAX_REBASE_COMMITS,
   MAX_SIMULATED_STEPS,
+  ALTERNATIVE_PATH_CONFLICTS,
 } = require('../../electron/interactive-rebase-service.cjs')
 
 // 交互式变基的纯逻辑：不启动 Git，也不启动 Electron。
@@ -172,6 +173,25 @@ describe('todo and fixed command', () => {
     expect(quoted).toContain(`'C:/it'\\''s here/refused'`)
   })
 
+  it('re-checks the computed write paths against the disk before accepting the todo', () => {
+    const command = sequenceEditorCommand({
+      todoText: `pick ${A}\n`,
+      todoPath: '/tmp/todo',
+      head: A,
+      branch: 'main',
+      base: B,
+      refusalPath: '/tmp/refused',
+      writePaths: ['old.txt', 'dir with space/中文.md'],
+    })
+    // 每条路径都单独检查：只有 check-ignore 返回 1（没有匹配）才放行；
+    // 0（被忽略）与 >=2（检查失败）都会让整条链失败，从而拒绝这次变基。
+    expect(command).toContain(`git check-ignore -q -- 'old.txt'; test $? -eq 1`)
+    expect(command).toContain(`git check-ignore -q -- 'dir with space/中文.md'; test $? -eq 1`)
+    // 没有写入路径时不额外加检查项。
+    const bare = sequenceEditorCommand({ todoText: 'x', todoPath: '/tmp/todo', head: A, branch: 'main', base: B, refusalPath: '/tmp/refused' })
+    expect(bare).not.toContain('check-ignore')
+  })
+
   it('pins the argv so autostash, autosquash and option injection cannot change the plan', () => {
     // 预览过的分支作为显式目标：即使复核后有人切走 HEAD，Git 改写的仍是这条分支。
     expect(rebaseArgv(A, 'main')).toEqual(['rebase', '--interactive', '--no-autostash', '--no-autosquash', '--', A, 'main'])
@@ -200,6 +220,10 @@ describe('todo and fixed command', () => {
     // 二分与 rebase-apply 的区分是独立原因，不与「其他操作」混用。
     expect(BISECT_BLOCK_REASON).toContain('git bisect reset')
     expect(MAX_SIMULATED_STEPS).toBeGreaterThan(0)
+    // 会生成替代路径的冲突类型都要被识别（file/directory、distinct types/modes）。
+    expect(ALTERNATIVE_PATH_CONFLICTS).toContain('CONFLICT (file/directory)')
+    expect(ALTERNATIVE_PATH_CONFLICTS).toContain('CONFLICT (distinct types)')
+    expect(ALTERNATIVE_PATH_CONFLICTS).toContain('CONFLICT (distinct modes)')
   })
 })
 

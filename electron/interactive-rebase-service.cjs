@@ -39,6 +39,14 @@ const MAX_REBASE_COMMITS = 200
 // 目录改名会让 Git 把提交写到范围 diff 之外的路径，只有逐步模拟才能确认；模拟是
 // 每条提交两次 Git 调用，因此给这条少见路径一个明确上限，超出就拒绝而不是猜。
 const MAX_SIMULATED_STEPS = 40
+// 这些冲突类型会让 Git 把其中一侧「改名保存」到替代路径（`foo~<id>`、`foo~HEAD`）。
+// 替代名的具体形式取决于当时的合并状态（模拟与真实 rebase 实测并不相同），因此出现
+// 任何一种都拒绝执行，而不是猜一个名字去检查。
+const ALTERNATIVE_PATH_CONFLICTS = [
+  'CONFLICT (file/directory)',
+  'CONFLICT (distinct types)',
+  'CONFLICT (distinct modes)',
+]
 // 渲染层只能表达这两种操作。`fixup` 合入计划中的前一条提交，并丢弃自己的说明。
 const ACTIONS = new Set(['pick', 'fixup'])
 // `%s` 只有一行，因此用行分隔 + `\x1f` 字段分隔可以逐行解析；与历史列表同一套字段。
@@ -156,10 +164,15 @@ function fileDirectoryCollision(paths) {
  * 解析它既脆弱又多依赖。`base..HEAD` 与 `base..<预览 HEAD>` 相等，就证明 Git 将要
  * 重放的正是预览过的那串提交。
  *
- * @param {{ todoText: string, todoPath: string, head: string, branch: string, base: string, refusalPath: string }} input
+ * 除分支状态外，还要复核**写入路径**在磁盘上是否仍然干净：`pre-rebase` 钩子在序列
+ * 编辑器**之前**运行，可以在最后一次主进程复核之后创建一个被忽略的本地文件，而 HEAD
+ * 与提交清单完全不变。保护集里每个路径都用 `git check-ignore` 判断是否被忽略，被忽略
+ * 且确实存在就拒绝；只要有一条检查跑不动（非「没有匹配」的失败）也拒绝，不猜。
+ *
+ * @param {{ todoText: string, todoPath: string, head: string, branch: string, base: string, refusalPath: string, writePaths?: string[] }} input
  * @returns {string}
  */
-function sequenceEditorCommand({ todoText, todoPath, head, branch, base, refusalPath }) {
+function sequenceEditorCommand({ todoText, todoPath, head, branch, base, refusalPath, writePaths = [] }) {
   const quote = shellSingleQuote
   const branchRef = `refs/heads/${branch}`
   const checks = [
@@ -168,12 +181,35 @@ function sequenceEditorCommand({ todoText, todoPath, head, branch, base, refusal
     `test "$(git rev-parse --verify --quiet ${quote(branchRef)})" = ${quote(head)}`,
     `test -n "$(git rev-list --reverse ${quote(`${base}..HEAD`)})"`,
     `test "$(git rev-list --reverse ${quote(`${base}..HEAD`)})" = "$(git rev-list --reverse ${quote(`${base}..${head}`)})"`,
-  ]
+    // 写入路径在磁盘上的占用：被忽略且存在 → 拒绝；检查本身失败 → 拒绝。
+    ignoredPathCheck(writePaths),
+  ].filter(Boolean)
   const accept = `printf ${quote(todoText)} > ${quote(todoPath)}`
   // 拒绝标记里带上编辑器当时看到的 HEAD：执行后用它确认 Git 一行都没改。
   const refuse = `printf '%s %s' ${quote(REFUSAL_MARKER)} "$(git rev-parse --verify --quiet HEAD)" > ${quote(refusalPath)}; exit 1`
   // 条件链写在一行 `if` 里：`&&` 换行会被 Git 附加的路径打断。
   return `if ${checks.join(' && ')}; then ${accept}; else ${refuse}; fi #`
+}
+
+/**
+ * 生成「保护路径在磁盘上仍未被占用」的 shell 断言。
+ *
+ * `git check-ignore --stdin` 退出 0 表示有被忽略的匹配、1 表示没有匹配、其他是真实失败。
+ * 这里用 `-q` 的单个路径形式逐条判断：0（被忽略）或 >=2（检查失败）都拒绝，只有 1
+ * 才继续。路径以字面量传入（`--` 之后），因此空格、中文与 `~` 都不会被特殊解释。
+ *
+ * 路径数量在预览阶段已经受 MAX_AFFECTED_PATHS 限制，命令长度可控。
+ *
+ * @param {string[]} paths
+ * @returns {string} 空字符串表示没有需要检查的路径
+ */
+function ignoredPathCheck(paths) {
+  const list = Array.isArray(paths) ? paths.filter((entry) => typeof entry === 'string' && entry) : []
+  if (!list.length) return ''
+  // 每条用 `{ …; …; }` 分组：分组内部的 `;` 不会提前结束 `if` 的条件列表，
+  // 整串因此仍是同一个 `&&` 链。
+  const checks = list.map((entry) => `{ git check-ignore -q -- ${shellSingleQuote(entry)}; test $? -eq 1; }`)
+  return checks.join(' && ')
 }
 
 /**
@@ -602,16 +638,19 @@ class InteractiveRebaseService extends CommitSafetyService {
         const conflictPath = field.slice(tab + 1)
         if (conflictPath) collected.add(conflictPath)
       }
-      // file/directory 冲突会生成无法预测的替代路径（`foo~<提交>`）；模拟给不出准确
-      // 名字时不猜，直接拒绝，并把冲突路径写进原因。
+      // 任何会在冲突中生成替代路径的冲突都必须拒绝：模拟给出的替代名与真实 rebase
+      // 不一定相同（实测 `foo~<tree-id>` 对 `foo~HEAD`），而这个替代名可能正好落在
+      // 一个被忽略的本地文件上。file/directory 冲突之外，`distinct types`（同一路径
+      // 一侧普通文件、一侧符号链接）同样会把其中一侧改名保存。
       const conflictMessage = String(merge.stdout ?? '')
-      if (conflictMessage.includes('CONFLICT (file/directory)')) {
+      const unpredictable = ALTERNATIVE_PATH_CONFLICTS.filter((marker) => conflictMessage.includes(marker))
+      if (unpredictable.length) {
         const conflicting = [...collected].filter((entry) => conflictMessage.includes(`${entry}/`) || conflictMessage.includes(` ${entry}\t`))
         const named = conflicting.length ? `（${conflicting.slice(0, 5).join('、')}）` : ''
         return {
           ok: false,
           paths: [],
-          reason: `变基会在文件与目录冲突中生成替代路径${named}；无法可靠预测所有实际写入路径。为保护现有内容，已阻止执行。请先处理冲突或改用命令行完成这次变基。`,
+          reason: `变基会在${unpredictable.length === 1 ? '文件与目录冲突' : '冲突'}中生成替代路径${named}；无法可靠预测所有实际写入路径。为保护现有内容，已阻止执行。请先处理冲突或改用命令行完成这次变基。`,
         }
       }
       const diff = await this.commands.runCapturingOutput({
@@ -791,6 +830,7 @@ class InteractiveRebaseService extends CommitSafetyService {
           branch: state.branch,
           base,
           refusalPath,
+          writePaths: paths.paths,
         }),
       },
       todo,
@@ -1289,6 +1329,8 @@ module.exports = {
   classifyRebaseOutcome,
   operationBlockReason,
   fileDirectoryCollision,
+  ignoredPathCheck,
+  ALTERNATIVE_PATH_CONFLICTS,
   REBASE_INTENT,
   PREVIEW_EXPIRED,
   REFUSED_REASON,
