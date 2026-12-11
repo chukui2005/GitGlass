@@ -35,6 +35,9 @@ const REFUSAL_MARKER = 'gitglass-rebase-refused'
 const REFUSED_REASON = 'Git 开始改写前发现分支或提交清单已经变化，已放弃这次变基；仓库未改动。请重新预览。'
 const REFUSED_FILES_REASON = 'Git 开始改写前发现写入路径上出现了被忽略的本地文件或符号链接，已放弃这次变基；仓库未改动。请先备份或移除它们后重新预览。'
 const REFUSED_CHECK_REASON = 'Git 开始改写前无法可靠检查写入路径上的本地内容，已放弃这次变基；仓库未改动。请刷新后重新预览。'
+// 路径清单的结束标记。最后一行是 `<sentinel> <行数>`：截断会丢掉它，或让它与行数
+// 对不上，两种情况都按检查失败拒绝。
+const MANIFEST_SENTINEL = '# gitglass-manifest-end'
 
 /**
  * 按编辑器给出的类别选择原因。
@@ -200,12 +203,33 @@ function rebaseGuardScript() {
     '[ -n "$(git rev-list --reverse "$base..HEAD")" ] || refuse branch',
     '[ "$(git rev-list --reverse "$base..HEAD")" = "$(git rev-list --reverse "$base..$head")" ] || refuse branch',
     '',
-    '# 2) 逐个路径检查磁盘占用：上级路径、悬空链接与已存在的内容。',
+    '# 2) 先完整读入清单。`while ... done < 缺失文件` 会安静地一次都不循环，因此不能',
+    '#    直接重定向：先 cat 到副本，读失败（缺失、不可读、权限）就是检查失败。',
+    'copy="$manifest.copy"',
+    'cat "$manifest" > "$copy" 2>/dev/null || refuse check',
+    '[ -r "$copy" ] || refuse check',
+    '',
+    '# 3) 清单完整性：最后一行必须是主进程写入的结束标记，且与前面的行数一致。',
+    '#    截断会丢掉这一行或让它与行数对不上，两种情况都拒绝。',
+    'count=0',
+    'last=',
+    'while IFS= read -r line; do',
+    '  count=$((count + 1))',
+    '  last=$line',
+    'done < "$copy"',
+    '[ "$count" -ge 1 ] || refuse check',
+    'total=$((count - 1))',
+    `[ "$last" = "${MANIFEST_SENTINEL} $total" ] || refuse check`,
+    '',
+    '# 4) 逐个路径检查磁盘占用：上级路径、悬空链接与已存在的内容。',
     'existing="$manifest.existing"',
     'dirs="$manifest.dirs"',
-    ': > "$existing"',
-    ': > "$dirs"',
+    // 创建中间文件也可能失败（目录被占、无权限、磁盘满）。写失败时 shell 会直接终止
+    // 当前 shell，因此放在子 shell 里试写一次，失败才能走到拒绝分支。
+    '( : > "$existing" ) 2>/dev/null || refuse check',
+    '( : > "$dirs" ) 2>/dev/null || refuse check',
     'while IFS= read -r path; do',
+    '  [ "$path" = "$last" ] && continue',
     '  [ -n "$path" ] || continue',
     '  parent=$path',
     '  while :; do',
@@ -218,32 +242,38 @@ function rebaseGuardScript() {
     '    if [ -e "$parent" ] && [ ! -d "$parent" ]; then refuse check; fi',
     '  done',
     '  if [ -e "$path" ] || [ -L "$path" ]; then',
-    '    printf \'%s\\n\' "$path" >> "$existing"',
-    '    if [ -d "$path" ] && [ ! -L "$path" ]; then printf \'%s\\n\' "$path" >> "$dirs"; fi',
+    '    printf \'%s\\n\' "$path" >> "$existing" 2>/dev/null || refuse check',
+    '    if [ -d "$path" ] && [ ! -L "$path" ]; then printf \'%s\\n\' "$path" >> "$dirs" 2>/dev/null || refuse check; fi',
     '  fi',
     // `IFS=` 必须显式设为空：只写 `IFS= read` 只对该次读取生效，写成 `IFS=; read` 会
     // 让后续读取重新按空白分词，含空格的路径就会被拆开。
-    'done < "$manifest"',    '',
-    '# 3) 已存在且被忽略 → 文件保护。一次批量查询覆盖全部候选。',
+    'done < "$copy"',
+    '',
+    '# 5) 已存在且被忽略 → 文件保护。一次批量查询覆盖全部候选。',
+    '#    重定向前先用子 shell 打开一次：shell 打不开输入文件也会返回 1，与 Git 的',
+    '#    「没有匹配」无法区分，因此这一步必须先失败。',
     'if [ -s "$existing" ]; then',
+    '  ( exec 8< "$existing" ) 2>/dev/null || refuse check',
     '  git check-ignore --stdin -q < "$existing"',
     '  rc=$?',
     '  [ "$rc" -eq 0 ] && refuse files',
     '  [ "$rc" -eq 1 ] || refuse check',
     'fi',
     '',
-    '# 4) 目标路径是目录时，目录内被忽略的内容同样会被删除。',
+    '# 6) 目标路径是目录时，目录内被忽略的内容同样会被删除。',
     'if [ -s "$dirs" ]; then',
-    '  count=$(wc -l < "$dirs")',
+    '  ( exec 7< "$dirs" ) 2>/dev/null || refuse check',
+    '  count=$(wc -l < "$dirs") || refuse check',
+    '  [ -n "$count" ] || refuse check',
     '  [ "$count" -le 200 ] || refuse check',
     '  set --',
     '  while IFS= read -r dir; do set -- "$@" "$dir"; done < "$dirs"',
-    '  git ls-files --others --ignored --exclude-standard -z -- "$@" > "$manifest.inside"',
-    '  [ $? -eq 0 ] || refuse check',
-    '  [ -s "$manifest.inside" ] && refuse files',
+    '  inside="$manifest.inside"',
+    '  git ls-files --others --ignored --exclude-standard -z -- "$@" > "$inside" || refuse check',
+    '  [ -s "$inside" ] && refuse files',
     'fi',
     '',
-    '# 5) 全部通过：写入计划。',
+    '# 7) 全部通过：写入计划。',
     'cat "$todo_file" > "$todo_path" || refuse check',
     'exit 0',
     '',
@@ -963,7 +993,8 @@ class InteractiveRebaseService extends CommitSafetyService {
    * 把执行时重新计算的写入路径写进清单，供序列编辑器批量检查。
    *
    * 清单按行分隔：`isRepositoryRelativePath` 已在路径计算阶段排除了含控制字符的路径，
-   * 因此单个路径里不会出现换行。
+   * 因此单个路径里不会出现换行。最后一行是结束标记 `<sentinel> <行数>`：编辑器据此
+   * 判断清单是否被完整读到（截断、写了一半、被别的进程改过都会被识别）。
    *
    * @param {{ manifest: string }} guard
    * @param {string[]} paths
@@ -975,8 +1006,9 @@ class InteractiveRebaseService extends CommitSafetyService {
     if (unsafe !== undefined) {
       return { ok: false, reason: '写入路径清单包含无法安全传递的路径，已阻止执行。请刷新后重新预览。' }
     }
+    const body = list.length ? `${list.join('\n')}\n` : ''
     try {
-      fs.writeFileSync(guard.manifest, list.length ? `${list.join('\n')}\n` : '', 'utf8')
+      fs.writeFileSync(guard.manifest, `${body}${MANIFEST_SENTINEL} ${list.length}\n`, 'utf8')
     } catch {
       return { ok: false, reason: '无法准备变基前的路径清单，请检查临时目录权限后重试。' }
     }
@@ -986,7 +1018,17 @@ class InteractiveRebaseService extends CommitSafetyService {
   /** 清掉这次预览留下的临时文件；删不掉也不影响结论。 */
   clearGuardFiles(guard) {
     if (!guard || typeof guard !== 'object') return
-    for (const file of [guard.script, guard.manifest, guard.todo, guard.refusal, `${guard.manifest}.existing`, `${guard.manifest}.dirs`, `${guard.manifest}.inside`]) {
+    const files = [
+      guard.script,
+      guard.manifest,
+      guard.todo,
+      guard.refusal,
+      `${guard.manifest}.copy`,
+      `${guard.manifest}.existing`,
+      `${guard.manifest}.dirs`,
+      `${guard.manifest}.inside`,
+    ]
+    for (const file of files) {
       if (typeof file !== 'string' || !file) continue
       try {
         fs.rmSync(file, { force: true })
@@ -1488,6 +1530,7 @@ module.exports = {
   fileDirectoryCollision,
   rebaseGuardScript,
   refusedReason,
+  MANIFEST_SENTINEL,
   ALTERNATIVE_PATH_CONFLICTS,
   REBASE_INTENT,
   PREVIEW_EXPIRED,
