@@ -5,6 +5,7 @@ import {
   rebaseNotice,
 } from '../../src/user-notices.js'
 import { setActiveLanguage, translate } from '../../src/i18n.js'
+import rebaseService from '../../electron/interactive-rebase-service.cjs'
 
 // 变基的反馈与「仓库正在进行变基」的常驻横幅：两者都只在终端恢复，因此必须说清
 // 真实命令；Git 的原始 stderr 不能透传到通知里。
@@ -76,6 +77,9 @@ describe('rebase notices', () => {
       expect(translate('en-US', '已按计划改写 1 个提交。')).toBe('Rewrote 1 commit as planned.')
       expect(translate('en-US', operationInProgressNotice('rebase').text)).toContain('git rebase --continue')
       expect(translate('en-US', rebaseNotice({ outcome: 'conflict' }).text)).toContain('git rebase --abort')
+      const refusal = (reason) => translate('en-US', rebaseNotice({ outcome: 'refused', reason }).text)
+      expect(refusal(rebaseService.REFUSED_CHECK_REASON)).toContain('could not check the local files')
+      expect(refusal(rebaseService.REFUSED_FILES_REASON)).toContain('ignored files or symbolic links')
     } finally {
       setActiveLanguage('zh-CN')
     }

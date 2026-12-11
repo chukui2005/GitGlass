@@ -37,7 +37,7 @@ const REFUSED_FILES_REASON = 'Git 开始改写前发现写入路径上出现了�
 const REFUSED_CHECK_REASON = 'Git 开始改写前无法可靠检查写入路径上的本地内容，已放弃这次变基；仓库未改动。请刷新后重新预览。'
 // 路径清单的结束标记。最后一行是 `<sentinel> <行数>`：截断会丢掉它，或让它与行数
 // 对不上，两种情况都按检查失败拒绝。
-const MANIFEST_SENTINEL = '# gitglass-manifest-end'
+const MANIFEST_SENTINEL = '/gitglass-manifest-end'
 
 /**
  * 按编辑器给出的类别选择原因。
@@ -151,15 +151,18 @@ function shellSingleQuote(value) {
  * 目录冲突中会生成 `foo~HEAD` 这类替代路径，名字取决于当时的合并状态。这里不做预测，
  * 调用方据此在写入前拒绝。
  *
- * 排序后只需比较相邻两项：`P/...` 一定紧跟在 `P` 之后（`/` 小于任何文件名字符）。
+ * 用完整路径集合查找上级目录，例如 `foo.txt` 不能掩盖 `foo` 与 `foo/bar` 的冲突。
  *
  * @param {string[] | Set<string>} paths
  * @returns {string} 冲突的路径，没有冲突时返回空字符串
  */
 function fileDirectoryCollision(paths) {
-  const sorted = [...new Set(paths)].sort()
-  for (let index = 0; index < sorted.length - 1; index += 1) {
-    if (sorted[index + 1].startsWith(`${sorted[index]}/`)) return sorted[index]
+  const entries = new Set(paths)
+  for (const entry of entries) {
+    for (let slash = entry.lastIndexOf('/'); slash > 0; slash = entry.lastIndexOf('/', slash - 1)) {
+      const parent = entry.slice(0, slash)
+      if (entries.has(parent)) return parent
+    }
   }
   return ''
 }
@@ -203,34 +206,21 @@ function rebaseGuardScript() {
     '[ -n "$(git rev-list --reverse "$base..HEAD")" ] || refuse branch',
     '[ "$(git rev-list --reverse "$base..HEAD")" = "$(git rev-list --reverse "$base..$head")" ] || refuse branch',
     '',
-    '# 2) 先完整读入清单。`while ... done < 缺失文件` 会安静地一次都不循环，因此不能',
-    '#    直接重定向：先 cat 到副本，读失败（缺失、不可读、权限）就是检查失败。',
-    'copy="$manifest.copy"',
-    'cat "$manifest" > "$copy" 2>/dev/null || refuse check',
-    '[ -r "$copy" ] || refuse check',
-    '',
-    '# 3) 清单完整性：最后一行必须是主进程写入的结束标记，且与前面的行数一致。',
-    '#    截断会丢掉这一行或让它与行数对不上，两种情况都拒绝。',
-    'count=0',
-    'last=',
-    'while IFS= read -r line; do',
-    '  count=$((count + 1))',
-    '  last=$line',
-    'done < "$copy"',
-    '[ "$count" -ge 1 ] || refuse check',
-    'total=$((count - 1))',
-    `[ "$last" = "${MANIFEST_SENTINEL} $total" ] || refuse check`,
-    '',
-    '# 4) 逐个路径检查磁盘占用：上级路径、悬空链接与已存在的内容。',
+    '# 2) 从同一次打开读取并检查路径，直到读到带正确行数的结束标记。',
     'existing="$manifest.existing"',
     'dirs="$manifest.dirs"',
     // 创建中间文件也可能失败（目录被占、无权限、磁盘满）。写失败时 shell 会直接终止
     // 当前 shell，因此放在子 shell 里试写一次，失败才能走到拒绝分支。
     '( : > "$existing" ) 2>/dev/null || refuse check',
     '( : > "$dirs" ) 2>/dev/null || refuse check',
+    'directory_count=0',
+    'count=0',
+    'complete=0',
     'while IFS= read -r path; do',
-    '  [ "$path" = "$last" ] && continue',
-    '  [ -n "$path" ] || continue',
+    '  [ "$complete" -eq 0 ] || refuse check',
+    `  if [ "$path" = "${MANIFEST_SENTINEL} $count" ]; then complete=1; continue; fi`,
+    '  case "$path" in ""|/*) refuse check ;; esac',
+    '  count=$((count + 1))',
     '  parent=$path',
     '  while :; do',
     '    case $parent in',
@@ -243,37 +233,41 @@ function rebaseGuardScript() {
     '  done',
     '  if [ -e "$path" ] || [ -L "$path" ]; then',
     '    printf \'%s\\n\' "$path" >> "$existing" 2>/dev/null || refuse check',
-    '    if [ -d "$path" ] && [ ! -L "$path" ]; then printf \'%s\\n\' "$path" >> "$dirs" 2>/dev/null || refuse check; fi',
+    '    if [ -d "$path" ] && [ ! -L "$path" ]; then',
+    '      directory_count=$((directory_count + 1))',
+    '      [ "$directory_count" -le 200 ] || refuse check',
+    '      printf \'%s\\n\' "$path" >> "$dirs" 2>/dev/null || refuse check',
+    '    fi',
     '  fi',
     // `IFS=` 必须显式设为空：只写 `IFS= read` 只对该次读取生效，写成 `IFS=; read` 会
     // 让后续读取重新按空白分词，含空格的路径就会被拆开。
-    'done < "$copy"',
+    'done < "$manifest" || refuse check',
+    '[ "$complete" -eq 1 ] && [ -z "$path" ] || refuse check',
     '',
-    '# 5) 已存在且被忽略 → 文件保护。一次批量查询覆盖全部候选。',
-    '#    重定向前先用子 shell 打开一次：shell 打不开输入文件也会返回 1，与 Git 的',
-    '#    「没有匹配」无法区分，因此这一步必须先失败。',
-    'if [ -s "$existing" ]; then',
-    '  ( exec 8< "$existing" ) 2>/dev/null || refuse check',
-    '  git check-ignore --stdin -q < "$existing"',
-    '  rc=$?',
-    '  [ "$rc" -eq 0 ] && refuse files',
-    '  [ "$rc" -eq 1 ] || refuse check',
-    'fi',
+    '# 3) 只打开候选输入一次。函数返回码区分 Git 查询结果与 shell 打开失败。',
+    'check_ignored() {',
+    '  git check-ignore --stdin -q',
+    '  case $? in 0) return 2 ;; 1) return 0 ;; *) return 1 ;; esac',
+    '}',
+    'check_ignored < "$existing"',
+    'rc=$?',
+    '[ "$rc" -eq 2 ] && refuse files',
+    '[ "$rc" -eq 0 ] || refuse check',
     '',
-    '# 6) 目标路径是目录时，目录内被忽略的内容同样会被删除。',
-    'if [ -s "$dirs" ]; then',
-    '  ( exec 7< "$dirs" ) 2>/dev/null || refuse check',
-    '  count=$(wc -l < "$dirs") || refuse check',
-    '  [ -n "$count" ] || refuse check',
-    '  [ "$count" -le 200 ] || refuse check',
+    '# 4) 检查目录内被忽略的内容，并核对目录清单是否完整。',
+    'check_directories() {',
     '  set --',
-    '  while IFS= read -r dir; do set -- "$@" "$dir"; done < "$dirs"',
+    '  while IFS= read -r dir; do set -- "$@" "$dir"; done',
+    '  [ "$#" -eq "$directory_count" ] && [ -z "$dir" ] || return 1',
+    '  git --literal-pathspecs ls-files --others --ignored --exclude-standard -z -- "$@"',
+    '}',
+    'if [ "$directory_count" -gt 0 ]; then',
     '  inside="$manifest.inside"',
-    '  git ls-files --others --ignored --exclude-standard -z -- "$@" > "$inside" || refuse check',
+    '  check_directories < "$dirs" > "$inside" || refuse check',
     '  [ -s "$inside" ] && refuse files',
     'fi',
     '',
-    '# 7) 全部通过：写入计划。',
+    '# 5) 全部通过：写入计划。',
     'cat "$todo_file" > "$todo_path" || refuse check',
     'exit 0',
     '',
@@ -994,7 +988,7 @@ class InteractiveRebaseService extends CommitSafetyService {
    *
    * 清单按行分隔：`isRepositoryRelativePath` 已在路径计算阶段排除了含控制字符的路径，
    * 因此单个路径里不会出现换行。最后一行是结束标记 `<sentinel> <行数>`：编辑器据此
-   * 判断清单是否被完整读到（截断、写了一半、被别的进程改过都会被识别）。
+   * 判断清单是否被完整读到（例如截断或部分写入）。标记以 `/` 开头，与相对路径区分。
    *
    * @param {{ manifest: string }} guard
    * @param {string[]} paths
@@ -1023,7 +1017,6 @@ class InteractiveRebaseService extends CommitSafetyService {
       guard.manifest,
       guard.todo,
       guard.refusal,
-      `${guard.manifest}.copy`,
       `${guard.manifest}.existing`,
       `${guard.manifest}.dirs`,
       `${guard.manifest}.inside`,

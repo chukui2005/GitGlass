@@ -1329,6 +1329,7 @@ describe('interactive rebase hook-created ignored files (real Git)', () => {
     expect(fs.existsSync(logPath)).toBe(true)
     expect(read(work, 'a.txt')).toBe('one\n')
   })
+
 })
 
 // ---------------------------------------------------------------------------
@@ -1802,15 +1803,16 @@ describe('interactive rebase editor input failures (real Git)', () => {
     expect(shell.ok).toBe(false)
     expect(shell.exitCode).toBe(1)
 
-    // 因此在编辑器里，候选文件写不进/打不开必须走检查失败分支，而不是「没有匹配」。
+    // 删除已成功生成的候选文件，直接触发查询的输入重定向失败。
     const { work, base, head, order } = await setupHookScenario()
     const { rebase, commands } = serviceFor(work)
     const prepared = await rebase.prepareRebase({ base, order })
     expect(prepared.ok, prepared.reason).toBe(true)
-    const preview = rebase.repository.previews.get(prepared.plan.operationId)
-    const restore = sabotageBeforeSpawn(rebase, () => {
-      fs.mkdirSync(`${preview.guard.manifest}.existing`, { recursive: true })
-    })
+    const originalScript = rebaseGuardScript()
+    const query = /^( *)(?:git check-ignore --stdin -q|check_ignored) < "\$existing"$/m
+    const sabotagedScript = originalScript.replace(query, '$1rm -f "$existing"\n$&')
+    expect(sabotagedScript).not.toBe(originalScript)
+    const restore = sabotageBeforeSpawn(rebase, () => {}, sabotagedScript)
     const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
     restore()
     await assertRefusedAndIntact(work, head, executed, commands)
