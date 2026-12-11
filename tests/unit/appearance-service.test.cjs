@@ -162,6 +162,33 @@ describe('appearance service with an unreadable preferences file', () => {
       reason: '外观设置来自旧的默认值，未保存。请重新打开设置后再修改。',
     })
   })
+
+  it('republishes the real theme after a successful re-read so the title bar follows', () => {
+    // 启动时读不到配置：窗口按默认浅色绘制（launch 路径用的是 effectiveTheme）。
+    const store = unreadableStore()
+    const onChange = vi.fn()
+    const service = new AppearanceService({ store, nativeTheme: fakeNativeTheme(false), onChange })
+    expect(service.appliedTheme).toBe('light')
+
+    // 解锁后 read() 读到深色：必须走 publish，让主进程重新应用原生外观。
+    const read = service.read()
+    expect(read).toMatchObject({ ok: true, appearance: { theme: 'dark', accent: 'teal' }, effectiveTheme: 'dark' })
+    expect(onChange).toHaveBeenCalledWith({
+      appearance: { theme: 'dark', accent: 'teal' },
+      effectiveTheme: 'dark',
+      systemTheme: 'light',
+    })
+    expect(service.appliedTheme).toBe('dark')
+  })
+
+  it('does not republish when the re-read theme is the one already painted', () => {
+    const store = unreadableStore({ theme: 'light', accent: 'violet' })
+    const onChange = vi.fn()
+    const service = new AppearanceService({ store, nativeTheme: fakeNativeTheme(false), onChange })
+    expect(service.read()).toMatchObject({ ok: true, appearance: { theme: 'light', accent: 'violet' } })
+    // 主题没变（仍是浅色）：不需要重绘标题栏。
+    expect(onChange).not.toHaveBeenCalled()
+  })
 })
 
 describe('title bar overlay follows the effective theme', () => {

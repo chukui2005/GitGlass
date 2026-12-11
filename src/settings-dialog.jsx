@@ -24,6 +24,8 @@ import { t } from "./i18n.js";
 /**
  * @param {object} props
  * @param {{ locale: string }} props.language
+ * @param {boolean} props.languageReady
+ * @param {() => void} props.onLanguageRetry
  * @param {{ theme: string, accent: string }} props.appearance
  * @param {boolean} props.appearanceReady
  * @param {() => void} props.onAppearanceRetry
@@ -39,6 +41,8 @@ import { t } from "./i18n.js";
  * @param {Record<string, { available: boolean, reason: string }> | null} props.editorAvailability
  * @param {boolean} props.editorSaving
  * @param {boolean} props.editorChoosing
+ * @param {boolean} props.editorReady
+ * @param {() => void} props.onEditorRetry
  * @param {string} props.editorError
  * @param {(kind: string) => void} props.onEditorKind
  * @param {() => void} props.onChooseEditorProgram
@@ -54,6 +58,8 @@ import { t } from "./i18n.js";
  */
 export function SettingsDialog({
   language,
+  languageReady = true,
+  onLanguageRetry,
   appearance,
   appearanceReady = true,
   onAppearanceRetry,
@@ -69,6 +75,8 @@ export function SettingsDialog({
   editorAvailability,
   editorSaving,
   editorChoosing,
+  editorReady = true,
+  onEditorRetry,
   editorError,
   onEditorKind,
   onChooseEditorProgram,
@@ -148,7 +156,7 @@ export function SettingsDialog({
                     name="settings-language"
                     value={option.value}
                     checked={language.locale === option.value}
-                    disabled={languageSaving}
+                    disabled={languageSaving || !languageReady}
                     onChange={() => onLanguageChange({ locale: option.value })}
                   />
                   <span>{option.value === "system" ? t("跟随系统") : option.label}</span>
@@ -156,15 +164,32 @@ export function SettingsDialog({
               ))}
             </div>
           </div>
+          {!languageReady && (
+            <p className="settings-hint" role="status">
+              {t("偏好配置暂时无法读取，语言设置已锁定；恢复可读后重新读取再修改。")}
+            </p>
+          )}
           <div className="settings-group-actions">
             <button
               type="button"
               className="secondary-action"
               onClick={onLanguageReset}
-              disabled={languageSaving || isDefaultLanguage(language)}
+              disabled={languageSaving || !languageReady || isDefaultLanguage(language)}
             >
               {t("恢复语言默认")}
             </button>
+            {!languageReady && (
+              <button
+                type="button"
+                className="secondary-action"
+                aria-label={t("重新读取语言设置")}
+                title={t("重新读取语言设置")}
+                onClick={onLanguageRetry}
+                disabled={languageSaving}
+              >
+                {t("重新读取偏好")}
+              </button>
+            )}
           </div>
         </fieldset>
         <fieldset className="settings-group" aria-busy={saving}>
@@ -337,7 +362,7 @@ export function SettingsDialog({
                     name="editor-kind"
                     value={option.value}
                     checked={editor.kind === option.value}
-                    disabled={busy}
+                    disabled={busy || !editorReady}
                     onChange={() => onEditorKind(option.value)}
                   />
                   <span>{t(option.label)}</span>
@@ -354,7 +379,7 @@ export function SettingsDialog({
                   type="button"
                   className="secondary-action"
                   onClick={onChooseEditorProgram}
-                  disabled={busy}
+                  disabled={busy || !editorReady}
                 >
                   {editorChoosing ? t("选择中…") : t("选择程序…")}
                 </button>
@@ -365,15 +390,32 @@ export function SettingsDialog({
           <p className="settings-hint">
             {t("系统默认与手选程序仅打开文件。")}
           </p>
+          {!editorReady && (
+            <p className="settings-hint" role="status">
+              {t("偏好配置暂时无法读取，编辑器设置已锁定；恢复可读后重新读取再修改。")}
+            </p>
+          )}
           <div className="settings-group-actions">
             <button
               type="button"
               className="secondary-action"
               onClick={onResetEditor}
-              disabled={busy || isDefaultEditor(editor)}
+              disabled={busy || !editorReady || isDefaultEditor(editor)}
             >
               {t("恢复编辑器默认")}
             </button>
+            {!editorReady && (
+              <button
+                type="button"
+                className="secondary-action"
+                aria-label={t("重新读取编辑器设置")}
+                title={t("重新读取编辑器设置")}
+                onClick={onEditorRetry}
+                disabled={busy}
+              >
+                {t("重新读取偏好")}
+              </button>
+            )}
           </div>
         </fieldset>
         {activeError && (

@@ -2389,6 +2389,8 @@ export function App() {
       {settingsOpen && (
         <SettingsDialog
           language={language.language}
+          languageReady={language.ready}
+          onLanguageRetry={language.reload}
           appearance={appearance.appearance}
           appearanceReady={appearance.ready}
           onAppearanceRetry={appearance.reload}
@@ -2404,6 +2406,8 @@ export function App() {
           editorAvailability={editor.availability}
           editorSaving={editor.saving}
           editorChoosing={editor.choosing}
+          editorReady={editor.ready}
+          onEditorRetry={editor.reload}
           editorError={editor.error}
           onEditorKind={editor.changeKind}
           onChooseEditorProgram={editor.chooseProgram}

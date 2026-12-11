@@ -67,7 +67,24 @@ class AppearanceService {
     this.nativeTheme = nativeTheme
     this.onChange = onChange
     this.listening = false
+    // The theme currently painted on the native window and title bar. The launch
+    // path applies `effectiveTheme()` right after construction, so seeding it
+    // here keeps `read()` from repainting when nothing changed.
+    this.appliedTheme = this.effectiveTheme()
     this.handleNativeThemeUpdated = this.handleNativeThemeUpdated.bind(this)
+  }
+
+  /**
+   * Publish a snapshot: repaint the native surface and tell the renderer. Used
+   * by writes, by native theme updates and by a successful re-read, so a title
+   * bar that was painted from the defaults is corrected as soon as the real
+   * theme is known.
+   *
+   * @param {AppearanceSnapshot} snapshot
+   */
+  publish(snapshot) {
+    this.appliedTheme = snapshot.effectiveTheme
+    this.onChange(snapshot)
   }
 
   /** @returns {EffectiveTheme} */
@@ -111,7 +128,12 @@ class AppearanceService {
     }
     // The real group is in memory now: this group may be written again.
     if (typeof this.store.confirmGroup === 'function') this.store.confirmGroup('appearance')
-    return { ok: true, ...this.snapshot() }
+    const snapshot = this.snapshot()
+    // A window launched while the file was unreadable was painted with the
+    // default theme. Now that the real theme is known, repaint the native
+    // surface and the Windows title bar through the same path a write uses.
+    if (snapshot.effectiveTheme !== this.appliedTheme) this.publish(snapshot)
+    return { ok: true, ...snapshot }
   }
 
   start() {
@@ -130,7 +152,7 @@ class AppearanceService {
     // An explicit theme wins over the system preference: only `system` mode
     // needs to notify the renderer and repaint the window overlay.
     if (this.store.value.appearance.theme !== 'system') return
-    this.onChange(this.snapshot())
+    this.publish(this.snapshot())
   }
 
   /**
@@ -161,7 +183,7 @@ class AppearanceService {
       return { ok: false, reason: '无法保存外观设置，请检查用户数据目录的写入权限后重试。' }
     }
     const snapshot = this.snapshot()
-    this.onChange(snapshot)
+    this.publish(snapshot)
     return { ok: true, ...snapshot }
   }
 }

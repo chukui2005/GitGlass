@@ -12,9 +12,14 @@ const INITIAL_STATE = {
   effectiveLanguage: "zh-CN",
   systemLanguage: "zh-CN",
   ready: false,
+  // 文件存在但暂时读不到：界面按默认语言显示，但保存会被主进程拒绝，
+  // 必须先重新读取真实值才能修改。
+  readFailed: false,
   saving: false,
   error: "",
 };
+
+const READ_FAILED_MESSAGE = "无法读取语言设置，将使用简体中文。";
 
 function snapshotFrom(value) {
   const language = languageOr(value?.language);
@@ -34,6 +39,9 @@ function snapshotFrom(value) {
  * to the last saved locale when the write fails. Drafts, the selected diff,
  * repository state and raw Git output live in other state and are untouched.
  *
+ * A temporarily unreadable preferences file keeps `ready` false: the default
+ * locale is only a stand-in, so the settings surface must not write it back.
+ *
  * @param {any} gitglass preload bridge (tests inject a fake one)
  */
 export function useLanguage(gitglass) {
@@ -41,12 +49,38 @@ export function useLanguage(gitglass) {
   const savedRef = useRef(snapshotFrom(INITIAL_STATE));
   const requestRef = useRef(0);
   const savingRef = useRef(false);
+  // 回调里要读到最新的就绪状态：`update` 只在 gitglass 变化时重建。
+  const readyRef = useRef(false);
+
+  /**
+   * One read from the main process, without touching state, so the mount
+   * effect, the retry button and the settings dialog all agree on the outcome.
+   */
+  const readFromBridge = useCallback(async () => {
+    const read = typeof gitglass?.getLanguage === "function"
+      ? gitglass.getLanguage.bind(gitglass)
+      : null;
+    // Older test probes may not expose the language bridge yet. Degrade to
+    // Simplified Chinese instead of crashing the workbench.
+    if (!read) return { ok: true, ...snapshotFrom(undefined) };
+    try {
+      const value = await read();
+      if (value?.ok && isLanguage(value?.language)) {
+        return { ok: true, ...snapshotFrom(value) };
+      }
+      return {
+        ok: false,
+        reason: typeof value?.reason === "string" && value.reason ? value.reason : READ_FAILED_MESSAGE,
+        ...snapshotFrom(value),
+      };
+    } catch {
+      return { ok: false, reason: READ_FAILED_MESSAGE };
+    }
+  }, [gitglass]);
 
   useEffect(() => {
     let disposed = false;
     let receivedPush = false;
-    // Older test probes may not expose the language bridge yet. Degrade to
-    // Simplified Chinese instead of crashing the workbench.
     const subscribe = typeof gitglass?.onLanguageChanged === "function"
       ? gitglass.onLanguageChanged.bind(gitglass)
       : null;
@@ -58,36 +92,38 @@ export function useLanguage(gitglass) {
           // While a local write is pending, its invoke response is authoritative.
           if (savingRef.current) return;
           savedRef.current = snapshot;
-          setState({ ...snapshot, ready: true, saving: false, error: "" });
+          readyRef.current = true;
+          setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
         })
       : () => {};
-    const read = typeof gitglass?.getLanguage === "function"
-      ? gitglass.getLanguage.bind(gitglass)
-      : null;
-    if (!read) {
-      setState((current) => ({ ...current, ready: true }));
-    } else {
-      const readRequest = requestRef.current;
-      Promise.resolve(read()).then((value) => {
-        if (disposed || !value?.ok || receivedPush || savingRef.current || requestRef.current !== readRequest) return;
-        const snapshot = snapshotFrom(value);
-        savedRef.current = snapshot;
-        setState({ ...snapshot, ready: true, saving: false, error: "" });
-      }).catch(() => {
-        if (!disposed && !savingRef.current && requestRef.current === readRequest) {
-          setState((current) => ({
-            ...current,
-            ready: true,
-            error: "无法读取语言设置，将使用简体中文。",
-          }));
-        }
-      });
-    }
+    const readRequest = requestRef.current;
+    readFromBridge().then((result) => {
+      if (disposed || receivedPush || savingRef.current || requestRef.current !== readRequest) return;
+      if (!result.ok) {
+        // 读不到真实配置：按默认语言显示，但控件保持锁定，避免把默认值写回。
+        readyRef.current = false;
+        setState((current) => ({
+          ...current,
+          ready: false,
+          readFailed: true,
+          error: result.reason,
+        }));
+        return;
+      }
+      const snapshot = {
+        language: result.language,
+        effectiveLanguage: result.effectiveLanguage,
+        systemLanguage: result.systemLanguage,
+      };
+      savedRef.current = snapshot;
+      readyRef.current = true;
+      setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
+    });
     return () => {
       disposed = true;
       unsubscribe();
     };
-  }, [gitglass]);
+  }, [gitglass, readFromBridge]);
 
   // Set the module-level language before children render. This keeps pure
   // helpers (relative time, ledger labels, diff metadata) in step without
@@ -98,8 +134,35 @@ export function useLanguage(gitglass) {
     document.documentElement.dir = "ltr";
   }, [state.effectiveLanguage]);
 
+  /**
+   * Read the real language again after a failed first read. On success the
+   * interface switches to the saved locale and saving is allowed again.
+   */
+  const reload = useCallback(async () => {
+    if (savingRef.current) return { ok: false };
+    const request = ++requestRef.current;
+    const result = await readFromBridge();
+    if (request !== requestRef.current) return { ok: false };
+    if (!result.ok) {
+      readyRef.current = false;
+      setState((current) => ({ ...current, ready: false, readFailed: true, error: result.reason }));
+      return { ok: false };
+    }
+    const snapshot = {
+      language: result.language,
+      effectiveLanguage: result.effectiveLanguage,
+      systemLanguage: result.systemLanguage,
+    };
+    savedRef.current = snapshot;
+    readyRef.current = true;
+    setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
+    return { ok: true };
+  }, [readFromBridge]);
+
   const update = useCallback(async (next) => {
     if (!isLanguage(next) || savingRef.current) return { ok: false };
+    // 读不到真实语言时不能写：手里只有默认值，写回去会覆盖用户已保存的选择。
+    if (!readyRef.current) return { ok: false };
     if (typeof gitglass?.setLanguage !== "function") {
       setState((current) => ({
         ...current,
@@ -123,12 +186,29 @@ export function useLanguage(gitglass) {
       if (result?.ok && isLanguage(result.language)) {
         const snapshot = snapshotFrom(result);
         savedRef.current = snapshot;
-        setState({ ...snapshot, ready: true, saving: false, error: "" });
+        readyRef.current = true;
+        setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
         return { ok: true };
       }
+      // 保存被拒可能是原配置暂时读不到：重新读一次，保持/恢复锁定状态。
+      const resync = await readFromBridge();
+      if (request !== requestRef.current) return { ok: false };
+      if (!resync.ok) {
+        readyRef.current = false;
+        setState((current) => ({
+          ...current,
+          ready: false,
+          readFailed: true,
+          saving: false,
+          error: resync.reason,
+        }));
+        return { ok: false };
+      }
+      readyRef.current = true;
       setState({
         ...previous,
         ready: true,
+        readFailed: false,
         saving: false,
         error: result?.reason || "无法保存语言设置，请稍后重试。",
       });
@@ -146,7 +226,7 @@ export function useLanguage(gitglass) {
     } finally {
       if (request === requestRef.current) savingRef.current = false;
     }
-  }, [gitglass]);
+  }, [gitglass, readFromBridge]);
 
   const reset = useCallback(() => update(LANGUAGE_DEFAULTS), [update]);
   const t = useMemo(
@@ -159,10 +239,12 @@ export function useLanguage(gitglass) {
     effectiveLanguage: state.effectiveLanguage,
     systemLanguage: state.systemLanguage,
     ready: state.ready,
+    readFailed: state.readFailed,
     saving: state.saving,
     error: state.error,
     update,
     reset,
+    reload,
     t,
   };
 }
