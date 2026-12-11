@@ -393,7 +393,7 @@ The first interactive-rebase slice keeps one selected commit as the base and rew
 
 ## Application preferences, appearance and language boundary (0.6.12)
 
-The main process stores application preferences in `userData/preferences.json`. The `appearance` group has `theme` (`light`, `dark`, `system`) and `accent` (`blue`, `teal`, `violet`); the defaults are light and blue. The independent `language` group has one field, `locale` (`zh-CN`, `en-US`, `system`), and defaults to Simplified Chinese. The `editor` group (see the next section) is the third owned group. The store recovers each group independently, falls back to that group's default for a missing, damaged or oversized group, and preserves sibling groups (including groups written by newer builds) whenever any group is saved.
+The main process stores application preferences in `userData/preferences.json`. The `appearance` group has `theme` (`light`, `dark`, `system`) and `accent` (`blue`, `teal`, `violet`); the defaults are light and blue. The independent `language` group has one field, `locale` (`zh-CN`, `en-US`, `system`), and defaults to Simplified Chinese. The `editor` group (see the next section) is the third owned group. The store recovers each group independently, falls back to that group's default for missing or malformed fields, and preserves sibling groups (including groups written by newer builds) whenever any group is saved. If an existing file exceeds 64 KiB, the app displays defaults and refuses writes until it can read the file within the size limit.
 
 | Channel | Payload | Response |
 | --- | --- | --- |

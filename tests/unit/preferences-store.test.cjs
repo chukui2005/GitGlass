@@ -506,6 +506,29 @@ describe('preferences.json diff reading group', () => {
 })
 
 describe('preferences.json size limit', () => {
+  it('keeps an oversized legacy file intact when a setting is saved', () => {
+    const file = path.join(temporaryDirectory(), 'preferences.json')
+    const oldPreferences = {
+      appearance: { theme: 'dark', accent: 'teal' },
+      language: { locale: 'en-US' },
+      future: { padding: '界'.repeat(MAX_FILE_BYTES / 2) },
+    }
+    const before = Buffer.from(JSON.stringify(oldPreferences))
+    fs.writeFileSync(file, before)
+    const store = new PreferencesStore(file)
+    expect(store.value).toEqual(defaults())
+    expect(() => store.saveDiffReading({ fontSize: 16, wrap: true, tabSize: 4 })).toThrow()
+    expect(fs.readFileSync(file)).toEqual(before)
+    expect(fs.existsSync(`${file}.tmp`)).toBe(false)
+
+    const smallerPreferences = { ...oldPreferences, future: { padding: 'kept' } }
+    fs.writeFileSync(file, JSON.stringify(smallerPreferences))
+    expect(store.reload().ok).toBe(true)
+    store.confirmGroup('diffReading')
+    store.saveDiffReading({ fontSize: 16, wrap: true, tabSize: 4 })
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject(smallerPreferences)
+  })
+
   // 一份刚好在 64 KiB 读取上限内的旧配置（没有 `diffReading` 组）。保存 Diff 偏好
   // 会给文件加上这一组、把字节数顶过上限：修复前写入成功，重启读取却因为
   // `statSync().size > MAX_FILE_BYTES` 整体回退默认值，主题、语言、编辑器与扩展组

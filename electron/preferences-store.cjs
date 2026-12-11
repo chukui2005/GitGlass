@@ -25,8 +25,8 @@ const MAX_FILE_BYTES = 64 * 1024
 // user data folder's write permission.
 const PREFERENCES_TOO_LARGE = 'PREFERENCES_TOO_LARGE'
 const PREFERENCES_TOO_LARGE_MESSAGE = '偏好配置超过 64 KiB 上限，未保存。'
-// An existing preferences file that cannot be read right now (Windows holds an
-// exclusive lock → EBUSY, or the file is temporarily denied → EACCES). The
+// An existing preferences file that cannot be read (an exclusive lock, denied
+// access, or a file above the read limit). The
 // in-memory value is only the defaults, so writing it back would destroy the
 // real configuration; the store refuses every write until a reload succeeds.
 const PREFERENCES_UNREADABLE = 'PREFERENCES_UNREADABLE'
@@ -377,7 +377,7 @@ class PreferencesStore {
     let raw
     try {
       if (fs.statSync(this.file).size > MAX_FILE_BYTES) {
-        return defaults()
+        throw new Error(PREFERENCES_TOO_LARGE_MESSAGE)
       }
       raw = fs.readFileSync(this.file, 'utf8')
     } catch (error) {
