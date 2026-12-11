@@ -291,7 +291,59 @@ describe('appearance after a temporarily unreadable preferences file', () => {
       onDisk.diffReading = { ...next }
       return { ok: true, diffReading: { ...onDisk.diffReading } }
     })
-    return { state, onDisk, getAppearance, setAppearance, getDiffReading, setDiffReading }
+    const getLanguage = vi.fn(async () => (
+      state.readable
+        ? { ok: true, language: { ...onDisk.language }, effectiveLanguage: onDisk.language.locale, systemLanguage: 'zh-CN' }
+        : {
+          ok: false,
+          reason: '偏好配置暂时无法读取，界面语言将使用默认值。',
+          language: { locale: 'zh-CN' },
+          effectiveLanguage: 'zh-CN',
+          systemLanguage: 'zh-CN',
+        }
+    ))
+    const setLanguage = vi.fn(async (next) => {
+      if (!state.readable) {
+        return { ok: false, reason: '偏好配置暂时无法读取，语言设置未保存。请稍后重试。' }
+      }
+      onDisk.language = { ...next }
+      return { ok: true, language: { ...onDisk.language }, effectiveLanguage: next.locale, systemLanguage: 'zh-CN' }
+    })
+    const editorAvailability = {
+      system: { available: true, path: 'shell.openPath', reason: '', lineJump: false, label: '系统默认程序' },
+      vscode: { available: true, path: 'C:/VSCode/Code.exe', reason: '', lineJump: true, label: 'VS Code' },
+      idea: { available: true, path: 'C:/IDEA/bin/idea64.exe', reason: '', lineJump: true, label: 'IntelliJ IDEA' },
+      custom: { available: false, path: '', reason: '尚未选择程序。', lineJump: false, label: '手选程序' },
+    }
+    const getEditor = vi.fn(async () => (
+      state.readable
+        ? { ok: true, editor: { ...onDisk.editor }, availability: editorAvailability }
+        : {
+          ok: false,
+          reason: '偏好配置暂时无法读取，编辑器设置将使用系统默认程序。',
+          editor: { kind: 'system', path: '' },
+          availability: editorAvailability,
+        }
+    ))
+    const setEditor = vi.fn(async (next) => {
+      if (!state.readable) {
+        return { ok: false, reason: '偏好配置暂时无法读取，编辑器设置未保存。请稍后重试。' }
+      }
+      onDisk.editor = { ...next }
+      return { ok: true, editor: { ...onDisk.editor }, availability: editorAvailability }
+    })
+    return {
+      state,
+      onDisk,
+      getAppearance,
+      setAppearance,
+      getDiffReading,
+      setDiffReading,
+      getLanguage,
+      setLanguage,
+      getEditor,
+      setEditor,
+    }
   }
 
   function workspaceOverrides(bridge) {
@@ -300,6 +352,10 @@ describe('appearance after a temporarily unreadable preferences file', () => {
       setAppearance: bridge.setAppearance,
       getDiffReading: bridge.getDiffReading,
       setDiffReading: bridge.setDiffReading,
+      getLanguage: bridge.getLanguage,
+      setLanguage: bridge.setLanguage,
+      getEditor: bridge.getEditor,
+      setEditor: bridge.setEditor,
     }
   }
 
@@ -375,6 +431,69 @@ describe('appearance after a temporarily unreadable preferences file', () => {
       appearance: { theme: 'dark', accent: 'violet' },
       language: { locale: 'en-US' },
       editor: { kind: 'idea', path: '' },
+      diffReading: savedDiffReading,
+      future: { experimental: true, note: '扩展组' },
+    })
+  })
+
+  it('recovers the language group in the same process after the lock is released', async () => {
+    const bridge = lockedBridge()
+    const view = await renderWorkspace(workspaceOverrides(bridge))
+    // 锁定期间：界面按简体中文显示，语言单选与恢复按钮都禁用。
+    expect(document.documentElement.lang).toBe('zh-CN')
+    const dialog = await openSettings(view)
+    const languageFieldset = within(dialog).getByText('语言').closest('fieldset')
+    expect(within(languageFieldset).getByRole('radio', { name: '简体中文' })).toBeDisabled()
+    expect(within(languageFieldset).getByRole('radio', { name: 'English' })).toBeDisabled()
+    expect(within(languageFieldset).getByRole('button', { name: '恢复语言默认' })).toBeDisabled()
+    expect(within(languageFieldset).getByText(/偏好配置暂时无法读取/)).toBeInTheDocument()
+    expect(bridge.setLanguage).not.toHaveBeenCalled()
+
+    // 解锁后在同一个进程里重读：拿回真实语言（en-US），再切回简体中文。
+    bridge.state.readable = true
+    await view.user.click(within(languageFieldset).getByRole('button', { name: '重新读取语言设置' }))
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe('en-US')
+      expect(within(languageFieldset).getByRole('radio', { name: 'English' })).toBeChecked()
+      expect(within(languageFieldset).getByRole('radio', { name: '简体中文' })).toBeEnabled()
+    })
+    await view.user.click(within(languageFieldset).getByRole('radio', { name: '简体中文' }))
+    await waitFor(() => expect(bridge.setLanguage).toHaveBeenCalledWith({ locale: 'zh-CN' }))
+    // 只替换语言组：其余组与扩展组原样保留。
+    expect(bridge.onDisk).toEqual({
+      appearance: savedAppearance,
+      language: { locale: 'zh-CN' },
+      editor: { kind: 'idea', path: '' },
+      diffReading: savedDiffReading,
+      future: { experimental: true, note: '扩展组' },
+    })
+  })
+
+  it('recovers the editor group in the same process after the lock is released', async () => {
+    const bridge = lockedBridge()
+    const view = await renderWorkspace(workspaceOverrides(bridge))
+    const dialog = await openSettings(view)
+    const editorFieldset = within(dialog).getByText('编辑器').closest('fieldset')
+    // 锁定期间：按系统默认程序显示，四个选项与恢复按钮都禁用。
+    expect(within(editorFieldset).getByRole('radio', { name: '系统默认' })).toBeDisabled()
+    expect(within(editorFieldset).getByRole('radio', { name: 'VS Code' })).toBeDisabled()
+    expect(within(editorFieldset).getByRole('button', { name: '恢复编辑器默认' })).toBeDisabled()
+    expect(within(editorFieldset).getByText(/偏好配置暂时无法读取/)).toBeInTheDocument()
+    expect(bridge.setEditor).not.toHaveBeenCalled()
+
+    // 解锁后重读：拿回真实编辑器（IntelliJ IDEA），再切到 VS Code。
+    bridge.state.readable = true
+    await view.user.click(within(editorFieldset).getByRole('button', { name: '重新读取编辑器设置' }))
+    await waitFor(() => {
+      expect(within(editorFieldset).getByRole('radio', { name: 'IntelliJ IDEA' })).toBeChecked()
+      expect(within(editorFieldset).getByRole('radio', { name: 'VS Code' })).toBeEnabled()
+    })
+    await view.user.click(within(editorFieldset).getByRole('radio', { name: 'VS Code' }))
+    await waitFor(() => expect(bridge.setEditor).toHaveBeenCalledWith({ kind: 'vscode', path: '' }))
+    expect(bridge.onDisk).toEqual({
+      appearance: savedAppearance,
+      language: { locale: 'en-US' },
+      editor: { kind: 'vscode', path: '' },
       diffReading: savedDiffReading,
       future: { experimental: true, note: '扩展组' },
     })
