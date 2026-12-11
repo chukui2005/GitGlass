@@ -11,9 +11,14 @@ const INITIAL_STATE = {
   effectiveTheme: "light",
   systemTheme: "light",
   ready: false,
+  // 文件存在但暂时读不到：界面按默认外观显示，但保存会被主进程拒绝，
+  // 必须先重新读取真实值才能修改。
+  readFailed: false,
   saving: false,
   error: "",
 };
+
+const READ_FAILED_MESSAGE = "无法读取外观设置，将使用默认外观。";
 
 function snapshotFrom(value) {
   const appearance = appearanceOr(value?.appearance);
@@ -39,6 +44,8 @@ export function useAppearance(gitglass) {
   const savedRef = useRef(snapshotFrom(INITIAL_STATE));
   const requestRef = useRef(0);
   const savingRef = useRef(false);
+  // 回调里要读到最新的就绪状态：`update` 只在 gitglass 变化时重建。
+  const readyRef = useRef(false);
 
   useEffect(() => {
     let disposed = false;
@@ -56,27 +63,47 @@ export function useAppearance(gitglass) {
           receivedPush = true;
           // While a local write is pending, its invoke response is authoritative.
           if (savingRef.current) return;
+          // A push must never unlock a group the main process still refuses to
+          // save: while the appearance group is stale, only `read()` may refresh
+          // it (that is what confirms the group). Keep the lock and the retry
+          // entry, and keep showing the current values.
+          if (!readyRef.current) return;
           savedRef.current = snapshot;
-          setState({ ...snapshot, ready: true, saving: false, error: "" });
+          setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
         })
       : () => {};
     const read = typeof gitglass?.getAppearance === "function"
       ? gitglass.getAppearance.bind(gitglass)
       : null;
     if (!read) {
+      readyRef.current = true;
       setState((current) => ({ ...current, ready: true }));
     } else {
       Promise.resolve(read()).then((value) => {
-        if (disposed || !value?.ok || receivedPush || savingRef.current) return;
-        const snapshot = snapshotFrom(value);
-        savedRef.current = snapshot;
-        setState({ ...snapshot, ready: true, saving: false, error: "" });
-      }).catch(() => {
-        if (!disposed) {
+        if (disposed || receivedPush || savingRef.current) return;
+        if (!value?.ok) {
+          // 读不到真实配置：按默认外观显示，但控件保持锁定，避免把默认值写回。
+          readyRef.current = false;
           setState((current) => ({
             ...current,
-            ready: true,
-            error: "无法读取外观设置，将使用默认外观。",
+            ready: false,
+            readFailed: true,
+            error: typeof value?.reason === "string" && value.reason ? value.reason : READ_FAILED_MESSAGE,
+          }));
+          return;
+        }
+        const snapshot = snapshotFrom(value);
+        savedRef.current = snapshot;
+        readyRef.current = true;
+        setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
+      }).catch(() => {
+        if (!disposed) {
+          readyRef.current = false;
+          setState((current) => ({
+            ...current,
+            ready: false,
+            readFailed: true,
+            error: READ_FAILED_MESSAGE,
           }));
         }
       });
@@ -93,8 +120,44 @@ export function useAppearance(gitglass) {
     root.dataset.accent = state.appearance.accent;
   }, [state.effectiveTheme, state.appearance.accent]);
 
+  /**
+   * Read the real appearance again after a failed first read. On success the
+   * preview switches to the saved theme/accent and saving is allowed again.
+   */
+  const reload = useCallback(async () => {
+    if (typeof gitglass?.getAppearance !== "function" || savingRef.current) return { ok: false };
+    const request = ++requestRef.current;
+    try {
+      const value = await gitglass.getAppearance();
+      if (request !== requestRef.current) return { ok: false };
+      if (!value?.ok) {
+        readyRef.current = false;
+        setState((current) => ({
+          ...current,
+          ready: false,
+          readFailed: true,
+          error: typeof value?.reason === "string" && value.reason ? value.reason : READ_FAILED_MESSAGE,
+        }));
+        return { ok: false };
+      }
+      const snapshot = snapshotFrom(value);
+      savedRef.current = snapshot;
+      readyRef.current = true;
+      setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
+      return { ok: true };
+    } catch {
+      if (request === requestRef.current) {
+        readyRef.current = false;
+        setState((current) => ({ ...current, ready: false, readFailed: true, error: READ_FAILED_MESSAGE }));
+      }
+      return { ok: false };
+    }
+  }, [gitglass]);
+
   const update = useCallback(async (next) => {
     if (!isAppearance(next) || savingRef.current) return { ok: false };
+    // 读不到真实外观时不能写：手里只有默认值，写回去会覆盖用户已保存的主题。
+    if (!readyRef.current) return { ok: false };
     if (typeof gitglass?.setAppearance !== "function") {
       setState((current) => ({
         ...current,
@@ -150,9 +213,11 @@ export function useAppearance(gitglass) {
     effectiveTheme: state.effectiveTheme,
     systemTheme: state.systemTheme,
     ready: state.ready,
+    readFailed: state.readFailed,
     saving: state.saving,
     error: state.error,
     update,
     reset,
+    reload,
   };
 }

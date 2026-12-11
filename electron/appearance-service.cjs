@@ -1,4 +1,9 @@
-const { parseAppearanceUpdate } = require('./preferences-store.cjs')
+const {
+  isPreferencesStaleError,
+  isPreferencesTooLargeError,
+  isPreferencesUnreadableError,
+  parseAppearanceUpdate,
+} = require('./preferences-store.cjs')
 
 /**
  * @typedef {'light' | 'dark' | 'system'} AppearanceTheme
@@ -8,6 +13,10 @@ const { parseAppearanceUpdate } = require('./preferences-store.cjs')
  * @typedef {{ appearance: Appearance, effectiveTheme: EffectiveTheme, systemTheme: EffectiveTheme }} AppearanceSnapshot
  * @typedef {object} PreferencesStoreLike
  * @property {{ appearance: Appearance }} value
+ * @property {boolean} [unreadable] 文件存在但暂时读不到时为 true
+ * @property {() => { ok: boolean }} [reload] 重新读取磁盘配置
+ * @property {(group: string) => void} [confirmGroup] 标记该组已读回真实值
+ * @property {(group: string) => boolean} [isStale] 该组仍显示着代替未知值的默认值
  * @property {(appearance: Appearance) => Appearance} saveAppearance
  */
 
@@ -59,7 +68,24 @@ class AppearanceService {
     this.nativeTheme = nativeTheme
     this.onChange = onChange
     this.listening = false
+    // The theme currently painted on the native window and title bar. The launch
+    // path applies `effectiveTheme()` right after construction, so seeding it
+    // here keeps `read()` from repainting when nothing changed.
+    this.appliedTheme = this.effectiveTheme()
     this.handleNativeThemeUpdated = this.handleNativeThemeUpdated.bind(this)
+  }
+
+  /**
+   * Publish a snapshot: repaint the native surface and tell the renderer. Used
+   * by writes, by native theme updates and by a successful re-read, so a title
+   * bar that was painted from the defaults is corrected as soon as the real
+   * theme is known.
+   *
+   * @param {AppearanceSnapshot} snapshot
+   */
+  publish(snapshot) {
+    this.appliedTheme = snapshot.effectiveTheme
+    this.onChange(snapshot)
   }
 
   /** @returns {EffectiveTheme} */
@@ -85,9 +111,30 @@ class AppearanceService {
     }
   }
 
-  /** @returns {{ ok: true } & AppearanceSnapshot} */
+  /**
+   * Read the saved appearance. When the preferences file exists but could not be
+   * read at startup, one more read is attempted: if it now succeeds the real
+   * values come back, the group is confirmed writable and the renderer can
+   * refresh its preview; if it still fails the reply is `ok: false` so the
+   * renderer keeps showing the defaults without treating them as saved values.
+   *
+   * @returns {{ ok: true } & AppearanceSnapshot | { ok: false, reason: string } & AppearanceSnapshot}
+   */
   read() {
-    return { ok: true, ...this.snapshot() }
+    if (this.store.unreadable && typeof this.store.reload === 'function') {
+      this.store.reload()
+    }
+    if (this.store.unreadable) {
+      return { ok: false, reason: '偏好配置暂时无法读取，外观设置将使用默认外观。', ...this.snapshot() }
+    }
+    // The real group is in memory now: this group may be written again.
+    if (typeof this.store.confirmGroup === 'function') this.store.confirmGroup('appearance')
+    const snapshot = this.snapshot()
+    // A window launched while the file was unreadable was painted with the
+    // default theme. Now that the real theme is known, repaint the native
+    // surface and the Windows title bar through the same path a write uses.
+    if (snapshot.effectiveTheme !== this.appliedTheme) this.publish(snapshot)
+    return { ok: true, ...snapshot }
   }
 
   start() {
@@ -106,13 +153,22 @@ class AppearanceService {
     // An explicit theme wins over the system preference: only `system` mode
     // needs to notify the renderer and repaint the window overlay.
     if (this.store.value.appearance.theme !== 'system') return
-    this.onChange(this.snapshot())
+    // A push must never hand the renderer a group it is not allowed to save. If
+    // the file was unreadable at startup, a reload triggered by another group
+    // can already have put the real `system` value in memory while the renderer
+    // still shows the defaults; publishing now would unlock the controls (and
+    // drop the retry entry) while `commit` keeps refusing the group. The group
+    // becomes pushable again only after `read()` confirmed it.
+    if (typeof this.store.isStale === 'function' && this.store.isStale('appearance')) return
+    this.publish(this.snapshot())
   }
 
   /**
    * Persist a complete appearance group. Unknown keys and invalid values are
    * rejected before touching disk; a failed write leaves the previous snapshot
    * in place and is reported as a failure instead of being published as saved.
+   * A save that would push the preferences file past the read limit gets its own
+   * reason, because the file would otherwise be unreadable after a restart.
    *
    * @param {unknown} input
    * @returns {{ ok: true } & AppearanceSnapshot | { ok: false, reason: string }}
@@ -122,11 +178,20 @@ class AppearanceService {
     if (parsed.ok === false) return { ok: false, reason: parsed.reason }
     try {
       this.store.saveAppearance(parsed.appearance)
-    } catch {
+    } catch (error) {
+      if (isPreferencesTooLargeError(error)) {
+        return { ok: false, reason: '外观设置保存后会让偏好配置超过 64 KiB 上限，未保存。' }
+      }
+      if (isPreferencesUnreadableError(error)) {
+        return { ok: false, reason: '偏好配置暂时无法读取，外观设置未保存。请稍后重试。' }
+      }
+      if (isPreferencesStaleError(error)) {
+        return { ok: false, reason: '外观设置来自旧的默认值，未保存。请重新打开设置后再修改。' }
+      }
       return { ok: false, reason: '无法保存外观设置，请检查用户数据目录的写入权限后重试。' }
     }
     const snapshot = this.snapshot()
-    this.onChange(snapshot)
+    this.publish(snapshot)
     return { ok: true, ...snapshot }
   }
 }

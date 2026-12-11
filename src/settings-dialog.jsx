@@ -8,6 +8,12 @@ import {
   isDefaultAppearance,
 } from "./appearance-model.js";
 import {
+  FONT_SIZE_OPTIONS,
+  TAB_SIZE_OPTIONS,
+  WRAP_OPTIONS,
+  isDefaultDiffReading,
+} from "./diff-reading-model.js";
+import {
   EDITOR_OPTIONS,
   editorAvailabilityText,
   isDefaultEditor,
@@ -18,7 +24,11 @@ import { t } from "./i18n.js";
 /**
  * @param {object} props
  * @param {{ locale: string }} props.language
+ * @param {boolean} props.languageReady
+ * @param {() => void} props.onLanguageRetry
  * @param {{ theme: string, accent: string }} props.appearance
+ * @param {boolean} props.appearanceReady
+ * @param {() => void} props.onAppearanceRetry
  * @param {boolean} props.saving
  * @param {boolean} props.languageSaving
  * @param {string} props.error
@@ -31,15 +41,28 @@ import { t } from "./i18n.js";
  * @param {Record<string, { available: boolean, reason: string }> | null} props.editorAvailability
  * @param {boolean} props.editorSaving
  * @param {boolean} props.editorChoosing
+ * @param {boolean} props.editorReady
+ * @param {() => void} props.onEditorRetry
  * @param {string} props.editorError
  * @param {(kind: string) => void} props.onEditorKind
  * @param {() => void} props.onChooseEditorProgram
  * @param {() => void} props.onResetEditor
+ * @param {{ fontSize: number, wrap: boolean, tabSize: number }} props.diffReading
+ * @param {boolean} props.diffReadingSaving
+ * @param {boolean} props.diffReadingReady
+ * @param {string} props.diffReadingError
+ * @param {(diffReading: { fontSize: number, wrap: boolean, tabSize: number }) => void} props.onDiffReadingChange
+ * @param {() => void} props.onDiffReadingReset
+ * @param {() => void} props.onDiffReadingRetry
  * @param {() => void} props.onClose
  */
 export function SettingsDialog({
   language,
+  languageReady = true,
+  onLanguageRetry,
   appearance,
+  appearanceReady = true,
+  onAppearanceRetry,
   saving,
   languageSaving,
   error,
@@ -52,10 +75,19 @@ export function SettingsDialog({
   editorAvailability,
   editorSaving,
   editorChoosing,
+  editorReady = true,
+  onEditorRetry,
   editorError,
   onEditorKind,
   onChooseEditorProgram,
   onResetEditor,
+  diffReading,
+  diffReadingSaving,
+  diffReadingReady = true,
+  diffReadingError,
+  onDiffReadingChange,
+  onDiffReadingReset,
+  onDiffReadingRetry,
   onClose,
 }) {
   const ref = useRef(null);
@@ -72,11 +104,16 @@ export function SettingsDialog({
   const choose = (field, value) => {
     onChange({ ...appearance, [field]: value });
   };
-  const busy = saving || editorSaving || editorChoosing;
+  // Diff 阅读偏好与主题同属「外观」，但单独保存、单独恢复：三项只改变 Diff 的
+  // 阅读排版，改主题不会连带重置字号。
+  const chooseDiffReading = (field, value) => {
+    onDiffReadingChange({ ...diffReading, [field]: value });
+  };
+  const busy = saving || editorSaving || editorChoosing || diffReadingSaving;
   const availabilityNote = editorAvailabilityText(editor, editorAvailability);
-  // 三组偏好各自独立保存；同一时刻只显示一条错误，编辑器优先、语言其次，
-  // 与「最后一次操作」一致，也避免多个 role=alert 抢读屏。
-  const activeError = editorError || languageError || error;
+  // 四组偏好各自独立保存；同一时刻只显示一条错误，编辑器优先、语言其次、
+  // Diff 阅读再次，与「最后一次操作」一致，也避免多个 role=alert 抢读屏。
+  const activeError = editorError || languageError || diffReadingError || error;
 
   return (
     <dialog
@@ -119,7 +156,7 @@ export function SettingsDialog({
                     name="settings-language"
                     value={option.value}
                     checked={language.locale === option.value}
-                    disabled={languageSaving}
+                    disabled={languageSaving || !languageReady}
                     onChange={() => onLanguageChange({ locale: option.value })}
                   />
                   <span>{option.value === "system" ? t("跟随系统") : option.label}</span>
@@ -127,15 +164,32 @@ export function SettingsDialog({
               ))}
             </div>
           </div>
+          {!languageReady && (
+            <p className="settings-hint" role="status">
+              {t("偏好配置暂时无法读取，语言设置已锁定；恢复可读后重新读取再修改。")}
+            </p>
+          )}
           <div className="settings-group-actions">
             <button
               type="button"
               className="secondary-action"
               onClick={onLanguageReset}
-              disabled={languageSaving || isDefaultLanguage(language)}
+              disabled={languageSaving || !languageReady || isDefaultLanguage(language)}
             >
               {t("恢复语言默认")}
             </button>
+            {!languageReady && (
+              <button
+                type="button"
+                className="secondary-action"
+                aria-label={t("重新读取语言设置")}
+                title={t("重新读取语言设置")}
+                onClick={onLanguageRetry}
+                disabled={languageSaving}
+              >
+                {t("重新读取偏好")}
+              </button>
+            )}
           </div>
         </fieldset>
         <fieldset className="settings-group" aria-busy={saving}>
@@ -150,7 +204,7 @@ export function SettingsDialog({
                     name="appearance-theme"
                     value={option.value}
                     checked={appearance.theme === option.value}
-                    disabled={saving}
+                    disabled={saving || !appearanceReady}
                     onChange={() => choose("theme", option.value)}
                   />
                   <span>{t(option.label)}</span>
@@ -168,7 +222,7 @@ export function SettingsDialog({
                     name="appearance-accent"
                     value={option.value}
                     checked={appearance.accent === option.value}
-                    disabled={saving}
+                    disabled={saving || !appearanceReady}
                     onChange={() => choose("accent", option.value)}
                   />
                   <i className={`accent-dot ${option.value}`} aria-hidden="true" />
@@ -177,15 +231,122 @@ export function SettingsDialog({
               ))}
             </div>
           </div>
+          {!appearanceReady && (
+            <p className="settings-hint" role="status">
+              {t("偏好配置暂时无法读取，外观设置已锁定；恢复可读后重新读取再修改。")}
+            </p>
+          )}
           <div className="settings-group-actions">
             <button
               type="button"
               className="secondary-action"
               onClick={onReset}
-              disabled={saving || isDefaultAppearance(appearance)}
+              disabled={saving || !appearanceReady || isDefaultAppearance(appearance)}
             >
-              {t("恢复本组默认")}
+              {t("恢复主题默认")}
             </button>
+            {!appearanceReady && (
+              <button
+                type="button"
+                className="secondary-action"
+                aria-label={t("重新读取外观设置")}
+                title={t("重新读取外观设置")}
+                onClick={onAppearanceRetry}
+                disabled={saving}
+              >
+                {t("重新读取偏好")}
+              </button>
+            )}
+          </div>
+          {/* Diff 阅读偏好放在「外观」组内，但单独保存、单独恢复：它只改变 Diff 的
+              阅读排版（字号、换行、Tab 宽度），不改主题，也不影响补丁与行选择。
+              首次读取成功前三个控件与恢复按钮都禁用：渲染层手里只有默认值，
+              此时写入会把用户已保存的换行与 Tab 宽度一起覆盖掉。 */}
+          <div
+            className="settings-subgroup"
+            role="group"
+            aria-labelledby="settings-diff-reading"
+            aria-busy={diffReadingSaving}
+          >
+            <h3 className="settings-subheading" id="settings-diff-reading">{t("Diff 阅读")}</h3>
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="diff-reading-font-size">{t("字号")}</label>
+              <div className="settings-choices">
+                <select
+                  id="diff-reading-font-size"
+                  className="settings-select"
+                  value={diffReading.fontSize}
+                  disabled={diffReadingSaving || !diffReadingReady}
+                  onChange={(event) => chooseDiffReading("fontSize", Number(event.target.value))}
+                >
+                  {FONT_SIZE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="settings-row">
+              <span className="settings-label">{t("自动换行")}</span>
+              <div className="settings-choices" role="group" aria-label={t("自动换行")}>
+                {WRAP_OPTIONS.map((option) => (
+                  <label className="settings-choice" key={String(option.value)}>
+                    <input
+                      type="radio"
+                      name="diff-reading-wrap"
+                      value={String(option.value)}
+                      checked={diffReading.wrap === option.value}
+                      disabled={diffReadingSaving || !diffReadingReady}
+                      onChange={() => chooseDiffReading("wrap", option.value)}
+                    />
+                    <span>{t(option.label)}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="diff-reading-tab-size">{t("Tab 宽度")}</label>
+              <div className="settings-choices">
+                <select
+                  id="diff-reading-tab-size"
+                  className="settings-select"
+                  value={diffReading.tabSize}
+                  disabled={diffReadingSaving || !diffReadingReady}
+                  onChange={(event) => chooseDiffReading("tabSize", Number(event.target.value))}
+                >
+                  {TAB_SIZE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <p className="settings-hint">
+              {t("换行只改变排版；行号、按块或按行操作与复制内容仍按原始代码行处理。")}
+            </p>
+            {!diffReadingReady && (
+              <p className="settings-hint" role="status">
+                {t("偏好配置暂时无法读取，Diff 阅读设置已锁定；恢复可读后重新读取再修改。")}
+              </p>
+            )}
+            <div className="settings-group-actions">
+              <button
+                type="button"
+                className="secondary-action"
+                onClick={onDiffReadingReset}
+                disabled={diffReadingSaving || !diffReadingReady || isDefaultDiffReading(diffReading)}
+              >
+                {t("恢复 Diff 阅读默认")}
+              </button>
+              {!diffReadingReady && (
+                <button
+                  type="button"
+                  className="secondary-action"
+                  onClick={onDiffReadingRetry}
+                  disabled={diffReadingSaving}
+                >
+                  {t("重新读取偏好")}
+                </button>
+              )}
+            </div>
           </div>
         </fieldset>
 
@@ -201,7 +362,7 @@ export function SettingsDialog({
                     name="editor-kind"
                     value={option.value}
                     checked={editor.kind === option.value}
-                    disabled={busy}
+                    disabled={busy || !editorReady}
                     onChange={() => onEditorKind(option.value)}
                   />
                   <span>{t(option.label)}</span>
@@ -218,7 +379,7 @@ export function SettingsDialog({
                   type="button"
                   className="secondary-action"
                   onClick={onChooseEditorProgram}
-                  disabled={busy}
+                  disabled={busy || !editorReady}
                 >
                   {editorChoosing ? t("选择中…") : t("选择程序…")}
                 </button>
@@ -229,15 +390,32 @@ export function SettingsDialog({
           <p className="settings-hint">
             {t("系统默认与手选程序仅打开文件。")}
           </p>
+          {!editorReady && (
+            <p className="settings-hint" role="status">
+              {t("偏好配置暂时无法读取，编辑器设置已锁定；恢复可读后重新读取再修改。")}
+            </p>
+          )}
           <div className="settings-group-actions">
             <button
               type="button"
               className="secondary-action"
               onClick={onResetEditor}
-              disabled={busy || isDefaultEditor(editor)}
+              disabled={busy || !editorReady || isDefaultEditor(editor)}
             >
               {t("恢复编辑器默认")}
             </button>
+            {!editorReady && (
+              <button
+                type="button"
+                className="secondary-action"
+                aria-label={t("重新读取编辑器设置")}
+                title={t("重新读取编辑器设置")}
+                onClick={onEditorRetry}
+                disabled={busy}
+              >
+                {t("重新读取偏好")}
+              </button>
+            )}
           </div>
         </fieldset>
         {activeError && (

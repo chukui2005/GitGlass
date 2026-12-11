@@ -206,10 +206,13 @@ function hunkLineActionFor(lineActions, hunkIndex, range) {
 }
 
 export function DiffContent({ diff, titlePath, hunkActions = null, lineActions = null, onOpenLine = null }) {
+  // 块头与元信息行的文案由 presentDiff 按当前界面语言生成，所以语言切换必须重算
+  // 这些行；否则英文界面会留着上一轮的中文块头（行号与代码文本不受影响）。
+  const { t: translate } = useI18n();
   // 工作区单文件视图：标题里已经有路径，patch 的同一行文件头不再重复（重命名与多文件仍保留）。
   const rows = useMemo(
-    () => presentDiff(diff, titlePath ? { dropFileHeaderFor: titlePath } : undefined),
-    [diff, titlePath],
+    () => presentDiff(diff, titlePath ? { dropFileHeaderFor: titlePath, translate } : { translate }),
+    [diff, titlePath, translate],
   );
   // 键盘光标：整块 Diff 只有一个 Tab 停点，方向键在「有新文件行号」的行之间移动，
   // Enter 打开当前行。避免给每一行都放一个不可见的按钮，把大 Diff 变成几千个停点。
@@ -226,10 +229,12 @@ export function DiffContent({ diff, titlePath, hunkActions = null, lineActions =
   // 按行选择时即使没有编辑器行跳转，也要接住 Esc：取消选择不能只靠鼠标。
   const lineSelectionActive = Boolean(lineActions?.selection);
   const keyboardEnabled = keyboard || lineSelectionActive;
-  // 切换文件 / Diff 后旧的选中行不再属于当前文档。
+  // 切换文件 / Diff 后旧的选中行不再属于当前文档。这里只绑定「补丁 + 文件」：
+  // 语言切换会重算块头文案（rows 是新数组），但行数、行号与下标都没变，
+  // 清掉高亮会让键盘用户丢失位置，Enter 也跳不回原行。
   useEffect(() => {
     setActiveRow(-1);
-  }, [rows]);
+  }, [diff, titlePath]);
   useEffect(() => {
     if (activeRow < 0) return;
     const node = contentRef.current?.querySelector?.(`[data-diff-row="${activeRow}"]`);

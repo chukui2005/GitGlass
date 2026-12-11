@@ -63,6 +63,7 @@ import { StashApplyContext, StashSaveContext, StashSection } from "./stash-panel
 import { CloneRepositoryDialog } from "./clone-repository-dialog.jsx";
 import { SettingsDialog } from "./settings-dialog.jsx";
 import { useAppearance } from "./use-appearance.js";
+import { useDiffReading } from "./use-diff-reading.js";
 import { useEditor } from "./use-editor.js";
 import { useLanguage } from "./use-language.js";
 import { I18nProvider, t } from "./i18n.js";
@@ -134,7 +135,7 @@ function buildPaletteCommands({
     { id: "ledger", label: t(ledgerOpen ? "收起命令账本" : "展开命令账本"), shortcut: ledgerShortcut, keywords: "账本 命令 ledger command", ...availability.ledger, run: () => actions.setLedgerOpen((value) => !value) },
     { id: "history-search", label: t("聚焦历史搜索"), shortcut: historySearchShortcut, keywords: "历史 搜索 history search", ...availability.historySearch, run: actions.focusHistorySearch },
     // 外观设置不依赖仓库，也不等 Git 操作：打开对话框只是本地偏好读写。
-    { id: "settings", label: t("设置"), keywords: "设置 外观 主题 强调色 语言 preferences language editor", available: true, reason: "", run: actions.openSettings },
+    { id: "settings", label: t("设置"), keywords: "设置 外观 主题 强调色 语言 Diff 字号 自动换行 Tab preferences language editor", available: true, reason: "", run: actions.openSettings },
     { id: "open-editor", label: t("在编辑器中打开当前文件"), keywords: "编辑器 打开 VS Code IDEA 文件 editor open", available: Boolean(selected) && !loading, reason: selected ? "" : t("请先选择一个文件。"), run: actions.openEditor },
     { id: "stage-selected", label: t("暂存当前选中文件"), keywords: "暂存 文件 stage file", ...availability.stageSelected, run: () => selected?.area === "unstaged" && actions.operate("stage", { path: selected.path }) },
     // 合并与冲突：入口与顶栏一致，可用性由 App 用真实事实（仓库 / 加载中 / 未合并索引）给出。
@@ -151,6 +152,9 @@ export function App() {
   const language = useLanguage(window.gitglass);
   const appearance = useAppearance(window.gitglass);
   const editor = useEditor(window.gitglass);
+  // Diff 阅读偏好只写根节点上的三个 CSS 值：工作区两段 Diff、历史文件 Diff 与
+  // 提交比较共用同一套 Diff 组件，因此一次写入就同时生效。
+  const diffReading = useDiffReading(window.gitglass);
   // 三栏宽度：持久化、窗口变窄时夹紧、拖拽与键盘调整（纯计算在 panel-resize.js）。
   const {
     panelWidths,
@@ -2385,7 +2389,11 @@ export function App() {
       {settingsOpen && (
         <SettingsDialog
           language={language.language}
+          languageReady={language.ready}
+          onLanguageRetry={language.reload}
           appearance={appearance.appearance}
+          appearanceReady={appearance.ready}
+          onAppearanceRetry={appearance.reload}
           saving={appearance.saving}
           languageSaving={language.saving}
           error={appearance.error}
@@ -2398,10 +2406,19 @@ export function App() {
           editorAvailability={editor.availability}
           editorSaving={editor.saving}
           editorChoosing={editor.choosing}
+          editorReady={editor.ready}
+          onEditorRetry={editor.reload}
           editorError={editor.error}
           onEditorKind={editor.changeKind}
           onChooseEditorProgram={editor.chooseProgram}
           onResetEditor={editor.reset}
+          diffReading={diffReading.diffReading}
+          diffReadingSaving={diffReading.saving}
+          diffReadingReady={diffReading.ready}
+          diffReadingError={diffReading.error}
+          onDiffReadingChange={diffReading.update}
+          onDiffReadingReset={diffReading.reset}
+          onDiffReadingRetry={diffReading.reload}
           onClose={closeSettings}
         />
       )}
