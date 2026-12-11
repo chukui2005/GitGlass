@@ -241,3 +241,142 @@ describe('appearance settings (rendered)', () => {
     expect(within(dialog).getByRole('radio', { name: '浅色' })).toBeChecked()
   })
 })
+
+// 复现：preferences.json 保存深色/青色，启动时被独占锁挡住读取，外观界面显示浅色/蓝色。
+// 解锁后只改强调色，修复前会存成浅色/紫色（默认快照覆盖真实主题）。
+describe('appearance after a temporarily unreadable preferences file', () => {
+  const savedAppearance = { theme: 'dark', accent: 'teal' }
+  const savedDiffReading = { fontSize: 14, wrap: true, tabSize: 4 }
+
+  /**
+   * 假桥：读取在解锁前失败、解锁后返回真实值；写入模拟主进程的合并语义
+   * （只替换 appearance 组，其余组来自磁盘）。
+   */
+  function lockedBridge() {
+    const state = { readable: false }
+    const onDisk = {
+      appearance: { ...savedAppearance },
+      language: { locale: 'en-US' },
+      editor: { kind: 'idea', path: '' },
+      diffReading: { ...savedDiffReading },
+      future: { experimental: true, note: '扩展组' },
+    }
+    const getAppearance = vi.fn(async () => (
+      state.readable
+        ? { ok: true, appearance: { ...onDisk.appearance }, effectiveTheme: onDisk.appearance.theme, systemTheme: 'light' }
+        : {
+          ok: false,
+          reason: '偏好配置暂时无法读取，外观设置将使用默认外观。',
+          appearance: { theme: 'light', accent: 'blue' },
+          effectiveTheme: 'light',
+          systemTheme: 'light',
+        }
+    ))
+    const setAppearance = vi.fn(async (next) => {
+      if (!state.readable) {
+        return { ok: false, reason: '偏好配置暂时无法读取，外观设置未保存。请稍后重试。' }
+      }
+      onDisk.appearance = { ...next }
+      return { ok: true, appearance: { ...onDisk.appearance }, effectiveTheme: next.theme, systemTheme: 'light' }
+    })
+    const getDiffReading = vi.fn(async () => (
+      state.readable
+        ? { ok: true, diffReading: { ...onDisk.diffReading } }
+        : { ok: false, reason: '偏好配置暂时无法读取，Diff 阅读设置将使用默认值。', diffReading: { fontSize: 12, wrap: false, tabSize: 8 } }
+    ))
+    const setDiffReading = vi.fn(async (next) => {
+      if (!state.readable) {
+        return { ok: false, reason: '偏好配置暂时无法读取，Diff 阅读设置未保存。请稍后重试。' }
+      }
+      onDisk.diffReading = { ...next }
+      return { ok: true, diffReading: { ...onDisk.diffReading } }
+    })
+    return { state, onDisk, getAppearance, setAppearance, getDiffReading, setDiffReading }
+  }
+
+  function workspaceOverrides(bridge) {
+    return {
+      getAppearance: bridge.getAppearance,
+      setAppearance: bridge.setAppearance,
+      getDiffReading: bridge.getDiffReading,
+      setDiffReading: bridge.setDiffReading,
+    }
+  }
+
+  it('unlocks straight into the real theme before the accent change is saved', async () => {
+    const bridge = lockedBridge()
+    const view = await renderWorkspace(workspaceOverrides(bridge))
+    // 锁定期间：外观按默认值显示，控件锁定，不会发出写入。
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(document.documentElement.dataset.accent).toBe('blue')
+    const dialog = await openSettings(view)
+    expect(within(dialog).getByRole('radio', { name: '浅色' })).toBeDisabled()
+    expect(within(dialog).getByRole('radio', { name: '蓝色' })).toBeDisabled()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('偏好配置暂时无法读取')
+    expect(bridge.setAppearance).not.toHaveBeenCalled()
+
+    // 解锁后直接点「重新读取偏好」，再改强调色为紫色。
+    bridge.state.readable = true
+    await view.user.click(within(dialog).getByRole('button', { name: '重新读取外观设置' }))
+    await waitFor(() => {
+      expect(within(dialog).getByRole('radio', { name: '深色' })).toBeChecked()
+      expect(within(dialog).getByRole('radio', { name: '青色' })).toBeChecked()
+      expect(within(dialog).getByRole('radio', { name: '紫色' })).toBeEnabled()
+    })
+    await view.user.click(within(dialog).getByRole('radio', { name: '紫色' }))
+
+    await waitFor(() => expect(bridge.setAppearance).toHaveBeenCalledTimes(1))
+    expect(bridge.setAppearance).toHaveBeenCalledWith({ theme: 'dark', accent: 'violet' })
+    // 磁盘：深色/紫色，其余组与扩展组原样保留。
+    expect(bridge.onDisk).toEqual({
+      appearance: { theme: 'dark', accent: 'violet' },
+      language: { locale: 'en-US' },
+      editor: { kind: 'idea', path: '' },
+      diffReading: savedDiffReading,
+      future: { experimental: true, note: '扩展组' },
+    })
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(document.documentElement.dataset.accent).toBe('violet')
+  })
+
+  it('re-reads through the diff group first, then saves only the accent', async () => {
+    const bridge = lockedBridge()
+    const view = await renderWorkspace(workspaceOverrides(bridge))
+    const dialog = await openSettings(view)
+    const diffGroup = within(dialog).getByRole('group', { name: 'Diff 阅读' })
+    expect(within(diffGroup).getByLabelText('字号')).toBeDisabled()
+
+    // 先从 Diff 组点「重新读取偏好」：Diff 拿回真实值。
+    bridge.state.readable = true
+    await view.user.click(within(diffGroup).getByRole('button', { name: '重新读取偏好' }))
+    await waitFor(() => {
+      expect(within(diffGroup).getByLabelText('字号')).toHaveValue('14')
+      expect(within(diffGroup).getByRole('radio', { name: '自动换行' })).toBeChecked()
+    })
+
+    // 外观组仍然持有启动时的默认快照：控件保持锁定，改强调色不会发出任何写入。
+    expect(within(dialog).getByRole('radio', { name: '紫色' })).toBeDisabled()
+    await view.user.click(within(dialog).getByRole('radio', { name: '紫色' }))
+    expect(bridge.onDisk.appearance).toEqual({ theme: 'dark', accent: 'teal' })
+    expect(bridge.setAppearance).not.toHaveBeenCalled()
+    // 锁定提示仍在：Diff 组重读不会顺带刷新外观组。
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('偏好配置暂时无法读取')
+
+    // 打开外观组自己的「重新读取偏好」后，才允许基于真实主题修改。
+    await view.user.click(within(dialog).getByRole('button', { name: '重新读取外观设置' }))
+    await waitFor(() => {
+      expect(within(dialog).getByRole('radio', { name: '深色' })).toBeChecked()
+      expect(within(dialog).getByRole('radio', { name: '紫色' })).toBeEnabled()
+    })
+    await view.user.click(within(dialog).getByRole('radio', { name: '紫色' }))
+    await waitFor(() => expect(bridge.setAppearance).toHaveBeenCalledTimes(1))
+    expect(bridge.setAppearance).toHaveBeenCalledWith({ theme: 'dark', accent: 'violet' })
+    expect(bridge.onDisk).toEqual({
+      appearance: { theme: 'dark', accent: 'violet' },
+      language: { locale: 'en-US' },
+      editor: { kind: 'idea', path: '' },
+      diffReading: savedDiffReading,
+      future: { experimental: true, note: '扩展组' },
+    })
+  })
+})

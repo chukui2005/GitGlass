@@ -2390,6 +2390,8 @@ export function App() {
         <SettingsDialog
           language={language.language}
           appearance={appearance.appearance}
+          appearanceReady={appearance.ready}
+          onAppearanceRetry={appearance.reload}
           saving={appearance.saving}
           languageSaving={language.saving}
           error={appearance.error}
