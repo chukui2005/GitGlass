@@ -297,6 +297,7 @@ export function DiffContent({ diff, titlePath, hunkActions = null, lineActions =
       aria-label={keyboard ? t("文件差异；用上下方向键选择行，按 Enter 在编辑器中打开") : undefined}
       onKeyDown={keyboardEnabled ? handleKeyDown : undefined}
     >
+      <div className="diff-rows">
       {rows.map((row, index) => {
         // 每一行在渲染时就固定住自己的块序号：块序号是循环里递增的 let，
         // 若被行开关的闭包直接引用，所有行都会读到最后一个块。块头行自增后
@@ -352,6 +353,7 @@ export function DiffContent({ diff, titlePath, hunkActions = null, lineActions =
           />
         );
       })}
+      </div>
       {keyboard && (
         <p className="visually-hidden" role="status" aria-live="polite">
           {activeLine
@@ -733,12 +735,30 @@ export const RefreshGroup = memo(function RefreshGroup({ group }) {
 });
 // 工作区中间栏在「没有选中文件」时的空态。历史审查有自己的可交互提交行，
 // 这里绝不能退化成一列点不动的提交记录（0.6.5 验收反馈 #20）。
-export function WorkspaceEmptyState({ hasChanges = false }) {
+export function WorkspaceEmptyState({ hasRepo = true, hasChanges = false }) {
+  if (!hasRepo) {
+    return (
+      <div className="workspace-empty workspace-empty-first-run" role="status" aria-live="polite">
+        <FolderOpen size={28} />
+        <p>{t("还没有打开仓库")}</p>
+        <span>{t("从左侧或顶栏打开本地 Git 仓库开始使用；也可以克隆远程仓库。")}</span>
+      </div>
+    );
+  }
+  if (!hasChanges) {
+    return (
+      <div className="workspace-empty" role="status" aria-live="polite">
+        <CheckCircle size={28} />
+        <p>{t("工作区没有未提交的改动")}</p>
+        <span>{t("查看提交历史请切换到「历史审查」。")}</span>
+      </div>
+    );
+  }
   return (
     <div className="workspace-empty" role="status" aria-live="polite">
       <GitCommit size={28} />
-      <p>{hasChanges ? t("未选择要查看的文件") : t("工作区没有未提交的改动")}</p>
-      <span>{t("从左侧文件列表选择文件查看差异；查看提交历史请切换到「历史审查」。")}</span>
+      <p>{t("未选择要查看的文件")}</p>
+      <span>{t("从左侧文件列表选择文件查看差异。")}</span>
     </div>
   );
 }
@@ -1857,9 +1877,10 @@ export function CopyButton({ value, label }) {
 
 export function CommandPalette({ commands, platform, onClose, onExecute }) {
   const [query, setQuery] = useState("");
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(() => commands.findIndex((command) => command.available));
   const inputRef = useRef(null);
   const dialogRef = useRef(null);
+  const listRef = useRef(null);
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     if (!normalized) return commands;
@@ -1867,15 +1888,49 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
       `${command.label} ${command.keywords || ""}`.toLowerCase().includes(normalized),
     );
   }, [commands, query]);
+  const availableIndexes = useMemo(
+    () => filtered.reduce((indexes, command, index) => {
+      if (command.available) indexes.push(index);
+      return indexes;
+    }, []),
+    [filtered],
+  );
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
   useEffect(() => {
-    setActiveIndex((index) => Math.min(index, Math.max(filtered.length - 1, 0)));
-  }, [filtered.length]);
+    setActiveIndex((index) => {
+      if (index >= 0 && index < filtered.length && filtered[index]?.available) return index;
+      return filtered.findIndex((command) => command.available);
+    });
+  }, [filtered]);
+  // 键盘移动或筛选后，把当前选中项滚回可视列表，避免选中行落在列表下方。
+  useEffect(() => {
+    const list = listRef.current;
+    const active = list?.querySelector?.(".palette-command.active");
+    if (!list || !active) return;
+    if (typeof active.scrollIntoView === "function") {
+      active.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return;
+    }
+    const listRect = list.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    if (activeRect.top < listRect.top) list.scrollTop -= listRect.top - activeRect.top;
+    else if (activeRect.bottom > listRect.bottom) list.scrollTop += activeRect.bottom - listRect.bottom;
+  }, [activeIndex, filtered]);
   function execute(command) {
     if (!command?.available) return;
     onExecute(command);
+  }
+  function moveActive(step) {
+    if (!availableIndexes.length) return;
+    const position = availableIndexes.indexOf(activeIndex);
+    if (position === -1) {
+      setActiveIndex(step > 0 ? availableIndexes[0] : availableIndexes[availableIndexes.length - 1]);
+      return;
+    }
+    const next = (position + step + availableIndexes.length) % availableIndexes.length;
+    setActiveIndex(availableIndexes[next]);
   }
   function onKeyDown(event) {
     // The modal owns every key while open; no page-level shortcut may leak through.
@@ -1887,13 +1942,20 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      if (!filtered.length) return;
-      setActiveIndex((index) => (event.key === "ArrowDown" ? (index + 1) % filtered.length : (index - 1 + filtered.length) % filtered.length));
+      if (!filtered.length || !availableIndexes.length) return;
+      inputRef.current?.focus();
+      moveActive(event.key === "ArrowDown" ? 1 : -1);
       return;
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      execute(filtered[activeIndex]);
+      // Tab moves between real buttons, while the search field runs the selected command.
+      if (event.target instanceof HTMLButtonElement) {
+        event.target.click();
+        return;
+      }
+      const command = activeIndex >= 0 ? filtered[activeIndex] : null;
+      if (command?.available) execute(command);
       return;
     }
     if (event.key === "Tab") {
@@ -1929,7 +1991,7 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
           <input
             ref={inputRef}
             value={query}
-            onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
+            onChange={(event) => { setQuery(event.target.value); setActiveIndex(-1); }}
             placeholder={t("搜索操作…")}
             aria-label={t("搜索命令")}
             name="command-search"
@@ -1937,16 +1999,17 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
           />
           <kbd>{shortcutLabel("K", platform)}</kbd>
         </div>
-        <div className="palette-list" role="listbox" aria-label={t("可用命令")}>
+        <div className="palette-list" ref={listRef} role="listbox" aria-label={t("可用命令")}>
           {filtered.length ? filtered.map((command, index) => (
             <button
               type="button"
               role="option"
               key={command.id}
-              className={`palette-command ${index === activeIndex ? "active" : ""}`}
-              aria-selected={index === activeIndex}
+              className={`palette-command ${command.available && index === activeIndex ? "active" : ""}`}
+              aria-selected={command.available && index === activeIndex}
               disabled={!command.available}
-              onMouseMove={() => setActiveIndex(index)}
+              onFocus={() => setActiveIndex(index)}
+              onMouseMove={command.available ? () => setActiveIndex(index) : undefined}
               onClick={() => execute(command)}
             >
               <span className="palette-command-main">

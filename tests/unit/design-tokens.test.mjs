@@ -304,10 +304,11 @@ describe('Design tokens: 顶栏层次', () => {
       '-webkit-app-region': 'drag',
     })
     expect(declarations(styles, '.view-switch')).toMatchObject({ display: 'flex', 'justify-self': 'center' })
-    // 当前视图：蓝色下划线 + aria-pressed 语义，不只靠颜色。
+    // 当前视图：浅底分段控件 + 细边界 + aria-pressed 语义，不只靠颜色。
     expect(declarations(styles, '.view-tab[aria-pressed="true"]')).toMatchObject({
+      background: 'var(--surface)',
       color: 'var(--blue)',
-      'box-shadow': 'inset 0 -2px var(--blue)',
+      'box-shadow': 'inset 0 0 0 1px var(--line)',
     })
     const topbar = renderer.slice(
       renderer.indexOf('<header className="topbar">'),
@@ -380,11 +381,11 @@ describe('Design tokens: Diff 与右栏', () => {
       'border-top': '1px solid var(--line)',
     })
     expect(declarations(styles, '.current-file-name')).toMatchObject({
-      'font-size': 'var(--font-title)',
-      'font-weight': '600',
+      font: '600 var(--font-title)/1.4 var(--mono)',
+      color: 'var(--text)',
     })
     // 命令预览只在有确定命令时出现，标题与代码分两层。
-    expect(declarations(styles, '.command-preview')).toMatchObject({ background: 'var(--sidebar)' })
+    expect(declarations(styles, '.command-preview')).toMatchObject({ background: 'var(--sunken)' })
     expect(declarations(styles, '.command-preview code')['font']).toBe('var(--font-secondary)/1.5 var(--mono)')
   })
 
@@ -392,6 +393,36 @@ describe('Design tokens: Diff 与右栏', () => {
     expect(declarations(styles, '.ledger-bar')['min-height']).toBe('35px')
     expect(declarations(styles, '.app-shell')['grid-template-rows']).toBe('48px minmax(0,1fr) 36px')
     expect(declarations(styles, '.ledger-glance-source')).toMatchObject({ color: 'var(--muted)' })
+  })
+
+  it('keeps remote push/pull actions and palette shortcuts on theme tokens', () => {
+    // 深色主题下不能再出现白底浅字的推送/拉取或快捷键标签。
+    expect(declarations(styles, '.remote-actions button')).toMatchObject({
+      background: 'var(--surface)',
+      color: 'var(--text)',
+    })
+    expect(styles).not.toMatch(/\.remote-actions button\{[^}]*background:#fff/)
+    expect(declarations(styles, '.remote-actions button:not(:disabled):hover')).toMatchObject({
+      background: 'var(--hover)',
+      color: 'var(--text)',
+    })
+    expect(declarations(styles, '.remote-actions button:last-child:not(:disabled)')).toMatchObject({
+      background: 'var(--orange-soft)',
+      color: 'var(--orange-ink)',
+    })
+    expect(declarations(styles, '.remote-actions button:last-child:not(:disabled):hover')).toMatchObject({
+      background: 'color-mix(in srgb,var(--orange) 20%,var(--surface))',
+      color: 'var(--orange-ink)',
+    })
+    expect(declarations(styles, '.palette-search kbd,.palette-command kbd')).toMatchObject({
+      background: 'var(--sunken)',
+      color: 'var(--muted)',
+    })
+    expect(declarations(styles, '.palette-command.active:not(:disabled) kbd')).toMatchObject({
+      background: 'var(--surface)',
+      color: 'var(--text)',
+    })
+    expect(styles).not.toMatch(/\.palette-command\.active:not\(:disabled\) kbd\{[^}]*background:#fff/)
   })
 
   it('restyles the native scrollbars without taking away native behaviour', () => {

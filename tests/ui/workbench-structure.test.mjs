@@ -427,8 +427,8 @@ describe('workbench structure (rendered)', () => {
       return element
     })
     expect(empty).toHaveTextContent('工作区没有未提交的改动')
-    expect(empty).toHaveTextContent('从左侧文件列表选择文件查看差异')
     expect(empty).toHaveTextContent('查看提交历史请切换到「历史审查」')
+    expect(empty).not.toHaveTextContent('从左侧文件列表选择文件查看差异')
 
     const toolbar = container.querySelector('.main-toolbar')
     expect(toolbar.querySelector('h2')).toHaveTextContent('文件差异')
@@ -583,6 +583,11 @@ describe('workbench structure (rendered)', () => {
     expect(panel.querySelector('textarea')).toBeNull()
     expect(within(panel).queryByRole('button', { name: '提交' })).toBeNull()
     expect(within(panel).queryByText('下一条命令')).toBeNull()
+    // 首启空态不能再显示「工作区没有未提交的改动」，且只有一个突出的打开仓库入口。
+    const empty = container.querySelector('.workspace-empty')
+    expect(empty).toHaveTextContent('还没有打开仓库')
+    expect(empty).not.toHaveTextContent('工作区没有未提交的改动')
+    expect(container.querySelectorAll('.workspace .primary-button')).toHaveLength(1)
 
     // 引导块的「打开仓库」复用同一个目录选择入口（主按钮仍只有左栏那一个）。
     await user.click(within(panel).getByRole('button', { name: '打开仓库' }))
