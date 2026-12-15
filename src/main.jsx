@@ -1534,11 +1534,11 @@ export function App() {
             <strong title={repo || ""}>{repo ? basename(repo) : t("未打开仓库")}</strong>
           </div>
           <div className="top-state">
-            <span>
+            <span className="top-branch">
               <GitBranch size={14} aria-hidden="true" />
-              <code>{state.branch || "—"}</code>
+              <code title={state.branch || ""}>{state.branch || "—"}</code>
             </span>
-            <span className={state.files.length ? "dirty" : "clean"}>
+            <span className={`top-changes ${state.files.length ? "dirty" : "clean"}`}>
               {repo
                 ? state.files.length
                   ? state.files.length === 1 ? t("1 个改动") : t("{count} 个改动", { count: state.files.length })
@@ -2353,7 +2353,7 @@ export function App() {
               )}
             </div>
           ) : (
-            <WorkspaceEmptyState hasChanges={staged.length + unstaged.length > 0} />
+            <WorkspaceEmptyState hasRepo={Boolean(repo)} hasChanges={staged.length + unstaged.length > 0} />
           )}
         </section>
         <PanelSplitter side="right" value={panelWidths.right} limits={getPanelLimits("right")} onPointerDown={startPanelResize} onDoubleClick={resetPanelWidth} onKeyDown={resizePanelWithKeyboard} />

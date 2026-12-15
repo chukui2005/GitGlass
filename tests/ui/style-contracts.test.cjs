@@ -192,18 +192,12 @@ describe('workbench style contracts', () => {
       'white-space': 'pre-wrap',
       'overflow-wrap': 'anywhere',
     })
-    // 块头多一个操作单元、元信息行少两个行号槽，各自的列模板单独给。
-    // 块头在折行时不能让按钮列用 auto 抢宽：进入按行选择后操作区会把范围文字
-    // 挤成 0 宽并竖排（块头高度涨到几百像素）。范围文字改为独占一行。
+    // 折行时范围文字独占一行，按行选择工具栏再宽也不会挤压范围文字。
     const wrapHunk = ':root[data-diff-wrap="true"] .diff-line.hunk:has(.diff-hunk-actions)'
-    expect(declarations(styles, wrapHunk)['grid-template-columns']).toBe('40px 40px 20px minmax(0,1fr)')
-    expect(declarations(styles, wrapHunk)['align-items']).toBe('center')
-    expect(declarations(styles, `${wrapHunk} code`)).toMatchObject({
-      'grid-column': '1/-1',
+    expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-line.hunk').width).toBe('100%')
+    expect(declarations(styles, `${wrapHunk}>code`)).toMatchObject({
+      'flex-basis': '100%',
     })
-    // 折行时没有任何列用 auto：按钮列再长也只会换行，不会把文字列压成 0。
-    expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-line')['grid-template-columns'])
-      .not.toContain('auto')
     expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-line.metadata')['grid-template-columns'])
       .toBe('96px minmax(0,1fr)')
     // 设置里的子组标题与下拉沿用现有设置组的分隔与控件高度。
@@ -263,5 +257,78 @@ describe('workbench style contracts', () => {
     expect(declarations(styles, '.stage-check:focus-visible')['outline']).toBe('2px solid var(--ring)')
     // 不引入深色终端风或渐变。
     expect(styles).not.toContain('linear-gradient')
+  })
+
+  it('keeps the diff gutter and hunk header fixed while long code scrolls horizontally', () => {
+    expect(declarations(styles, '.diff-content')).toMatchObject({
+      overflow: 'auto',
+      'container-type': 'inline-size',
+    })
+    expect(declarations(styles, '.diff-rows')).toMatchObject({
+      width: 'max-content',
+      'min-width': '100%',
+    })
+    expect(
+      declarations(styles, '.diff-line:not(.hunk)>.diff-line-number,.diff-line:not(.hunk)>.diff-marker'),
+    ).toMatchObject({
+      position: 'sticky',
+      background: 'var(--diff-gutter-bg)',
+    })
+    expect(declarations(styles, '.diff-line>.diff-line-number:first-child')['left']).toBe('0')
+    expect(declarations(styles, '.diff-line>.diff-line-number:nth-child(2)')['left']).toBe('40px')
+    expect(declarations(styles, '.diff-line>.diff-marker')['left']).toBe('80px')
+    expect(declarations(styles, '.diff-line.hunk')).toMatchObject({
+      position: 'sticky',
+      left: '0',
+      width: '100cqw',
+    })
+  })
+
+  it('bounds the branch name instead of squeezing the brand, repo and change count', () => {
+    expect(declarations(styles, '.topbar-left')).toMatchObject({
+      display: 'grid',
+      'grid-template-columns': 'minmax(0,max-content) minmax(min-content,1fr)',
+    })
+    expect(declarations(styles, '.topbar-left .brand')).toMatchObject({ 'min-width': '0' })
+    expect(declarations(styles, '.topbar-left .brand strong')).toMatchObject({
+      display: 'block',
+      flex: '0 1 auto',
+      'min-width': '0',
+      direction: 'rtl',
+      'text-align': 'left',
+    })
+    expect(declarations(styles, '.brand strong')).toMatchObject({
+      overflow: 'hidden',
+      'text-overflow': 'ellipsis',
+      'white-space': 'nowrap',
+    })
+    expect(declarations(styles, '.topbar-left .top-state')).toMatchObject({
+      display: 'grid',
+      'grid-template-columns': 'minmax(72px,max-content)',
+      'grid-auto-columns': 'max-content',
+      'grid-auto-flow': 'column',
+    })
+    expect(declarations(styles, '.top-state .top-branch code')['max-width']).toBe('clamp(72px,22vw,260px)')
+    expect(styles).not.toContain('.brand strong{display:none}')
+    expect(styles).not.toContain('.top-state>span:nth-child(2){display:none}')
+    expect(styles).not.toMatch(/\.topbar-left \.brand strong\{[^}]*max-width:(110|140)px/)
+    expect(styles).not.toContain('@media(max-width:1120px){.topbar-left .brand strong')
+  })
+
+  it('highlights only the enabled active palette command and keeps unavailable rows muted', () => {
+    expect(declarations(styles, '.palette-command:not(:disabled):hover')).toMatchObject({
+      background: 'var(--hover)',
+      color: 'var(--text)',
+    })
+    expect(declarations(styles, '.palette-command.active:not(:disabled)')).toMatchObject({
+      background: 'var(--hover)',
+      color: 'var(--text)',
+      'box-shadow': 'inset 2px 0 var(--blue)',
+    })
+    expect(declarations(styles, '.palette-command:disabled')).toMatchObject({
+      opacity: '1',
+      color: 'var(--faint)',
+    })
+    expect(styles).not.toContain('.palette-command.active{')
   })
 })
