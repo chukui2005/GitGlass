@@ -87,6 +87,9 @@ app.whenReady().then(async () => {
     const debuggerClient = repoWindow.webContents.debugger
     debuggerClient.attach()
     await debuggerClient.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await debuggerClient.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    })
     const focus = await js(`(() => {
       const field = document.querySelector('.commit-panel textarea')
       field.blur()
