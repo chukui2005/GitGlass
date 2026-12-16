@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.6.13-beta.2](https://github.com/chukui2005/GitGlass/compare/v0.6.13-beta.1...v0.6.13-beta.2) (2026-12-16)
+
+### Features
+
+* add diff reading preferences ([e14048e](https://github.com/chukui2005/GitGlass/commit/e14048e14923ebd15e5e3db3afad381c0a700e94))
+* add interactive rebase for linear history ([f0dcb65](https://github.com/chukui2005/GitGlass/commit/f0dcb65e2304ddbfe4715a97bae126e54177bfed))
+* unstage selected lines inside a staged diff hunk ([469aab5](https://github.com/chukui2005/GitGlass/commit/469aab5fed5a979a981a53df649dfa2f29de10aa))
+* add read-only blame for a selected file version ([d61c18a](https://github.com/chukui2005/GitGlass/commit/d61c18a3af8f6addb0cb6256d786604967ddd8e3))
+* stage selected lines within a diff hunk ([ad51c4c](https://github.com/chukui2005/GitGlass/commit/ad51c4ca7c6420c5bdc078b73e6ad98730d99542))
+
+### Bug Fixes
+
+* refine workbench layout and keyboard navigation ([90f6800](https://github.com/chukui2005/GitGlass/commit/90f6800787c06163b56b433867123055de87e8d2))
+* preserve preferences that exceed the read limit ([84aa147](https://github.com/chukui2005/GitGlass/commit/84aa14791219696a347bc09115a799fd4ef63284))
+* keep the system-theme push in step with appearance saving ([6b40a44](https://github.com/chukui2005/GitGlass/commit/6b40a442237dbffcd8e76554805e4a982559dde3))
+* let language and editor recover after a lock, and repaint the title bar ([6c85c60](https://github.com/chukui2005/GitGlass/commit/6c85c6099c606f111fc867d1fa17a83b58978351))
+* refresh a settings group before writing it after a lock ([de27056](https://github.com/chukui2005/GitGlass/commit/de27056dc136dadd9226a3b4d84eed784c54ebde))
+* never overwrite preferences that are temporarily unreadable ([9a266a5](https://github.com/chukui2005/GitGlass/commit/9a266a57059b6cc619da056d479e2f5f6b748985))
+* keep diff reading preferences readable and durable ([0a0daed](https://github.com/chukui2005/GitGlass/commit/0a0daede6dd9af5b1f93c4da60ecd56690ebde10))
+* fail closed on rebase guard input failures ([87412cc](https://github.com/chukui2005/GitGlass/commit/87412cc8fbadba1554bd7d5cceed306c3df6e371))
+* refuse the rebase todo when the guard cannot read its inputs ([43cfe91](https://github.com/chukui2005/GitGlass/commit/43cfe91f4268dde33c0ce4a75d6a6fcb69167667))
+* unify the rebase editor guard behind a path manifest ([4c3e28f](https://github.com/chukui2005/GitGlass/commit/4c3e28f54facab984ae5ee0926733b21052e3f02))
+* re-check rebase writes at hook time and refuse path guesswork ([1243d29](https://github.com/chukui2005/GitGlass/commit/1243d29d2b5efe954c61cc2a8100a74f59aba36e))
+* close two interactive rebase data-loss windows ([a1b96f2](https://github.com/chukui2005/GitGlass/commit/a1b96f2100d07b7d92eb260bf285e254f48dc01e))
+* protect interactive rebase writes and pin its branch ([e05f044](https://github.com/chukui2005/GitGlass/commit/e05f0446229820333cad66f3a647e6a643213937))
+* disqualify a timed-out reference transaction ([0342245](https://github.com/chukui2005/GitGlass/commit/0342245a2a99948ac3c18d81fa31d9e4c8f119e0))
+* require prepare: ok before writing the index ([aa61816](https://github.com/chukui2005/GitGlass/commit/aa6181604fa6a032b0b04ee378d34aa9be3f2da0))
+* pin line transactions to one repository and guard the index write ([25cb0f6](https://github.com/chukui2005/GitGlass/commit/25cb0f6c7673166fa0a1d71e7f3025751abcaef5))
+* exclude signature output from structured log reads ([28eaaeb](https://github.com/chukui2005/GitGlass/commit/28eaaebff53ebb28aa077b50a7fddafd0cc614fc))
+* parse structured Git reads from raw output ([463a7c0](https://github.com/chukui2005/GitGlass/commit/463a7c0d4e7092aaf90be68a8294a7fc31cd8d8f))
+* harden blame textconv, path parsing and UTF-8 capture ([1d72fdb](https://github.com/chukui2005/GitGlass/commit/1d72fdb2cbdf7ea8977f2de70be0f856cd439cbb))
+* rebuild temporary index cache after line staging ([9a3f945](https://github.com/chukui2005/GitGlass/commit/9a3f945c772455a0f08928701656ce52075e5ac6))
+* inspect index extensions from disk bytes ([84e8357](https://github.com/chukui2005/GitGlass/commit/84e83571e2a2f0794d9d49b3bed9a8a87f77ee06))
+* detect actual sparse index and keep notes translatable ([c3e5921](https://github.com/chukui2005/GitGlass/commit/c3e5921dac99b9aa55d35ae1c74e8c96c74a2e4a))
+* translate line-staging transaction notes and rejections ([51e8a18](https://github.com/chukui2005/GitGlass/commit/51e8a18869965083a19ef4720d1168dddfcbe26f))
+* harden line-staging index transaction ([2a78ccd](https://github.com/chukui2005/GitGlass/commit/2a78ccd7e1237b576082e0cb495439086d48e359))
+* show complete English line-staging success notices ([26ae0a7](https://github.com/chukui2005/GitGlass/commit/26ae0a74f0fff3c98c3a52f0bd9eeb0efb4080b9))
+* serialize line staging with the Git index lock ([79f546c](https://github.com/chukui2005/GitGlass/commit/79f546c0fb64be8c36267137e62bad449a30c4a0))
+
 ## [0.6.13-beta.1](https://github.com/chukui2005/GitGlass/compare/v0.6.12...v0.6.13-beta.1) (2026-12-07)
 
 ### Features
