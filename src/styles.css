@@ -54,7 +54,7 @@
 @media(max-width:1280px){.workspace{grid-template-columns:224px minmax(380px,1fr) 272px}.top-state>span{padding:0 8px}}@media(max-width:1080px){.workspace{grid-template-columns:204px minmax(330px,1fr) 264px}.topbar{gap:10px}.status-panel,.context-panel{padding:14px 10px}.output-grid{grid-template-columns:1fr}.ledger-filter button{padding:4px;font-size:12px}.ledger-filter{gap:2px}}/* 低权重按钮（图标 / 文字 / 批次工具）禁用时只降透明度，不改变尺寸与布局，避免禁用时跳动；
    主/次/远程按钮不走这个兜底，改走上面统一的 sunken + faint 公式。 */
 button:disabled{opacity:.5}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:0s!important}}
 
 /* V0.5.2 history review polish */
 .history-browser{display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0}.history-search{display:flex;align-items:center;gap:7px;padding:9px 20px;border-bottom:1px solid var(--line);background:var(--sunken)}.history-search>svg{position:absolute;margin-left:9px;pointer-events:none;color:var(--muted)}.history-search input{flex:1;min-width:0;padding:6px 9px 6px 30px;border:1px solid var(--line);border-radius:var(--radius);background:#fff;color:var(--text);font-size:12px}.search-count{flex:none;color:var(--muted);font-size:11px}.commit-list{min-height:0;overflow:auto;padding:4px 20px 16px}
