@@ -23,7 +23,7 @@ import { CommitGraph } from "./history-graph.jsx";
 import { presentDiff } from "./diff-presentation.js";
 import { basename, breadcrumbSegments, labelFiles, stageSelectionKey } from "./file-labels.js";
 import { riskLabel } from "./plan-risk.js";
-import { formatLedgerOutput, glanceSummary, intentLabel, recordDurationLabel, recordStatusLabel, recordTypeLabel } from "./workbench-ledger.js";
+import { redactedLedgerSummary, formatLedgerOutput, glanceSummary, intentLabel, recordDurationLabel, recordStatusLabel, recordTypeLabel } from "./workbench-ledger.js";
 import { shortcutLabel } from "./shortcut-policy.js";
 import { getActiveLanguage, t, useI18n } from "./i18n.js";
 
@@ -205,6 +205,34 @@ function hunkLineActionFor(lineActions, hunkIndex, range) {
   );
 }
 
+// 长补丁分段延迟布局。保留所有文本节点，允许连续选择、查找与键盘跳转。
+// 仅组合固定行高的代码行，块头、元数据以及超长行始终参与宽度计算。
+function groupDiffRows(rows, renderRow) {
+  if (rows.length < 500) return rows.map(renderRow);
+  const blocks = [];
+  let pending = [];
+  function flush(end) {
+    if (!pending.length) return;
+    blocks.push(
+      <div key={`lines-${end - pending.length}`} className="diff-block" style={{ "--block-lines": pending.length }}>
+        {pending}
+      </div>,
+    );
+    pending = [];
+  }
+  rows.forEach((row, index) => {
+    if (row.hunkLine != null && row.content.length <= 160) {
+      pending.push(renderRow(row, index));
+      if (pending.length === 64) flush(index + 1);
+    } else {
+      flush(index);
+      blocks.push(renderRow(row, index));
+    }
+  });
+  flush(rows.length);
+  return blocks;
+}
+
 export function DiffContent({ diff, titlePath, hunkActions = null, lineActions = null, onOpenLine = null }) {
   // 块头与元信息行的文案由 presentDiff 按当前界面语言生成，所以语言切换必须重算
   // 这些行；否则英文界面会留着上一轮的中文块头（行号与代码文本不受影响）。
@@ -298,7 +326,7 @@ export function DiffContent({ diff, titlePath, hunkActions = null, lineActions =
       onKeyDown={keyboardEnabled ? handleKeyDown : undefined}
     >
       <div className="diff-rows">
-      {rows.map((row, index) => {
+      {groupDiffRows(rows, (row, index) => {
         // 每一行在渲染时就固定住自己的块序号：块序号是循环里递增的 let，
         // 若被行开关的闭包直接引用，所有行都会读到最后一个块。块头行自增后
         // 才固定，其他行沿用当前块。
@@ -548,7 +576,9 @@ export function BatchStageToolbar({ total, count, loading, onSelectAll, onClear,
 export const LedgerEntry = memo(function LedgerEntry({ record }) {
   useI18n();
   const [expanded, setExpanded] = useState(record.source === "user");
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+  const copyTimer = useRef(null);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
   // displayNote 是应用生成的说明，必须随界面语言翻译；真实 Git 命令、路径和
   // 原始诊断仍使用 displayCommand/command/stderr 原样显示。
   const note = record.displayNote ? t(record.displayNote) : "";
@@ -557,10 +587,15 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
   const failure = record.ok === false;
   const warning = !failure && Boolean(record.stderr);
   const duration = recordDurationLabel(record);
-  async function copy() {
-    await navigator.clipboard?.writeText(command);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1200);
+  async function copy(kind) {
+    try {
+      await navigator.clipboard.writeText(kind === "summary" ? redactedLedgerSummary(record) : command);
+      setCopyStatus(kind);
+    } catch {
+      setCopyStatus("error");
+    }
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopyStatus(""), 1800);
   }
   return (
     <article
@@ -661,11 +696,16 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
           <div className="command-copy">
             <span>{transactionNote ? t("索引事务说明") : t("实际执行命令")}</span>
             <code>{command}</code>
-            <button type="button" onClick={copy} aria-label={transactionNote ? t("复制事务说明") : t("复制完整命令")}>
+            <button type="button" onClick={() => copy("command")} aria-label={transactionNote ? t("复制事务说明") : t("复制完整命令")}>
               <Copy size={13} />
-              {copied ? t("已复制") : t("复制")}
+              {copyStatus === "command" ? t("已复制") : t("复制")}
+            </button>
+            <button type="button" onClick={() => copy("summary")} aria-label={t("复制脱敏摘要")}
+              title={t("只复制命令类型、来源、状态、退出码和耗时，不含参数、路径和输出。")}>
+              {copyStatus === "summary" ? t("已复制") : t("复制脱敏摘要")}
             </button>
           </div>
+          {copyStatus === "error" && <p className="inspector-message" role="alert">{t("无法写入剪贴板，请重试。")}</p>}
           {(record.stdout || record.stderr) && (
             <div className="output-grid">
               {record.stdout && <Output title={t("命令结果")} body={record.stdout} />}
@@ -1257,27 +1297,24 @@ export function CommitInspector({
         placeholder={t("说明此次改动…")}
         maxLength={4096}
       />
-      <div className="commit-batch">
-        <button
-          type="button"
-          className="text-action"
-          disabled={!unstaged.length || loading}
-          onClick={() => onOperate("stageAll")}
-        >
-          {t("暂存全部")}
-        </button>
-        <button
-          type="button"
-          className="text-action"
-          disabled={!staged.length || loading}
-          onClick={() => onOperate("unstageAll")}
-        >
-          {t("取消全部暂存")}
-        </button>
-      </div>
+      {(unstaged.length > 1 || staged.length > 0) && (
+        <div className="commit-batch">
+          {unstaged.length > 1 && (
+            <button type="button" className="text-action" disabled={loading} onClick={() => onOperate("stageAll")}>
+              {t("暂存全部")}
+            </button>
+          )}
+          {staged.length > 0 && (
+            <button type="button" className="text-action" disabled={loading} onClick={() => onOperate("unstageAll")}>
+              {t("取消全部暂存")}
+            </button>
+          )}
+        </div>
+      )}
       <button
         type="button"
         className="primary-action commit-submit"
+        aria-describedby="commit-hint"
         disabled={!ready || loading}
         onClick={() => onOperate("commit", { message })}
         title={t("{shortcut} 提交", { shortcut: shortcutLabel("Enter", platform) })}
@@ -1285,7 +1322,7 @@ export function CommitInspector({
       >
         {staged.length === 1 ? t("提交 1 个文件") : staged.length ? t("提交 {count} 个文件", { count: staged.length }) : t("提交")}
       </button>
-      <p className="inspector-hint">{commitHint}</p>
+      <p id="commit-hint" className="inspector-hint">{commitHint}</p>
       {ready && preview && (
         <div className="command-preview">
           <span>{t("提交命令预览")}</span>
@@ -1426,11 +1463,7 @@ export function RecoveryContext({ entries, reason, loading, onRescue, onClose })
 export function SidebarRemote({
   remote,
   branches = [],
-  files,
   loading,
-  onFetch,
-  onPush,
-  onPull,
   onAddRemote,
   onEditRemote,
   onCheckout,
@@ -1452,15 +1485,6 @@ export function SidebarRemote({
             disabled={loading}
           >
             ＋
-          </button>
-          <button
-            type="button"
-            aria-label={t("获取远程更新（先查看计划）")}
-            title={t("获取远程更新（先查看计划，不会立即执行）")}
-            onClick={onFetch}
-            disabled={loading || !remote.remotes?.length}
-          >
-            <ArrowClockwise size={14} />
           </button>
         </span>
       </div>
@@ -1495,14 +1519,6 @@ export function SidebarRemote({
                 <span>{remote.upstream.ref}</span>
                 <b className={remote.ahead > 0 ? "ahead" : ""}>↑ {remote.ahead}</b>
                 <b className={remote.behind > 0 ? "behind" : ""}>↓ {remote.behind}</b>
-              </div>
-              <div className="remote-actions">
-                <button type="button" disabled={loading || remote.ahead <= 0} onClick={onPush}>
-                  {t("推送")}
-                </button>
-                <button type="button" disabled={loading || remote.behind <= 0 || files.length > 0} onClick={onPull}>
-                  {t("拉取")}
-                </button>
               </div>
             </>
           ) : (

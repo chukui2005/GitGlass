@@ -56,6 +56,8 @@ export function useRemoteOverview({
   setFocusedOperationId,
 }) {
   const [remote, setRemote] = useState(/** @type {any} */ (null));
+  const [fetchTimes, setFetchTimes] = useState(() => new Map());
+  const fetchKey = JSON.stringify([repo, remote?.remote?.name, remote?.remote?.url]);
   const [remoteBranches, setRemoteBranches] = useState(/** @type {any[]} */ ([]));
   const [remotePlan, setRemotePlan] = useState(/** @type {any} */ (null));
   const [remoteTask, setRemoteTask] = useState(/** @type {RemoteTask | null} */ (null));
@@ -98,7 +100,13 @@ export function useRemoteOverview({
       pull: "已以快进方式拉取远程更新。",
     };
     setNotice(executionNotice(remoteSuccess[remotePlan.kind] || "远程操作已完成。", result.execution));
-    if (result.execution?.ok) setRemotePlan(null);
+    if (result.execution?.ok) {
+      if (remotePlan.kind === "fetch") {
+        const completed = new Date();
+        setFetchTimes(previous => new Map(previous).set(fetchKey, completed));
+      }
+      setRemotePlan(null);
+    }
     await refreshAll();
     setLoading(false);
   }
@@ -278,6 +286,7 @@ export function useRemoteOverview({
     requestFirstPush: () => prepareRemoteTask("first-push"),
     confirmRemoteTask,
     /** 顶栏与侧栏的三个入口：语义化名字，参数已经固定。 */
+    lastFetch: fetchTimes.get(fetchKey),
     fetch: () => requestRemote("fetch"),
     push: () => requestRemote("push"),
     pull: () => requestRemote("pull"),

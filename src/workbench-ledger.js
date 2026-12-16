@@ -252,3 +252,24 @@ export function reuseUnchangedRecords(previous, next) {
     return existing && sameRecord(existing, record) ? existing : record
   })
 }
+
+
+// 只输出固定词表与数值。命令参数、意图、仓库路径、输出和异常文本均可能含私人数据。
+const shareableVerbs = new Set([
+  'add', 'apply', 'branch', 'checkout', 'cherry-pick', 'clone', 'commit', 'diff',
+  'fetch', 'log', 'merge', 'pull', 'push', 'rebase', 'remote', 'restore', 'revert',
+  'show', 'stash', 'status', 'switch', 'reset', 'rev-parse', 'reflog',
+])
+
+export function redactedLedgerSummary(record) {
+  const args = Array.isArray(record.argv) ? record.argv : []
+  const verb = args[0] === 'git' ? args[1] : args[0]
+  const duration = recordDurationLabel(record)
+  return [
+    shareableVerbs.has(verb) ? 'git ' + verb : 'Git',
+    recordTypeLabel(record.source),
+    recordStatusLabel(record),
+    Number.isSafeInteger(record.exitCode) && t('退出码 {code}', { code: record.exitCode }),
+    duration && t('耗时 {duration}', { duration }),
+  ].filter(Boolean).join(' · ')
+}

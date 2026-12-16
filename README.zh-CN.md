@@ -4,68 +4,59 @@
 
 <h1 align="center">GitGlass</h1>
 
-<p align="center"><strong>每一次 Git 改变仓库前，都值得先看清它。</strong></p>
+<p align="center"><strong>一款开源的 Windows Git 图形客户端，让你看清每次操作背后的 Git 命令。</strong></p>
 
-<p align="center">GitGlass 是本地优先的桌面 Git 工作台：审阅真实命令、检查改动，再安心提交。</p>
+<p align="center">查看文件差异、按块暂存、管理分支、浏览提交历史。GitGlass 调用本机 Git，在命令账本中记录实际执行的命令和结果。</p>
 
 <p align="center"><a href="README.md">English</a> | 简体中文</p>
 
-<p align="center"><a href="https://github.com/chukui2005/GitGlass/releases/latest">下载最新稳定版</a></p>
+<p align="center"><a href="https://github.com/chukui2005/GitGlass/releases/latest">下载 Windows x64 稳定版</a> · <a href="docs/assets/readme/workflow.mp4">观看 15 秒演示</a></p>
 
 <!-- section:hero -->
 
-![GitGlass 工作区正在审阅未暂存改动](docs/assets/readme/workspace-light.png)
+[![GitGlass 正在审阅 theme.ts 的改动](docs/assets/readme/workflow-cover.png)](docs/assets/readme/workflow.mp4)
 
-从熟悉的审阅流程开始：选中改动文件、查看真实 Git Diff，再决定是否暂存。
+**15 秒演示 · 1080p · 60 FPS · MP4**　点击封面，查看如何只暂存一处改动、核对命令并在历史中找到新提交。演示使用开发版中文界面，布局与稳定版可能略有不同。
 
 <!-- section:why-gitglass -->
-
 ## 为什么选择 GitGlass
 
-- **命令账本。** 审阅实际执行的 Git argv、工作目录、stdout、stderr、退出码，以及操作来自用户还是系统读取。
-- **明确的安全边界。** 有风险的操作遵循“计划、确认、再校验”流程；GitGlass 不会悄悄执行 force push、`reset --hard` 或 rebase。
-- **面向审阅的历史记录。** 查看提交详情和真实 Diff、比较提交、跟踪文件历史，并在不改变工作区的前提下筛选历史。
-- **本地优先。** GitGlass 调用用户本机安装的 Git，不会把 Git 操作或仓库内容上传到云端。
+一个文件里既有要提交的修复，又有还在调试的代码？在差异视图中只暂存修复所在的改动块，再切到暂存区核对这次提交的内容。
+
+想知道点击「拉取」后发生了什么？执行前可以查看计划，执行后可以在命令账本里查看 `git pull --ff-only` 的参数和输出。如果本地和远程分支已经分叉，拉取会停止，由你决定如何合并。
 
 <!-- section:features -->
-
 ## 功能概览
 
 ### 透明执行
 
-- 在命令账本中审阅用户操作和后台读取。
-- 查看一次执行的准确 argv、工作目录、输出、错误与退出状态。
-- 从单条账本记录复制命令和诊断输出。
+- 在命令账本中区分手动操作和后台读取，查看命令参数、工作目录、输出和退出码。
+- 排查失败原因时，展开技术详情，复制命令或诊断信息。
 
 ### 日常工作区
 
-- 通过真实 Git Diff 查看工作区和暂存区的文件状态。
-- 在提交前暂存、取消暂存，或批量选择已跟踪的改动。
-- 在同一个工作区创建提交并查看本地分支。
+- 按改动块或文件暂存，批量选择文件，撤销暂存并创建提交。
+- 创建、切换和合并本地分支，预览获取（Fetch）、拉取（Pull）和推送（Push）操作。
+- 临时要切换任务时，用 Stash 搁置未提交的改动，回来后再应用到工作区。
 
 ### 历史与审阅
 
-- 查看近期提交、统计、改动文件与完整 Diff。
-- 以固定的“基准到对比”方向比较两个提交。
-- 按关键词、作者、本地分支和已跟踪文件筛选历史，并查看文件历史。
+- 按关键词、作者、分支或文件筛选提交历史，查看单个文件的演变。
+- 比较两次提交，查看改动统计、文件列表和逐行差异。
 
 ### 安全与恢复
 
-- 预览并确认常规 Fetch、Push 与 `pull --ff-only` 操作。
-- 仅在查看 Diff 并输入文件名后，丢弃单个已跟踪、未暂存文件的改动。
-- 删除已合并且非当前的本地分支，并从 reflog 条目创建救援分支。
-
-### 当前限制
-
-- 当前支持 Windows x64。请安装 Git，并确保命令行可以使用 `git`。
-- GitGlass 不支持 force push、删除远程分支、自动 merge、rebase、stash 或 `reset --hard`。
-- Windows 安装包尚未签名，Windows SmartScreen 可能显示“未知发布者”提示。
+- 丢弃单个已跟踪文件的未暂存改动前，先查看差异并输入文件名确认。
+- 从 Git 引用日志（reflog）中的历史位置创建救援分支。
+- 界面不提供强制推送、删除远程分支或 `git reset --hard` 操作。
 
 <!-- section:download -->
 
 ## 下载与安装
 
 [最新稳定版](https://github.com/chukui2005/GitGlass/releases/latest)提供 Windows x64 安装包和便携 ZIP。
+
+需要安装 Git，并确保命令行可以使用 `git`。Windows 安装包尚未签名，SmartScreen 可能显示“未知发布者”提示。
 
 ### NSIS 安装包
 
@@ -109,10 +100,11 @@ npm run dev
 深入资料请参阅[架构说明](docs/architecture.md)、[设计](docs/design.md)、[QA 报告](docs/archive/qa-v0.4.md)、[发布说明](docs/releasing.md)和[贡献指南](CONTRIBUTING.md)。
 
 <!-- section:security -->
-
 ## 安全边界
 
-GitGlass 使用机器上已安装的 Git，并通过命令账本让每条实际执行的命令都可审阅。它不收集、上传或托管仓库内容。请通过 [GitHub Issues](https://github.com/chukui2005/GitGlass/issues) 报告安全问题。
+GitGlass 在本机调用 Git，无需注册 GitGlass 账号。获取、拉取和推送会与配置的远程仓库通信。公开分享命令账本或诊断信息前，请检查路径、远程地址和输出中是否含有敏感信息。
+
+请通过 [GitHub Issues](https://github.com/chukui2005/GitGlass/issues) 报告安全问题。
 
 <!-- section:license -->
 

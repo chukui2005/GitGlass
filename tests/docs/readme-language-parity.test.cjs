@@ -18,6 +18,14 @@ describe('Bilingual README parity', () => {
   const english = fs.readFileSync(englishPath, 'utf8')
   const chinese = fs.readFileSync(chinesePath, 'utf8')
 
+  it('links the demo cover to a local MP4 in both languages', () => {
+    const video = 'docs/assets/readme/workflow.mp4'
+    for (const readme of [english, chinese]) {
+      expect(readme).toContain(`(docs/assets/readme/workflow-cover.png)](${video})`)
+    }
+    expect(fs.statSync(path.join(root, video)).size).toBeGreaterThan(0)
+  })
+
   it('keeps both full-language homepages and reciprocal language links', () => {
     expect(fs.existsSync(englishPath)).toBe(true)
     expect(fs.existsSync(chinesePath)).toBe(true)

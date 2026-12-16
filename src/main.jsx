@@ -1,7 +1,8 @@
+import { BranchMenu, SyncButtons } from "./branch-menu.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowClockwise,
+  CaretDown,
   ArrowCounterClockwise,
   ArrowSquareOut,
   ArrowsDownUp,
@@ -124,7 +125,7 @@ function buildPaletteCommands({
   return [
     { id: "open-repository", label: t("打开仓库"), shortcut: commandShortcut, keywords: "打开 文件夹 仓库 open folder repository", ...availability.openRepository, run: actions.chooseRepo },
     { id: "clone-repository", label: t("克隆仓库"), keywords: "克隆 地址 远程 下载 仓库 clone remote", ...availability.cloneRepository, run: actions.openClone },
-    { id: "stash-save", label: t("保存 Stash…"), keywords: "stash 暂存 暂存区 保存 save", ...stashSave, run: actions.openStashSave },
+    { id: "stash-save", label: t("保存 Stash…"), keywords: "stash 搁置改动 暂存 暂存区 保存 save", ...stashSave, run: actions.openStashSave },
     // ⟳ 常驻按钮已降级（0.6.5 验收反馈 #21）：自动刷新正常时没有手动入口，
     // watcher 不可用时才在面板里提供手动重读；label 写明「不联网」以区别「获取…」。
     ...(watcherActive
@@ -186,7 +187,12 @@ export function App() {
   const [stagedOverview, setStagedOverview] = useState({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
   // 总览是否展开由 App 持有：只有这样「收起后不再跟随刷新、重新展开才按需读取」才成立。
   const [stagedOverviewOpen, setStagedOverviewOpen] = useState(false);
-  const [message, setMessage] = useState("");
+  // 仅在当前窗口内记住各仓库草稿，不把提交说明写入本地存储。
+  const [drafts, setDrafts] = useState(() => new Map());
+  const message = drafts.get(repo) || "";
+  function setMessage(value) {
+    setDrafts(previous => new Map(previous).set(repo, value));
+  }
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState(null);
   // 悬停或聚焦在横幅内（含 × / 钉住按钮）时暂停自动收起，离开后重新计时。
@@ -351,6 +357,7 @@ export function App() {
     remotePlan,
     setRemotePlan,
     fetch: fetchRemote,
+    lastFetch,
     push: pushRemote,
     pull: pullRemote,
     confirmRemote,
@@ -472,6 +479,8 @@ export function App() {
     [unstaged, stageSelection],
   );
   const checkedCount = checkedForStaging.length;
+  // 批量操作后若还留有勾选，保留工具条直到用户清空或处理完。
+  const showBatch = unstaged.length > 1 || checkedCount > 0;
   const ledgerCounts = useMemo(() => countBySource(records), [records]);
   const visibleRecords = useMemo(
     () => filterLedgerRecords(records, ledgerFilter, focusedOperationId),
@@ -524,11 +533,17 @@ export function App() {
     (async () => {
       const resume = await window.gitglass.getUpdateResume();
       if (resume) {
-        setMessage(resume.commitMessage);
         setHistoryMode(resume.historyMode);
       }
-      await refreshAllRef.current?.();
-      if (resume) await window.gitglass.consumeUpdateResume();
+      const initial = await refreshAllRef.current?.();
+      if (resume && initial?.ok) {
+        // 更新重启时原仓库可能离线，草稿仍归原路径，不显示在回退打开的仓库里。
+        const path = resume.repoPath || initial.state.path;
+        if (path) {
+          setDrafts(previous => previous.has(path) ? previous : new Map(previous).set(path, resume.commitMessage));
+        }
+        await window.gitglass.consumeUpdateResume();
+      }
     })().catch(() => setNotice({ type: "error", text: "无法恢复工作区，请重新打开仓库。" }));
   }, [setHistoryMode]);
   useEffect(() => {
@@ -1066,12 +1081,32 @@ export function App() {
     setLoading(true);
     // 0.6.6-beta 验收反馈：操作不再自动弹出命令账本；成功与否由通知横幅表达，
     // 收起态的账本摘要行（最近：xx）仍然可见，需要细节时用户自己展开。
-    const result = await window.gitglass.operate(action, payload);
-    setFocusedOperationId(result.execution?.operationId || null);
-    setNotice(operationNotice(action, result));
-    if (result.commit) setMessage("");
-    await refreshAll();
-    setLoading(false);
+    let completed = false;
+    try {
+      const result = await window.gitglass.operate(action, payload);
+      completed = Boolean(result.execution?.ok);
+      setFocusedOperationId(result.execution?.operationId || null);
+      setNotice(operationNotice(action, result));
+      if (action === "commit" && result.commit && result.execution?.ok !== false) {
+        setDrafts(previous => {
+          // Git 运行期间仍允许编辑，提交成功也不能清掉刚写的下一条说明。
+          if (previous.get(repo) !== payload.message) return previous;
+          const next = new Map(previous);
+          next.delete(repo);
+          return next;
+        });
+      }
+      await refreshAll();
+    } catch {
+      setNotice({
+        type: "error",
+        text: completed
+          ? "操作已完成，但刷新失败。请核对工作区状态，避免重复执行。"
+          : "无法确认操作结果，请先核对工作区状态和命令账本。",
+      });
+    } finally {
+      setLoading(false);
+    }
   }
   const shortcutPlatform = navigator.userAgent;
   const commandShortcut = shortcutLabel("K", shortcutPlatform);
@@ -1216,12 +1251,26 @@ export function App() {
     setHistoryMode(false);
     requestAnimationFrame(() => document.querySelector(".conflict-panel .conflict-select")?.focus());
   }
+  // 计划取代右栏详情，返回后原来的按钮会重新挂载。
+  const historyReturnTarget = useRef(null);
+  const historyActionButtons = useRef({});
+  function cancelHistoryPlan(name, cancel) {
+    historyReturnTarget.current = historyMode ? name : null;
+    cancel();
+  }
+  useEffect(() => {
+    const name = historyReturnTarget.current;
+    if (!name || loading) return;
+    historyReturnTarget.current = null;
+    if (historyMode) historyActionButtons.current[name]?.focus();
+  }, [historyMode, loading, cherry.cherryTask, revert.revertTask, rebase.rebaseTask]);
+
   function escapeCurrentContext() {
     if (settingsOpen) { closeSettings(); return; }
     if (stash.task) { stash.cancel(); return; }
-    if (cherry.cherryTask) { cherry.cancelCherryPick(); return; }
-    if (revert.revertTask) { revert.cancelRevert(); return; }
-    if (rebase.rebaseTask) { rebase.cancelRebase(); return; }
+    if (cherry.cherryTask) { cancelHistoryPlan("cherry", cherry.cancelCherryPick); return; }
+    if (revert.revertTask) { cancelHistoryPlan("revert", revert.cancelRevert); return; }
+    if (rebase.rebaseTask) { cancelHistoryPlan("rebase", rebase.cancelRebase); return; }
     if (safetyPlan) { setSafetyPlan(null); return; }
     if (branchPlan) { setBranchPlan(null); return; }
     if (remotePlan) { setRemotePlan(null); return; }
@@ -1360,7 +1409,7 @@ export function App() {
       loading={loading}
       onPrepare={cherry.prepareCherryPick}
       onConfirm={cherry.confirmCherryPick}
-      onCancel={cherry.cancelCherryPick}
+      onCancel={() => cancelHistoryPlan("cherry", cherry.cancelCherryPick)}
     />
   ) : revert.revertTask ? (
     <RevertContext
@@ -1368,7 +1417,7 @@ export function App() {
       loading={loading}
       onPrepare={revert.prepareRevert}
       onConfirm={revert.confirmRevert}
-      onCancel={revert.cancelRevert}
+      onCancel={() => cancelHistoryPlan("revert", revert.cancelRevert)}
     />
   ) : rebase.rebaseTask ? (
     <RebaseContext
@@ -1379,7 +1428,7 @@ export function App() {
       onToggleFixup={(index) => rebase.adjustRebase(toggleRebaseFixup(rebase.rebaseTask?.order, index))}
       onPrepare={() => rebase.prepareRebase({ reload: true })}
       onConfirm={rebase.confirmRebase}
-      onCancel={rebase.cancelRebase}
+      onCancel={() => cancelHistoryPlan("rebase", rebase.cancelRebase)}
     />
   ) : safetyPlan ? (
     <SafetyContext
@@ -1534,10 +1583,103 @@ export function App() {
             <strong title={repo || ""}>{repo ? basename(repo) : t("未打开仓库")}</strong>
           </div>
           <div className="top-state">
-            <span className="top-branch">
-              <GitBranch size={14} aria-hidden="true" />
-              <code title={state.branch || ""}>{state.branch || "—"}</code>
-            </span>
+            {repo && (
+              <BranchMenu key={repo} branch={state.branch} onAction={() => setHistoryMode(false)}>
+                <section className="branch-list">
+                  <div className="section-label">
+                    <span>{t("本地分支")}</span>
+                    <b>{branches.length}</b>
+                  </div>
+                  {branches.map((branch) => {
+                    const current =
+                      branchName(branch) === state.branch || branch.current;
+                    return (
+                      <div className="branch-item" key={branchName(branch)}>
+                        <button
+                          type="button"
+                          className={`branch-row ${current ? "current" : ""}`}
+                          onClick={() => requestSwitch(branch)}
+                          disabled={loading}
+                        >
+                          <GitBranch size={14} />
+                          <code title={branchName(branch)}>{branchName(branch)}</code>
+                          {current && <span>{t("当前")}</span>}
+                        </button>
+                        {!current && (
+                          <button
+                            type="button"
+                            className="branch-delete"
+                            aria-label={t("删除已合并分支 {branch}", { branch: branchName(branch) })}
+                            title={t("删除已合并分支")}
+                            onClick={() =>
+                              requestDeleteMergedBranch(branchName(branch))
+                            }
+                            disabled={loading}
+                          >
+                            <Trash size={14} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <div className="branch-create">
+                    <input
+                      name="branch-name"
+                      autoComplete="off"
+                      value={newBranch}
+                      onChange={(event) => setNewBranch(event.target.value)}
+                      placeholder={t("新分支名称")}
+                      aria-label={t("新分支名称")}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-action"
+                      disabled={!newBranch.trim() || loading}
+                      onClick={() => requestSwitch(newBranch, true)}
+                    >
+                      {t("创建")}
+                    </button>
+                  </div>
+                </section>
+                <section className="merge-entry" aria-label={t("合并")}>
+                  <div className="section-label">
+                    <span>{t("合并")}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary-action merge-action"
+                    aria-label={t("合并分支")}
+                    title={t("合并分支（先查看计划，不会立即执行）")}
+                    disabled={loading}
+                    onClick={merge.startMerge}
+                  >
+                    <GitMerge size={15} aria-hidden="true" />
+                    {t("合并分支…")}
+                  </button>
+                </section>
+                <SidebarRemote
+                  remote={remote}
+                  branches={remoteBranches}
+                  loading={loading}
+                  onAddRemote={() => openRemoteConfig("add")}
+                  onEditRemote={(entry) => openRemoteConfig("set-url", entry)}
+                  onCheckout={(entry) => requestCheckoutRemote(entry.full)}
+                  onSetUpstream={(entry) => requestSetUpstream(entry.full)}
+                  onFirstPush={requestFirstPush}
+                />
+              </BranchMenu>
+            )}
+            <SyncButtons
+              hasRepo={Boolean(repo)}
+              remote={remote}
+              dirty={state.files.length > 0}
+              loading={loading}
+              lastFetch={lastFetch}
+              onFetch={fetchRemote}
+              onPush={remote?.upstream ? pushRemote : requestFirstPush}
+              onPull={pullRemote}
+              onAction={() => setHistoryMode(false)}
+            />
             <span className={`top-changes ${state.files.length ? "dirty" : "clean"}`}>
               {repo
                 ? state.files.length
@@ -1545,16 +1687,6 @@ export function App() {
                   : t("工作区干净")
                 : t("等待仓库")}
             </span>
-            {remote?.upstream && (
-              <span className="sync-counts">
-                <b className={remote.ahead > 0 ? "ahead" : ""}>
-                  ↑ {remote.ahead}
-                </b>
-                <b className={remote.behind > 0 ? "behind" : ""}>
-                  ↓ {remote.behind}
-                </b>
-              </span>
-            )}
           </div>
         </div>
         <nav className="view-switch" aria-label={t("视图")}>
@@ -1659,17 +1791,6 @@ export function App() {
           >
             <CloudArrowDown size={15} />
             <span className="top-action-label">{t("克隆")}</span>
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            aria-label={t("获取远程更新（先查看计划）")}
-            title={t("联网拉取远程更新（先生成计划，不会立即执行）")}
-            disabled={!repo || loading || !remote?.remotes?.length}
-            onClick={fetchRemote}
-          >
-            <ArrowClockwise size={15} />
-            <span className="top-action-label">{t("获取…")}</span>
           </button>
         </div>
       </header>
@@ -1778,7 +1899,7 @@ export function App() {
                 className="text-action"
                 aria-label={t("清除比较选择")}
                 title={t("清除比较选择")}
-                onClick={clearCompare}
+                onClick={() => { clearCompare(); historySearchRef.current?.focus(); }}
               >
                 {t("清除比较选择")}
               </button>
@@ -1934,7 +2055,7 @@ export function App() {
               loading={loading}
               onPrepare={cherry.prepareCherryPick}
               onConfirm={cherry.confirmCherryPick}
-              onCancel={cherry.cancelCherryPick}
+              onCancel={() => cancelHistoryPlan("cherry", cherry.cancelCherryPick)}
             />
           ) : revert.revertTask ? (
             <RevertContext
@@ -1942,7 +2063,7 @@ export function App() {
               loading={loading}
               onPrepare={revert.prepareRevert}
               onConfirm={revert.confirmRevert}
-              onCancel={revert.cancelRevert}
+              onCancel={() => cancelHistoryPlan("revert", revert.cancelRevert)}
             />
           ) : rebase.rebaseTask ? (
             <RebaseContext
@@ -1953,7 +2074,7 @@ export function App() {
               onToggleFixup={(index) => rebase.adjustRebase(toggleRebaseFixup(rebase.rebaseTask?.order, index))}
               onPrepare={() => rebase.prepareRebase({ reload: true })}
               onConfirm={rebase.confirmRebase}
-              onCancel={rebase.cancelRebase}
+              onCancel={() => cancelHistoryPlan("rebase", rebase.cancelRebase)}
             />
           ) : historyFile ? (
             <div className="inspector-flow">
@@ -2026,6 +2147,7 @@ export function App() {
               <button
                 type="button"
                 className="secondary-button"
+                ref={node => { historyActionButtons.current.cherry = node; }}
                 onClick={() => cherry.requestCherryPick(historySelected)}
                 disabled={loading}
                 title={t("把这个提交遴选到当前分支（先预览，不会立即执行）")}
@@ -2039,6 +2161,7 @@ export function App() {
               <button
                 type="button"
                 className="secondary-button"
+                ref={node => { historyActionButtons.current.revert = node; }}
                 onClick={() => revert.requestRevert(historySelected)}
                 disabled={loading}
                 title={t("撤销这个提交在当前分支上的变更（先预览，不会立即执行）")}
@@ -2052,6 +2175,7 @@ export function App() {
               <button
                 type="button"
                 className="secondary-button"
+                ref={node => { historyActionButtons.current.rebase = node; }}
                 onClick={() => rebase.requestRebase(historySelected)}
                 disabled={loading}
                 title={t("改写所选基点之后的提交（先预览，不会立即执行）")}
@@ -2117,7 +2241,7 @@ export function App() {
               </section>
             </div>
           ) : (
-            <div className="inspector-flow">
+            <div className="inspector-flow history-selection-hint">
               <h2>{t("选择一个提交")}</h2>
               <p className="inspector-copy">{t("这是只读审阅，不会切换分支或改写工作区。选中提交后可查看详情、文件 Diff，并可将两个提交加入比较。")}</p>
             </div>
@@ -2142,147 +2266,66 @@ export function App() {
                 onContinue={merge.continueMerge}
                 onAbort={merge.requestAbort}
               />
-              <FileSection
-                title={t("未暂存改动")}
-                files={unstaged}
-                emptyText={t(state.files.length ? "没有未暂存的改动。" : "工作区干净，没有待暂存的改动。")}
-                selected={selected}
-                onSelect={loadDiff}
-                onStage={(file) => operate("stage", { path: file.path })}
-                toolbar={
-                  <BatchStageToolbar
-                    total={unstaged.length}
-                    count={checkedCount}
-                    loading={loading}
-                    onSelectAll={selectAllUnstaged}
-                    onClear={clearStageSelection}
-                    onStageSelected={() =>
-                      operate("stageSelected", {
-                        paths: checkedForStaging.map((file) => file.path),
-                      })
-                    }
-                  />
-                }
-                checkable
-                isChecked={(file) =>
-                  stageSelection.has(stageSelectionKey(file.area, file.path))
-                }
-                onToggleCheck={toggleStageSelection}
-                busy={loading}
-              />
-              <FileSection
-                title={t("已暂存改动")}
-                files={staged}
-                emptyText={t("没有已暂存的改动。")}
-                selected={selected}
-                onSelect={loadDiff}
-                onStage={(file) => operate("unstage", { path: file.path })}
-                busy={loading}
-              />
+              {state.files.length > 0 && <>
+                <FileSection
+                  title={t("未暂存改动")}
+                  files={unstaged}
+                  emptyText={t("没有未暂存的改动。")}
+                  selected={selected}
+                  onSelect={loadDiff}
+                  onStage={(file) => operate("stage", { path: file.path })}
+                  toolbar={showBatch && (
+                    <BatchStageToolbar
+                      total={unstaged.length}
+                      count={checkedCount}
+                      loading={loading}
+                      onSelectAll={selectAllUnstaged}
+                      onClear={clearStageSelection}
+                      onStageSelected={() =>
+                        operate("stageSelected", {
+                          paths: checkedForStaging.map((file) => file.path),
+                        })
+                      }
+                    />
+                  )}
+                  checkable={showBatch}
+                  isChecked={(file) =>
+                    stageSelection.has(stageSelectionKey(file.area, file.path))
+                  }
+                  onToggleCheck={toggleStageSelection}
+                  busy={loading}
+                />
+                <FileSection
+                  title={t("已暂存改动")}
+                  files={staged}
+                  emptyText={t("没有已暂存的改动。")}
+                  selected={selected}
+                  onSelect={loadDiff}
+                  onStage={(file) => operate("unstage", { path: file.path })}
+                  busy={loading}
+                />
+              </>}
               {!state.files.length && (
                 <div className="clean-state">
                   <CheckCircle size={17} weight="fill" />
                   {t("工作区干净，没有待暂存的改动。")}
                 </div>
               )}
-              <section className="branch-list">
-                <div className="section-label">
-                  <span>{t("本地分支")}</span>
-                  <b>{branches.length}</b>
-                </div>
-                {branches.map((branch) => {
-                  const current =
-                    branchName(branch) === state.branch || branch.current;
-                  return (
-                    <div className="branch-item" key={branchName(branch)}>
-                      <button
-                        type="button"
-                        className={`branch-row ${current ? "current" : ""}`}
-                        onClick={() => requestSwitch(branch)}
-                        disabled={loading}
-                      >
-                        <GitBranch size={14} />
-                        <code>{branchName(branch)}</code>
-                        {current && <span>{t("当前")}</span>}
-                      </button>
-                      {!current && (
-                        <button
-                          type="button"
-                          className="branch-delete"
-                          aria-label={t("删除已合并分支 {branch}", { branch: branchName(branch) })}
-                          title={t("删除已合并分支")}
-                          onClick={() =>
-                            requestDeleteMergedBranch(branchName(branch))
-                          }
-                          disabled={loading}
-                        >
-                          <Trash size={14} />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-                <div className="branch-create">
-                  <input
-                    name="branch-name"
-                    autoComplete="off"
-                    value={newBranch}
-                    onChange={(event) => setNewBranch(event.target.value)}
-                    placeholder={t("新分支名称")}
-                    aria-label={t("新分支名称")}
-                  />
-                  <button
-                    type="button"
-                    className="secondary-action"
-                    disabled={!newBranch.trim() || loading}
-                    onClick={() => requestSwitch(newBranch, true)}
-                  >
-                    {t("创建")}
-                  </button>
-                </div>
-              </section>
-              <StashSection
-                entries={stash.entries}
-                listReason={stash.listReason}
-                truncated={stash.truncated}
-                selectedId={stash.selectedId}
-                loading={loading}
-                onSelect={stash.select}
-                onApply={stash.openApply}
-                onSave={stash.openSave}
-                onRefresh={stash.refresh}
-              />
-              {/* 合并是仓库级动作，与「创建分支」同处左栏：省略号表示只生成计划。 */}
-              <section className="merge-entry" aria-label={t("合并")}>
-                <div className="section-label">
-                  <span>{t("合并")}</span>
-                </div>
-                <button
-                  type="button"
-                  className="secondary-action merge-action"
-                  aria-label={t("合并分支")}
-                  title={t("合并分支（先查看计划，不会立即执行）")}
-                  disabled={loading}
-                  onClick={merge.startMerge}
-                >
-                  <GitMerge size={15} aria-hidden="true" />
-                  {t("合并分支…")}
-                </button>
-              </section>
-              <SidebarRemote
-                remote={remote}
-                branches={remoteBranches}
-                files={state.files}
-                loading={loading}
-                onFetch={fetchRemote}
-                onPush={pushRemote}
-                onPull={pullRemote}
-                onAddRemote={() => openRemoteConfig("add")}
-                onEditRemote={(entry) => openRemoteConfig("set-url", entry)}
-                onCheckout={(entry) => requestCheckoutRemote(entry.full)}
-                onSetUpstream={(entry) => requestSetUpstream(entry.full)}
-                onFirstPush={requestFirstPush}
-              />
+              <details className="stash-drawer" key={repo}>
+                <summary><CaretDown size={13} />{t("搁置改动")} <b>{stash.entries.length}</b></summary>
+                <p>{t("把未完成的改动临时保存到本地，稍后再应用。")}</p>
+                <StashSection
+                  entries={stash.entries}
+                  listReason={stash.listReason}
+                  truncated={stash.truncated}
+                  selectedId={stash.selectedId}
+                  loading={loading}
+                  onSelect={stash.select}
+                  onApply={stash.openApply}
+                  onSave={stash.openSave}
+                  onRefresh={stash.refresh}
+                />
+              </details>
             </>
           ) : (
             <div className="empty-repo">

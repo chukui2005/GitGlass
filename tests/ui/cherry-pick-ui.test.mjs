@@ -229,7 +229,8 @@ describe('cherry-pick from history review (rendered)', () => {
       ),
     ).toBeInTheDocument()
     expect(panel.getByRole('button', { name: '确认遴选' })).toBeEnabled()
-    expect(panel.getByRole('button', { name: '返回' })).toBeInTheDocument()
+    await user.click(panel.getByRole('button', { name: '返回' }))
+    expect(await screen.findByRole('button', { name: '遴选此提交…' })).toHaveFocus()
   })
 
   it('shows the main-process reason instead of a plan when the prepare is blocked', async () => {

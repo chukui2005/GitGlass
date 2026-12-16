@@ -95,6 +95,7 @@ async function renderRemote(overrides = {}) {
     ...overrides,
   })
   const user = userEvent.setup()
+  await user.click(await screen.findByLabelText("管理分支与远程仓库"))
   await waitFor(() => {
     expect(screen.getByText('远程跟踪分支')).toBeInTheDocument()
   })
@@ -309,5 +310,41 @@ describe('first push with upstream in the workbench (rendered)', () => {
     // 预览是一次性的：失败后计划清空，必须重新预览才能再确认。
     expect(panel.queryByRole('button', { name: '确认首次推送并设置上游' })).toBeNull()
     expect(screen.getByRole('heading', { name: '首次推送并设置上游' })).toBeInTheDocument()
+  })
+})
+
+describe('branch menu and sync toolbar', () => {
+  it('closes the branch menu on Escape and returns focus', async () => {
+    const { user } = await renderRemote()
+    const trigger = screen.getByLabelText('管理分支与远程仓库')
+    expect(trigger.closest('details')).toHaveAttribute('open')
+    expect(document.querySelector('.status-panel .branch-list')).toBeNull()
+    await user.keyboard('{Escape}')
+    expect(trigger.closest('details')).not.toHaveAttribute('open')
+    expect(trigger).toHaveFocus()
+  })
+
+  it('shows sync counts and opens a pull preview from history', async () => {
+    const overview = { ...OVERVIEW, upstream: { ref: 'origin/main' }, ahead: 2, behind: 3 }
+    const prepareRemote = vi.fn(async () => ({ overview, blocked: true, reason: '同步前请检查分支' }))
+    const { user } = await renderRemote({
+      getState: async () => repositoryState({ files: [] }),
+      getRemoteOverview: async () => overview, prepareRemote,
+    })
+    await user.click(screen.getByRole('button', { name: '历史审查' }))
+    const pull = screen.getByRole('button', { name: '拉取' })
+    expect(pull).toHaveTextContent('3')
+    expect(screen.getByRole('button', { name: '推送' })).toHaveTextContent('2')
+    await user.click(pull)
+    expect(prepareRemote).toHaveBeenCalledWith('pull')
+    expect(screen.getByRole('button', { name: '工作区' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('offers first push and explains why pull is unavailable without upstream', async () => {
+    const { user, stub } = await renderRemote()
+    expect(screen.getByRole('button', { name: '拉取' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '推送' }))
+    await waitFor(() => expect(stub.prepareFirstPush).toHaveBeenCalled())
+    expect(stub.executeFirstPush).not.toHaveBeenCalled()
   })
 })

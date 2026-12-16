@@ -377,6 +377,8 @@ describe('workbench structure (rendered)', () => {
       '历史审查',
       '恢复',
       '打开仓库',
+      '拉取',
+      '推送',
       '获取远程更新（先查看计划）',
     ]) {
       expect(topbar.getByRole('button', { name }), name).toBeInTheDocument()
@@ -401,12 +403,11 @@ describe('workbench structure (rendered)', () => {
     })
 
     await waitFor(() => {
-      // 未暂存区的空态与下方的 clean-state 各渲染一次同样的说明。
-      expect(screen.getAllByText('工作区干净，没有待暂存的改动。')).toHaveLength(2)
+      expect(screen.getByText('工作区干净，没有待暂存的改动。')).toBeInTheDocument()
+      expect(screen.queryByText('暂存所选')).not.toBeInTheDocument()
     })
     expect(screen.getByRole('heading', { name: '创建提交' })).toBeInTheDocument()
-    // “暂存全部”能力仍在，只是没有未暂存文件时禁用。
-    expect(screen.getByRole('button', { name: '暂存全部' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '暂存全部' })).toBeNull()
     expect(screen.getByRole('button', { name: '提交' })).toBeDisabled()
     // 没有命令记录时，收起态显示“尚无命令记录”。
     await waitFor(() => {
@@ -490,7 +491,7 @@ describe('workbench structure (rendered)', () => {
     expect(screen.queryByRole('option', { name: '重新读取本地状态（不联网）' })).toBeNull()
     // 两个入口的 title 区分（#21 ③）：「获取…」写明联网与先生成计划。
     expect(within(container.querySelector('header.topbar')).getByRole('button', { name: '获取远程更新（先查看计划）' }))
-      .toHaveAttribute('title', '联网拉取远程更新（先生成计划，不会立即执行）')
+      .toHaveAttribute('title', '获取远程更新（先查看计划，不会立即执行）')
   })
 
   it('keeps the commit form available next to the file inspector while a file is selected', async () => {

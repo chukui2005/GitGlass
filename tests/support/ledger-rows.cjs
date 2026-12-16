@@ -51,7 +51,7 @@ app.whenReady().then(async () => {
 
     await waitUntil(() => js(`Boolean(document.querySelector('.top-actions'))`), '顶栏渲染')
 
-    // 顶栏右组：三个次按钮（打开仓库 / 克隆仓库 / 获取…）+ 两个低权重工具条（视图切换是独立的 .view-tab），
+    // 顶栏右组：两个次按钮（打开仓库 / 克隆仓库）+ 两个低权重工具条（视图切换是独立的 .view-tab），
     // 没有任何实心主按钮。
     const topbar = await js(`(() => {
       const actions = document.querySelector('.top-actions')
@@ -66,7 +66,7 @@ app.whenReady().then(async () => {
       }
     })()`)
     assert.equal(topbar.toolbar, 2, `顶栏右组应有两个低权重工具条（命令 / 恢复）：${JSON.stringify(topbar.labels)}`)
-    assert.equal(topbar.secondary, 3, `顶栏应有「打开仓库」「克隆仓库」「获取…」三个次按钮：${JSON.stringify(topbar.labels)}`)
+    assert.equal(topbar.secondary, 2, `顶栏右组应有「打开仓库」「克隆仓库」两个次按钮：${JSON.stringify(topbar.labels)}`)
     // 「检查更新」和「设置」在顶栏右组各占一个纯图标按钮。
     assert.equal(topbar.icons, 2, `顶栏应有检查更新和设置两颗纯图标按钮：${JSON.stringify(topbar.labels)}`)
     assert.ok(topbar.labels.includes('设置'), '顶栏设置按钮应有可访问名称')
@@ -82,6 +82,27 @@ app.whenReady().then(async () => {
       return { total: all.length, enabled: all.filter((button) => !button.disabled).length }
     })()`)
     assert.ok(primeButton.enabled <= 1, `默认工作区最多一个可点的主按钮，实际 ${primeButton.enabled} 个（共 ${primeButton.total} 个）`)
+
+    // 离屏窗口不会获得系统焦点，模拟激活窗口后再检查 Chromium 的 :focus 样式。
+    const debuggerClient = repoWindow.webContents.debugger
+    debuggerClient.attach()
+    await debuggerClient.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+    const focus = await js(`(() => {
+      const field = document.querySelector('.commit-panel textarea')
+      field.blur()
+      const height = field.offsetHeight
+      const border = getComputedStyle(field).borderColor
+      field.focus()
+      const style = getComputedStyle(field)
+      return {
+        focused: document.activeElement === field,
+        stable: height === field.offsetHeight,
+        visible: style.borderColor !== border || style.outlineStyle !== 'none',
+        outside: style.outlineStyle !== 'none' && parseFloat(style.outlineOffset) >= 0,
+      }
+    })()`)
+    debuggerClient.detach()
+    assert.deepEqual(focus, { focused: true, stable: true, visible: true, outside: false })
 
     // 展开命令账本。
     await js(`document.querySelector('.ledger-title').click()`)
@@ -192,6 +213,7 @@ app.whenReady().then(async () => {
     assert.ok(empty.overflow <= 1, `空状态不允许横向溢出，实际 ${empty.overflow}px`)
 
     // 密度（交接稿）：文件行 28px、分组标题 28px、账本单行 32px、Diff 行 22px。
+    await js("document.querySelector('.branch-menu').open = true")
     const density = await js(`(() => {
       const height = (selector) => {
         const element = document.querySelector(selector)
