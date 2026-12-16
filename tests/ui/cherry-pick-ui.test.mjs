@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // 遴选单个提交（cherry-pick）的真渲染断言：在历史审查里选中一个提交后，右栏出现
-// 「遴选此提交…」→ 计划面（源提交 / 当前分支 / 固定命令 / 风险）→「确认遴选」才执行，
+// 「遴选此提交」→ 计划面（源提交 / 当前分支 / 固定命令 / 风险）→「确认遴选」才执行，
 // 执行后按 Git 的真实结局（成功 / 冲突 / 空提交）收尾。
 // 断言只看角色 / 可访问名称 / 可见文案，不读源码文本，也不用固定延时。
 //
@@ -181,13 +181,14 @@ async function renderHistory(overrides = {}, locale = 'zh-CN') {
   return { ...view, user, stub: view.gitglass }
 }
 
-// 选中提交 → 等详情读完（入口可用）→ 点「遴选此提交…」。
+// 选中提交 → 等详情读完（入口可用）→ 点「遴选此提交」。
 async function openCherryPick(user, commit = SOURCE_COMMIT, locale = 'zh-CN') {
   const english = locale === 'en-US'
   await user.click(await screen.findByRole('button', {
     name: english ? `View commit ${commit.subject}` : `查看提交 ${commit.subject}`,
   }))
-  const entry = await screen.findByRole('button', { name: english ? 'Cherry-pick this commit…' : '遴选此提交…' })
+  await user.click(await screen.findByText(english ? 'More actions' : '更多操作'))
+  const entry = await screen.findByRole('button', { name: english ? 'Cherry-pick this commit' : '遴选此提交' })
   await waitFor(() => expect(entry).toBeEnabled())
   await user.click(entry)
 }
@@ -230,7 +231,7 @@ describe('cherry-pick from history review (rendered)', () => {
     ).toBeInTheDocument()
     expect(panel.getByRole('button', { name: '确认遴选' })).toBeEnabled()
     await user.click(panel.getByRole('button', { name: '返回' }))
-    expect(await screen.findByRole('button', { name: '遴选此提交…' })).toHaveFocus()
+    expect(await screen.findByRole('button', { name: '遴选此提交' })).toHaveFocus()
   })
 
   it('shows the main-process reason instead of a plan when the prepare is blocked', async () => {

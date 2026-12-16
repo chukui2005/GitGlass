@@ -62,7 +62,7 @@ export function SyncButtons({ hasRepo, lastFetch, onFetch, remote, dirty, loadin
       <button type="button" disabled={!!shared} title={fetchTitle}
         aria-label={t("获取远程更新（先查看计划）")} onClick={() => { onAction(); onFetch(); }}>
         <ArrowClockwise size={15} />
-        <span className="fetch-label">{t("获取…")}</span>
+        <span className="fetch-label">{t("获取")}</span>
         {lastFetch && <time dateTime={lastFetch.toISOString()}>{lastFetch.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</time>}
       </button>
       {hasRepo && (
@@ -71,7 +71,7 @@ export function SyncButtons({ hasRepo, lastFetch, onFetch, remote, dirty, loadin
             aria-label={t("拉取")} onClick={() => { onAction(); onPull(); }}>
             <ArrowDown size={15} />{t("拉取")}{remote?.behind > 0 && <b>{remote.behind}</b>}
           </button>
-          <button type="button" disabled={!!pushReason} title={pushReason || t(remote?.upstream ? "推送" : "首次推送并设置上游…")}
+          <button type="button" disabled={!!pushReason} title={pushReason || t(remote?.upstream ? "推送" : "首次推送并设置上游")}
             aria-label={t("推送")} onClick={() => { onAction(); onPush(); }}>
             <ArrowUp size={15} />{t("推送")}{remote?.ahead > 0 && <b>{remote.ahead}</b>}
           </button>

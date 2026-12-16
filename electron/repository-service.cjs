@@ -9,6 +9,7 @@ const { classifyCloneSource, redactCloneSource, redactCloneOutput } = require('.
 const fs = require('node:fs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
+const { StringDecoder } = require('node:string_decoder')
 
 function isPath(value) { return typeof value === 'string' && value.length > 0 && !value.includes('\0') }
 function isBranchInput(value) { return typeof value === 'string' && value.length > 0 && value.length <= 255 && !value.includes('\0') }
@@ -28,6 +29,51 @@ const DIFF_OUTPUT_BYTES = 1024 * 1024
 const HISTORY_QUERY_LIMIT = 200
 const HISTORY_DEFAULT_LIMIT = 80
 const HISTORY_PRETTY = '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D'
+
+// Git combines --grep and --author with AND. Read each scoped commit once
+// instead, preserving topological order and limiting results *after* matching.
+function historySearch(keyword) {
+  const needle = keyword.toLowerCase()
+  const decoder = new StringDecoder('utf8')
+  let header = ''
+  let body = false
+  let tail = ''
+  let match = false
+  let count = 0
+  const filter = (chunk) => {
+    if (count > HISTORY_QUERY_LIMIT) return ''
+    const parts = decoder.write(chunk).split('\0')
+    let output = ''
+    for (const [index, part] of parts.entries()) {
+      const complete = index < parts.length - 1
+      if (!body) {
+        header += part
+        if (header.length > 1024 * 1024) throw new Error('History summary too large')
+        if (!complete) continue
+        header = header.trimStart()
+        const [hash, , , subject, author, email] = header.split('\x1f')
+        match = hash.startsWith(needle) || [subject, author, email].some(value => value?.toLowerCase().includes(needle))
+        body = true
+      } else {
+        // Keep only enough overlap to match text spanning two UTF-8 chunks.
+        if (!match) {
+          const text = tail + part.toLowerCase()
+          match = text.includes(needle)
+          tail = text.slice(-needle.length)
+        }
+        if (!complete) continue
+        if (match) {
+          if (++count > HISTORY_QUERY_LIMIT) break
+          output += header + '\n'
+        }
+        header = tail = ''
+        body = false
+      }
+    }
+    return output
+  }
+  return { filter, get truncated() { return count > HISTORY_QUERY_LIMIT } }
+}
 // eslint-disable-next-line no-control-regex -- strips control characters from git output on purpose
 const controlCharacter = /[\u0000-\u001f\u007f]/
 
@@ -1016,22 +1062,20 @@ class RepositoryService {
       const tracked = await this.run(['ls-files', '--error-unmatch', '--', filters.filePath], 'Verify tracked history query file')
       if (!tracked.ok) return { ok: false, commits: [], reason: '只能按当前已跟踪的文件筛选历史。请重新选择文件或清除文件条件。', filters, record: tracked }
     }
-    const hasAuthor = Boolean(filters.author)
-    const argv = ['log', '--no-show-signature', `-${HISTORY_QUERY_LIMIT}`, '--topo-order', '--date=iso-strict', '--regexp-ignore-case', HISTORY_PRETTY]
-    // --fixed-strings also changes --author semantics. With an author filter,
-    // escape both patterns for Git's basic-regexp matcher instead.
-    if (!hasAuthor) argv.push('--fixed-strings')
-    if (filters.keyword) argv.push(`--grep=${hasAuthor ? escapeGitRegexLiteral(filters.keyword) : filters.keyword}`)
-    // git log --author is regex-based; escape every metacharacter so user text
-    // remains a literal author/name fragment while argv remains fixed-structure.
+    const search = filters.keyword ? historySearch(filters.keyword) : null
+    const argv = ['log', '--no-show-signature', '--topo-order', '--date=iso-strict', '--regexp-ignore-case']
+    if (search) argv.push(HISTORY_PRETTY + '%x00%B%x00')
+    else argv.push(`-${HISTORY_QUERY_LIMIT}`, HISTORY_PRETTY)
     // Git's --author is regex-based, including email identities. Escape every
     // metacharacter so both names and emails remain literal Git-side filters.
-    if (hasAuthor) argv.push(`--author=${escapeGitRegexLiteral(filters.author)}`)
+    if (filters.author) argv.push(`--author=${escapeGitRegexLiteral(filters.author)}`)
     if (filters.branch) argv.push(`refs/heads/${filters.branch}`)
     if (filters.filePath) argv.push('--', filters.filePath)
-    const record = await this.run(argv, 'Query commit history')
+    const record = await this.commands.run({ argv, intent: 'Query commit history', source: 'background', cwd: this.cwd,
+      ...(search && { filterStdout: search.filter, maxOutputBytes: 1024 * 1024 }) })
     const emptyHistory = !record.ok && /does not have any commits|ambiguous argument|unknown revision|fatal: .*(does not have any commits)/i.test(record.stderr || '')
-    return { ok: record.ok, commits: record.ok ? parseCommits(record.stdout) : [], filters, limit: HISTORY_QUERY_LIMIT, truncated: record.outputTruncated === true, record, reason: record.ok ? '' : emptyHistory ? '此仓库还没有提交记录。' : '无法读取提交历史。请检查筛选条件后重试；诊断信息已保留在命令账本。' }
+    const rows = search && record.outputTruncated ? record.stdout.slice(0, record.stdout.lastIndexOf('\n') + 1) : record.stdout
+    return { ok: record.ok, commits: record.ok ? parseCommits(rows) : [], filters, limit: HISTORY_QUERY_LIMIT, truncated: record.outputTruncated === true || Boolean(search?.truncated), record, reason: record.ok ? '' : emptyHistory ? '此仓库还没有提交记录。' : '无法读取提交历史。请检查筛选条件后重试；诊断信息已保留在命令账本。' }
   }
 
   async verifyHistoryCommit(hash) {

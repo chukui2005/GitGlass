@@ -1206,7 +1206,7 @@ export function FileInspector({ file, label, stagedCount, loading, onStage, onDi
             onClick={() => onDiscard(file.path)}
           >
             <Trash size={14} />
-            {t("丢弃改动…")}
+            {t("丢弃改动")}
           </button>
         )}
       </div>
@@ -1508,7 +1508,7 @@ export function SidebarRemote({
                   onClick={() => onEditRemote(entry)}
                   disabled={loading}
                 >
-                  {t("编辑地址…")}
+                  {t("编辑地址")}
                 </button>
               </li>
             ))}
@@ -1525,7 +1525,7 @@ export function SidebarRemote({
             <>
               <p>{t("当前分支尚未配置上游分支。")}</p>
               <button type="button" className="secondary-action" onClick={onFirstPush} disabled={loading}>
-                {t("首次推送并设置上游…")}
+                {t("首次推送并设置上游")}
               </button>
             </>
           )}
@@ -1547,7 +1547,7 @@ export function SidebarRemote({
                     onClick={() => onCheckout(entry)}
                     disabled={loading}
                   >
-                    {t("检出…")}
+                    {t("检出")}
                   </button>
                   <button
                     type="button"
@@ -1557,7 +1557,7 @@ export function SidebarRemote({
                     onClick={() => onSetUpstream(entry)}
                     disabled={loading || !remote.state?.branch}
                   >
-                    {t("设为上游…")}
+                    {t("设为上游")}
                   </button>
                 </div>
               ))}
@@ -1580,8 +1580,8 @@ export function HistorySearch({ value, onChange, onSubmit, inputRef, total, shor
         autoComplete="off"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); onSubmit(); } }}
-        placeholder={t("搜索提交信息、作者名或短 SHA…（{shortcut} 聚焦）", { shortcut })}
+        onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); onSubmit(); } }}
+        placeholder={t("搜索提交信息、作者、邮箱或 SHA（{shortcut}）", { shortcut })}
         aria-label={t("搜索提交历史")}
         aria-keyshortcuts={isDarwin ? "Meta+F" : "Control+F"}
       />
@@ -1603,32 +1603,52 @@ export function HistorySearch({ value, onChange, onSubmit, inputRef, total, shor
   );
 }
 
-export function HistoryFilters({ draft, branches, currentBranch, selectedFile, loading, dirty, onChange, onApply, onReset, onUseSelected }) {
+export function HistoryFilters({ draft, branches, currentBranch, selectedFile, loading, dirty, applied, onChange, onApply, onReset, onUseSelected }) {
   const canUseSelected = Boolean(selectedFile && selectedFile.status !== "added");
+  const count = [draft.author, draft.filePath].filter(Boolean).length;
   return <section className="branch-list history-filters" aria-label={t("历史筛选条件")}>
-    <div className="section-label"><span>{t("历史范围与筛选")}</span></div>
-    <label>{t("本地分支")}
+    <label><span className="section-label">{t("搜索范围")}</span>
       <select name="history-branch" value={draft.branch} onChange={(event) => onChange("branch", event.target.value)} disabled={loading}>
         <option value="">{currentBranch ? t("当前分支（{branch}）", { branch: currentBranch }) : t("当前分支")}</option>
         {branches.filter((branch) => !branch.current).map((branch) => <option key={branch.name} value={branch.name}>{branch.name}</option>)}
       </select>
     </label>
-    <label>{t("作者")}
-      <input name="history-author" autoComplete="off" value={draft.author} onChange={(event) => onChange("author", event.target.value)} placeholder={t("作者名或邮箱")} disabled={loading} />
-    </label>
-    <label>{t("文件路径")}
-      <input name="history-file-path" autoComplete="off" value={draft.filePath} onChange={(event) => onChange("filePath", event.target.value)} placeholder={t("当前已跟踪文件")} disabled={loading} />
-    </label>
-    <button type="button" className="text-action" disabled={!canUseSelected || loading} onClick={onUseSelected}>{t("使用当前选中文件")}</button>
-    {dirty && <p className="filter-dirty" role="status">{t("筛选条件已修改，点击应用筛选后查询。")}</p>}
-    <div className="filter-actions">
-      <button type="button" className="secondary-button" disabled={loading} onClick={onApply}>{t("应用筛选")}</button>
-      <button type="button" className="secondary-action" disabled={loading} onClick={onReset}>{t("重置")}</button>
-    </div>
+    <details className="advanced-filters">
+      <summary>
+        <CaretDown size={13} aria-hidden="true" />
+        {t("高级筛选")}
+        {count > 0 && <b>{count}</b>}
+      </summary>
+      <div onKeyDown={event => {
+        if (event.target instanceof HTMLInputElement && event.key === "Enter" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          onApply();
+        }
+      }}>
+        <label>{t("作者")}
+          <input name="history-author" autoComplete="off" value={draft.author} onChange={(event) => onChange("author", event.target.value)} placeholder={t("作者名或邮箱")} disabled={loading} />
+        </label>
+        <label>{t("文件路径")}
+          <input name="history-file-path" autoComplete="off" value={draft.filePath} onChange={(event) => onChange("filePath", event.target.value)} placeholder={t("当前已跟踪文件")} disabled={loading} />
+        </label>
+        {canUseSelected && <button type="button" className="text-action" disabled={loading} onClick={onUseSelected}>{t("使用当前选中文件")}</button>}
+      </div>
+    </details>
+    {(dirty || applied) && (
+      <div className="filter-actions">
+        <button type="button" className="secondary-button" disabled={loading || !dirty} onClick={onApply}>{t("应用筛选")}</button>
+        <button type="button" className="secondary-action" disabled={loading} onClick={onReset}>{t("重置")}</button>
+      </div>
+    )}
   </section>
 }
 
 export function CommitRow({ commit, selected, compareRole, graph = null, onSelect, onCompare, busy = false }) {
+  const compareLabel = compareRole === "base"
+    ? t("取消基准提交 {hash} 并清除比较", { hash: commit.shortHash })
+    : compareRole === "target"
+      ? t("取消对比提交 {hash}", { hash: commit.shortHash })
+      : t("将提交 {hash} 加入双提交比较", { hash: commit.shortHash });
   function moveRowFocus(event) {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     const list = event.currentTarget.closest(".commit-list");
@@ -1707,12 +1727,12 @@ export function CommitRow({ commit, selected, compareRole, graph = null, onSelec
         <button
           type="button"
           className="compare-pin"
-          aria-label={t("将提交 {hash} 加入双提交比较", { hash: commit.shortHash })}
-          title={t("加入双提交比较")}
+          aria-label={compareLabel}
+          title={compareLabel}
           onClick={onCompare}
           disabled={busy}
         >
-          {t("比较")}
+          {compareRole ? t("取消") : t("比较")}
         </button>
       )}
     </div>

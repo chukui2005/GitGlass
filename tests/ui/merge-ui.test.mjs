@@ -181,8 +181,8 @@ describe('merge entry and plan (rendered)', () => {
     expect(screen.queryByRole('button', { name: '合并分支' })).toBeNull()
     await userEvent.setup().keyboard('{Control>}k{/Control}')
     const palette = within(await screen.findByRole('dialog', { name: '命令面板' }))
-    expect(palette.getByRole('option', { name: /合并分支…/ })).toBeDisabled()
-    expect(palette.getByRole('option', { name: /合并分支…/ })).toHaveTextContent('请先打开仓库。')
+    expect(palette.getByRole('option', { name: /合并分支/ })).toBeDisabled()
+    expect(palette.getByRole('option', { name: /合并分支/ })).toHaveTextContent('请先打开仓库。')
   })
 
   it('closes the plan with Escape without running anything', async () => {
@@ -399,9 +399,9 @@ describe('conflict view (rendered)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '处理冲突文件' })).toBeInTheDocument())
     await user.keyboard('{Control>}k{/Control}')
     const palette = within(await screen.findByRole('dialog', { name: '命令面板' }))
-    expect(palette.getByRole('option', { name: /合并分支…/ })).toBeEnabled()
+    expect(palette.getByRole('option', { name: /合并分支/ })).toBeEnabled()
     expect(palette.getByRole('option', { name: /处理冲突文件/ })).toBeEnabled()
-    await user.click(palette.getByRole('option', { name: /合并分支…/ }))
+    await user.click(palette.getByRole('option', { name: /合并分支/ }))
     expect(await screen.findByRole('heading', { name: '合并到 main' })).toBeInTheDocument()
   })
 })

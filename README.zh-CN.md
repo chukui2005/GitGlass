@@ -10,13 +10,11 @@
 
 <p align="center"><a href="README.md">English</a> | 简体中文</p>
 
-<p align="center"><a href="https://github.com/chukui2005/GitGlass/releases/latest">下载 Windows x64 稳定版</a> · <a href="docs/assets/readme/workflow.mp4">观看 15 秒演示</a></p>
+<p align="center"><a href="https://github.com/chukui2005/GitGlass/releases/latest">下载 Windows x64 稳定版</a> · <a href="https://github.com/chukui2005/GitGlass/raw/refs/heads/main/docs/assets/readme/workflow.mp4">下载演示视频（MP4）</a></p>
 
 <!-- section:hero -->
 
-[![GitGlass 正在审阅 theme.ts 的改动](docs/assets/readme/workflow-cover.png)](docs/assets/readme/workflow.mp4)
-
-**15 秒演示 · 1080p · 60 FPS · MP4**　点击封面，查看如何只暂存一处改动、核对命令并在历史中找到新提交。演示使用开发版中文界面，布局与稳定版可能略有不同。
+<p align="center"><img src="docs/assets/readme/workflow-30fps.webp" alt="GitGlass 提交演示" /></p>
 
 <!-- section:why-gitglass -->
 ## 为什么选择 GitGlass

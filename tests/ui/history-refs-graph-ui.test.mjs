@@ -284,6 +284,7 @@ describe('history refs and bounded graph (rendered)', () => {
 
   it('keeps the list-only view when a file filter would use Git history simplification', async () => {
     const { container, stub, user } = await renderHistory()
+    await user.click(screen.getByText('高级筛选'))
     const fileInput = screen.getByPlaceholderText('当前已跟踪文件')
     await user.type(fileInput, 'src/main.jsx')
     await user.click(screen.getByRole('button', { name: '应用筛选' }))

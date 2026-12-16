@@ -141,22 +141,23 @@ describe('workbench style contracts', () => {
       '--blue-soft': '#f2ebff',
     })
     expect(declarations(styles, ':root[data-theme="dark"][data-accent="teal"]')['--blue']).toBe('#5eead4')
+    expect(styles).toContain('.settings-dialog{width:min(600px,calc(100vw - 40px))')
     expect(declarations(styles, '.settings-dialog')).toMatchObject({
-      width: 'min(440px,calc(100vw - 40px))',
+      width: 'calc(100vw - 24px)',
       background: 'var(--surface)',
       color: 'var(--text)',
     })
     expect(declarations(styles, '.settings-trigger')).toMatchObject({ flex: 'none', 'min-width': '28px' })
     expect(styles).toContain('.settings-choice:has(input:checked)')
     expect(styles).toContain('.settings-choice:has(input:focus-visible)')
-    // 语言组、外观组与编辑器组上下排列；窄窗时标签与选项折成两行，不产生横向滚动。
+    // 四个设置组上下排列；窄窗时标签与选项折成两行，不产生横向滚动。
     expect(declarations(styles, '.settings-group+.settings-group')).toMatchObject({
       'margin-top': '14px',
       'border-top': '1px solid var(--line)',
     })
     // 设置对话框没有常驻页脚：保存是即时的，不再用一行小字重复说明。
     expect(styles).not.toContain('.settings-footer')
-    expect(styles).toContain('@media(max-width:620px){.settings-dialog.settings-dialog{width:calc(100vw - 24px)')
+    expect(styles).toContain('@media(max-width:620px){.settings-dialog{width:calc(100vw - 24px)')
     expect(styles).toContain('.settings-row{grid-template-columns:minmax(0,1fr)')
     expect(styles).toContain('.settings-choice{flex:1 1 auto;white-space:normal')
 
@@ -202,10 +203,9 @@ describe('workbench style contracts', () => {
     })
     expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-line.metadata')['grid-template-columns'])
       .toBe('96px minmax(0,1fr)')
-    // 设置里的子组标题与下拉沿用现有设置组的分隔与控件高度。
-    expect(declarations(styles, '.settings-subgroup')).toMatchObject({
-      'border-top': '1px solid var(--line)',
-    })
+    // 所有设置组共用一列标签，窄窗覆盖为单列。
+    expect(styles).toContain('.settings-row{display:grid;grid-template-columns:var(--label-width) minmax(0,1fr)')
+    expect(declarations(styles, '.settings-group-actions')['justify-content']).toBe('space-between')
     expect(declarations(styles, '.settings-select')).toMatchObject({
       height: '30px',
       background: 'var(--surface)',

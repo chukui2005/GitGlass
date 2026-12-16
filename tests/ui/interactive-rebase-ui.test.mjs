@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // 交互式变基（首版）的真渲染断言：在历史审查里选中一个保留的基点后，右栏出现
-// 「交互式变基…」→ 计划面（基点 / 当前分支 / 原 HEAD / 将改写的提交 / 调整后的顺序 /
+// 「交互式变基」→ 计划面（基点 / 当前分支 / 原 HEAD / 将改写的提交 / 调整后的顺序 /
 // fixup 目标 / 写入 Git 的 todo / 固定命令）→ 每次调整都重新交给主进程校验 →
 // 「确认改写」才执行，执行后按 Git 的真实结局（成功 / 冲突）收尾。
 // 断言只看角色 / 可访问名称 / 可见文案，不读源码文本，也不用固定延时。
@@ -170,7 +170,8 @@ async function openRebase(user, commit = BASE, locale = 'zh-CN') {
   await user.click(await screen.findByRole('button', {
     name: english ? `View commit ${commit.subject}` : `查看提交 ${commit.subject}`,
   }))
-  const entry = await screen.findByRole('button', { name: english ? 'Interactive rebase…' : '交互式变基…' })
+  await user.click(await screen.findByText(english ? 'More actions' : '更多操作'))
+  const entry = await screen.findByRole('button', { name: english ? 'Interactive rebase' : '交互式变基' })
   await waitFor(() => expect(entry).toBeEnabled())
   await user.click(entry)
 }

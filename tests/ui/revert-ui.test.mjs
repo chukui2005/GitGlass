@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // 撤销单个提交（revert）的真渲染断言：在历史审查里选中一个提交后，右栏出现
-// 「撤销此提交…」→ 计划面（源提交 / 当前分支 / 固定命令 / 风险）→「确认撤销」才执行，
+// 「撤销此提交」→ 计划面（源提交 / 当前分支 / 固定命令 / 风险）→「确认撤销」才执行，
 // 执行后按 Git 的真实结局（成功 / 冲突 / 空结果）收尾。
 // 断言只看角色 / 可访问名称 / 可见文案，不读源码文本，也不用固定延时。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -157,7 +157,8 @@ async function openRevert(user, commit = SOURCE_COMMIT, locale = 'zh-CN') {
   await user.click(await screen.findByRole('button', {
     name: english ? `View commit ${commit.subject}` : `查看提交 ${commit.subject}`,
   }))
-  const entry = await screen.findByRole('button', { name: english ? 'Revert this commit…' : '撤销此提交…' })
+  await user.click(await screen.findByText(english ? 'More actions' : '更多操作'))
+  const entry = await screen.findByRole('button', { name: english ? 'Revert this commit' : '撤销此提交' })
   await waitFor(() => expect(entry).toBeEnabled())
   await user.click(entry)
 }
@@ -260,7 +261,8 @@ describe('revert from history review (rendered)', () => {
   it('supports keyboard activation of the history entry and Escape to cancel', async () => {
     const { stub, user } = await renderHistory()
     await user.click(await screen.findByRole('button', { name: `查看提交 ${SOURCE_COMMIT.subject}` }))
-    const entry = await screen.findByRole('button', { name: '撤销此提交…' })
+    await user.click(await screen.findByText('更多操作'))
+    const entry = await screen.findByRole('button', { name: '撤销此提交' })
     await waitFor(() => expect(entry).toBeEnabled())
     entry.focus()
     await user.keyboard('{Enter}')

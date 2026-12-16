@@ -176,7 +176,7 @@ export function useMerge({
 
   // ---------------------------------------------------------------- 发起合并
 
-  /** 「合并…」入口：只读取引用，不生成计划、不执行命令。 */
+  /** 「合并」入口：只读取引用，不生成计划、不执行命令。 */
   async function startMerge() {
     if (!repo || loading) return;
     setLoading(true);

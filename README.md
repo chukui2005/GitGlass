@@ -10,13 +10,11 @@
 
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-<p align="center"><a href="https://github.com/chukui2005/GitGlass/releases/latest">Download for Windows x64</a> · <a href="docs/assets/readme/workflow.mp4">Watch the 15-second demo</a></p>
+<p align="center"><a href="https://github.com/chukui2005/GitGlass/releases/latest">Download for Windows x64</a> · <a href="https://github.com/chukui2005/GitGlass/raw/refs/heads/main/docs/assets/readme/workflow.mp4">Download demo (MP4)</a></p>
 
 <!-- section:hero -->
 
-[![GitGlass reviewing a change to theme.ts](docs/assets/readme/workflow-cover.png)](docs/assets/readme/workflow.mp4)
-
-**15 seconds · 1080p · 60 fps · MP4** — Click the cover to follow one change from the diff to the Command Ledger and into commit history. The demo uses a development build in Chinese. The stable release may look different.
+<p align="center"><img src="docs/assets/readme/workflow-30fps.webp" alt="GitGlass workflow demo" /></p>
 
 <!-- section:why-gitglass -->
 ## Why GitGlass

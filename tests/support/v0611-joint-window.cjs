@@ -283,7 +283,7 @@ app.whenReady().then(async () => {
     // ---------------------------------------------------------------- C. stash apply → conflict in the shared view
     // Git may exit before the renderer finishes processing the abort and refreshing the workbench.
     await waitUntil(() => js(`!document.querySelector('.conflict-panel') &&
-      Boolean(document.querySelector('button[aria-label="保存 Stash…"]:not(:disabled)'))`), '中止完成后工作台恢复可操作')
+      Boolean(document.querySelector('button[aria-label="保存 Stash"]:not(:disabled)'))`), '中止完成后工作台恢复可操作')
     write(CONFLICT_FILE, 'stashed work\n')
     await waitUntil(async () => {
       if ((await textOf('.status-panel')).includes(CONFLICT_FILE)) return true
@@ -293,7 +293,7 @@ app.whenReady().then(async () => {
     }, '工作区刷新出未暂存改动')
     await waitUntil(async () => {
       if (await js(`Boolean(document.querySelector('#stash-message'))`)) return true
-      await clickAria('保存 Stash…')
+      await clickAria('保存 Stash')
       await pause(120)
       return false
     }, '保存 Stash 预览面')
@@ -319,7 +319,7 @@ app.whenReady().then(async () => {
     await clickUntil('.inspector-flow .primary-action', '确认切换分支',
       () => js(`document.querySelector('.top-state code')?.textContent === 'topic'`), '已切到 topic')
 
-    await clickUntil('.stash-apply', '应用…',
+    await clickUntil('.stash-apply', '应用',
       () => js(`Boolean(document.querySelector('.stash-context .planned-command code'))`), '应用 Stash 计划')
     const stashApplyCommand = await textOf('.stash-context .planned-command code')
     await clickUntil('.stash-context .primary-action', '确认应用 Stash',
