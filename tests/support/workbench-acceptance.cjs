@@ -353,7 +353,7 @@ app.whenReady().then(async () => {
       results.push({ ...measured, size: { width: size.width, height: size.height }, screenshotBytes: bytes, tabOrder: order, commitReachable, commitPreview })
     }
 
-    // 计划态：打开「丢弃改动…」，确认只出现计划、仓库（内容 + 暂存区）没有变化，再返回。
+    // 计划态：打开「丢弃改动」，确认只出现计划、仓库（内容 + 暂存区）没有变化，再返回。
     window.setContentSize(1440, 900)
     await waitForLayout({ width: 1440, height: 900 })
     await selectReviewFile()

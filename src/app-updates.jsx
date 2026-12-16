@@ -93,7 +93,7 @@ export function UpdateDialog({ updates, blockedReason, onInstall }) {
       <button type="button" className="secondary-action" disabled={installing} onClick={close}>{state.phase === 'ready' ? t('稍后') : t('关闭')}</button>
       {state.supported && <button type="button" className="secondary-action" disabled={working} onClick={() => updates.invoke('checkForUpdates')}>{t('检查更新')}</button>}
       {state.supported && ['available', 'error'].includes(state.phase) && state.latestVersion && <button type="button" className="primary-action" disabled={working} onClick={() => updates.invoke('downloadUpdate')}>{t('下载更新')}</button>}
-      {(state.phase === 'ready' || installing) && <button type="button" className="primary-action" disabled={installing || Boolean(blockedReason)} onClick={onInstall}>{installing ? t('正在准备…') : t('重启并更新')}</button>}
+      {(state.phase === 'ready' || installing) && <button type="button" className="primary-action" disabled={installing || Boolean(blockedReason)} onClick={onInstall}>{installing ? t('正在准备') : t('重启并更新')}</button>}
     </div>
   </dialog>;
 }

@@ -249,7 +249,7 @@ export function useStash({
     }
   }
 
-  /** 「应用…」：先给出真实命令的预览，应用本身不需要其他输入。 */
+  /** 「应用」：先给出真实命令的预览，应用本身不需要其他输入。 */
   async function openApply(entry) {
     if (!repo || loading || !entry?.id) return;
     setSelectedId(entry.id);

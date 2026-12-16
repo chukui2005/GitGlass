@@ -58,13 +58,13 @@ export function StashSection({ entries, listReason, truncated, selectedId, loadi
           <button
             type="button"
             className="text-action"
-            aria-label={t("保存 Stash…")}
+            aria-label={t("保存 Stash")}
             title={t("把当前改动保存为一条 Stash（先预览，不会立即执行）")}
             onClick={onSave}
             disabled={loading}
           >
             <Archive size={14} aria-hidden="true" />
-            {t("保存…")}
+            {t("保存")}
           </button>
         </span>
       </div>
@@ -104,7 +104,7 @@ export function StashSection({ entries, listReason, truncated, selectedId, loadi
                   onClick={() => onApply(entry)}
                   disabled={loading}
                 >
-                  {t("应用…")}
+                  {t("应用")}
                 </button>
               </li>
             );

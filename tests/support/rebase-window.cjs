@@ -190,8 +190,10 @@ async function openPlanner(js, subject) {
   await clickWhenEnabled(js, labelSelector('历史审查'), '切换到历史审查')
   await waitUntil(() => js(`Boolean(document.querySelector(${JSON.stringify(labelSelector(`查看提交 ${subject}`))}))`), '历史列表出现基点提交')
   await clickWhenEnabled(js, labelSelector(`查看提交 ${subject}`), '选中基点提交')
+  await waitUntil(() => js("Boolean(document.querySelector('.commit-more summary'))"), '更多操作入口')
+  await js("document.querySelector('.commit-more summary').click()")
   // 入口按钮的可访问名称来自可见文案（没有 aria-label），因此按文字点击。
-  await clickTextWhenEnabled(js, '交互式变基…', '.context-panel')
+  await clickTextWhenEnabled(js, '交互式变基', '.context-panel')
   await waitUntil(() => js(`Boolean(document.querySelector('.rebase-plan'))`), '变基计划面')
 }
 

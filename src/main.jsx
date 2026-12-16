@@ -125,9 +125,9 @@ function buildPaletteCommands({
   return [
     { id: "open-repository", label: t("打开仓库"), shortcut: commandShortcut, keywords: "打开 文件夹 仓库 open folder repository", ...availability.openRepository, run: actions.chooseRepo },
     { id: "clone-repository", label: t("克隆仓库"), keywords: "克隆 地址 远程 下载 仓库 clone remote", ...availability.cloneRepository, run: actions.openClone },
-    { id: "stash-save", label: t("保存 Stash…"), keywords: "stash 搁置改动 暂存 暂存区 保存 save", ...stashSave, run: actions.openStashSave },
+    { id: "stash-save", label: t("保存 Stash"), keywords: "stash 搁置改动 暂存 暂存区 保存 save", ...stashSave, run: actions.openStashSave },
     // ⟳ 常驻按钮已降级（0.6.5 验收反馈 #21）：自动刷新正常时没有手动入口，
-    // watcher 不可用时才在面板里提供手动重读；label 写明「不联网」以区别「获取…」。
+    // watcher 不可用时才在面板里提供手动重读；label 写明「不联网」以区别「获取」。
     ...(watcherActive
       ? []
       : [{ id: "refresh", label: t("重新读取本地状态（不联网）"), keywords: "刷新 状态 手动 refresh state", ...availability.refresh, run: actions.refreshFromUser }]),
@@ -140,7 +140,7 @@ function buildPaletteCommands({
     { id: "open-editor", label: t("在编辑器中打开当前文件"), keywords: "编辑器 打开 VS Code IDEA 文件 editor open", available: Boolean(selected) && !loading, reason: selected ? "" : t("请先选择一个文件。"), run: actions.openEditor },
     { id: "stage-selected", label: t("暂存当前选中文件"), keywords: "暂存 文件 stage file", ...availability.stageSelected, run: () => selected?.area === "unstaged" && actions.operate("stage", { path: selected.path }) },
     // 合并与冲突：入口与顶栏一致，可用性由 App 用真实事实（仓库 / 加载中 / 未合并索引）给出。
-    { id: "merge-branch", label: t("合并分支…"), keywords: "合并 分支 标签 merge branch tag", ...availability.mergeBranch, run: actions.startMerge },
+    { id: "merge-branch", label: t("合并分支"), keywords: "合并 分支 标签 merge branch tag", ...availability.mergeBranch, run: actions.startMerge },
     { id: "conflicts", label: t("处理冲突文件"), keywords: "冲突 解决 未合并 conflict resolve unmerged", ...availability.conflicts, run: actions.openConflicts },
   ];
 }
@@ -1262,7 +1262,12 @@ export function App() {
     const name = historyReturnTarget.current;
     if (!name || loading) return;
     historyReturnTarget.current = null;
-    if (historyMode) historyActionButtons.current[name]?.focus();
+    const button = historyActionButtons.current[name];
+    if (historyMode && button) {
+      const actions = button.closest("details");
+      if (actions) actions.open = true;
+      button.focus();
+    }
   }, [historyMode, loading, cherry.cherryTask, revert.revertTask, rebase.rebaseTask]);
 
   function escapeCurrentContext() {
@@ -1654,7 +1659,7 @@ export function App() {
                     onClick={merge.startMerge}
                   >
                     <GitMerge size={15} aria-hidden="true" />
-                    {t("合并分支…")}
+                    {t("合并分支")}
                   </button>
                 </section>
                 <SidebarRemote
@@ -1838,6 +1843,7 @@ export function App() {
             selectedFile={selected}
             loading={loading}
             dirty={historyFiltersDirty}
+            applied={Boolean(historyApplied)}
             onChange={(field, value) => updateDraft(field, value)}
             onApply={() => applyHistoryFilters()}
             onReset={() => applyHistoryFilters(undefined, true)}
@@ -2079,115 +2085,125 @@ export function App() {
           ) : historyFile ? (
             <div className="inspector-flow">
               <div className="inspector-heading"><span>{t("文件历史")}</span><h2 title={historyFile.path}>{historyFile.path}</h2></div>
-              <p className="inspector-copy">{t("点击左侧列表中的提交，可查看该文件在对应提交中的真实 Diff。")}</p>
               <button type="button" className="text-action" onClick={dismissResult}>
                 {t("返回提交详情")}
               </button>
             </div>
           ) : historySelected ? (
-            <div className="inspector-flow">
-              <div className="inspector-heading"><span>{t("提交详情")}</span><h2 title={detailSubject}>{detailSubject}</h2></div>
-              <dl className="file-facts">
-                <div>
-                  <dt>{t("完整 SHA")}</dt>
-                  <dd>
-                    <code title={historySelected.hash}>{historySelected.hash}</code>
-                    <CopyButton value={historySelected.hash} label={t("复制完整 SHA")} />
-                  </dd>
+            <div className="inspector-flow commit-inspector" key={historySelected.hash}>
+              <div className="commit-overview">
+                <h2 title={detailSubject}>{detailSubject}</h2>
+                <div className="commit-byline">
+                  <span title={detailAuthor}>{detailAuthor || "—"}</span>
+                  <time title={fullLocalTime(detailTime)}>{relativeTime(detailTime)}</time>
                 </div>
-                <div>
-                  <dt>{t("父提交")}</dt>
-                  <dd className="parent-list">
-                    {historySelected.parents?.length ? (
-                      historySelected.parents.map((parent) => (
-                        <button
-                          type="button"
-                          className="parent-link"
-                          key={parent}
-                          title={t("查看父提交 {hash}", { hash: parent })}
-                          aria-label={t("查看父提交 {hash}", { hash: parent })}
-                          onClick={() => viewParentCommit(parent)}
-                        >
-                          <code>{parent.slice(0, 7)}</code>
-                        </button>
-                      ))
-                    ) : (
-                      <span className="initial-commit">{t("初始提交（没有父提交）")}</span>
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t("作者")}</dt>
-                  <dd title={detailAuthor}>{detailAuthor || "—"}</dd>
-                </div>
-                <div>
-                  <dt>{t("邮箱")}</dt>
-                  <dd title={detailEmail}>{detailEmail || "—"}</dd>
-                </div>
-                <div>
-                  <dt>{t("时间")}</dt>
-                  <dd className="commit-time">
-                    <span>{relativeTime(detailTime)}</span>
-                    <span className="full-time" title={fullLocalTime(detailTime)}>{fullLocalTime(detailTime)}</span>
-                  </dd>
-                </div>
-              </dl>
-              <div className="commit-stats" aria-label={t("变更统计")}>
-                <span className="stat-chip">{(historyDetail?.filesChanged ?? 0) === 1 ? t("变更文件 1") : t("变更文件 {count}", { count: historyDetail?.filesChanged ?? 0 })}</span>
-                <span className="stat-chip added">{t("新增 +{count}", { count: historyDetail?.insertions ?? 0 })}</span>
-                <span className="stat-chip deleted">{t("删除 −{count}", { count: historyDetail?.deletions ?? 0 })}</span>
               </div>
-              <div className="commit-message-block">
-                <span className="section-label">{t("完整提交说明")}</span>
-                <pre className="commit-message">{historyDetail?.message || detailSubject}</pre>
+              <div className="commit-identifiers">
+                <code title={historySelected.hash}>{historySelected.shortHash}</code>
+                <CopyButton value={historySelected.hash} label={t("复制完整 SHA")} />
               </div>
-              <button type="button" className="secondary-button" onClick={readHistoryDiff} disabled={loading}>
-                {t("查看完整 Diff")}
-              </button>
-              <button
-                type="button"
-                className="secondary-button"
-                ref={node => { historyActionButtons.current.cherry = node; }}
-                onClick={() => cherry.requestCherryPick(historySelected)}
-                disabled={loading}
-                title={t("把这个提交遴选到当前分支（先预览，不会立即执行）")}
-              >
-                <GitCommit size={15} aria-hidden="true" />
-                {t("遴选此提交…")}
-              </button>
-              <p className="inspector-copy">
-                {t("遴选会在当前分支创建新提交；首版只支持普通、非合并提交，确认前会先显示固定命令与风险。")}
-              </p>
-              <button
-                type="button"
-                className="secondary-button"
-                ref={node => { historyActionButtons.current.revert = node; }}
-                onClick={() => revert.requestRevert(historySelected)}
-                disabled={loading}
-                title={t("撤销这个提交在当前分支上的变更（先预览，不会立即执行）")}
-              >
-                <ArrowCounterClockwise size={15} aria-hidden="true" />
-                {t("撤销此提交…")}
-              </button>
-              <p className="inspector-copy">
-                {t("撤销会创建一个新的反向提交；原提交不会被删除或改写，确认前会先显示固定命令与风险。首版只支持普通、非合并提交。")}
-              </p>
-              <button
-                type="button"
-                className="secondary-button"
-                ref={node => { historyActionButtons.current.rebase = node; }}
-                onClick={() => rebase.requestRebase(historySelected)}
-                disabled={loading}
-                title={t("改写所选基点之后的提交（先预览，不会立即执行）")}
-              >
-                <ArrowsDownUp size={15} aria-hidden="true" />
-                {t("交互式变基…")}
-              </button>
-              <p className="inspector-copy">
-                {t("交互式变基会改写基点之后的提交 ID；首版只支持重排与 fixup，确认前会先显示范围、顺序与 fixup 目标。")}
-              </p>
+              <details className="commit-info">
+                <summary>{t("提交详情")}<CaretDown size={13} aria-hidden="true" /></summary>
+                <dl className="file-facts">
+                  <div>
+                    <dt>{t("完整 SHA")}</dt>
+                    <dd>
+                      <code title={historySelected.hash}>{historySelected.hash}</code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("父提交")}</dt>
+                    <dd className="parent-list">
+                      {historySelected.parents?.length ? (
+                        historySelected.parents.map((parent) => (
+                          <button
+                            type="button"
+                            className="parent-link"
+                            key={parent}
+                            title={t("查看父提交 {hash}", { hash: parent })}
+                            aria-label={t("查看父提交 {hash}", { hash: parent })}
+                            onClick={() => viewParentCommit(parent)}
+                          >
+                            <code>{parent.slice(0, 7)}</code>
+                          </button>
+                        ))
+                      ) : (
+                        <span className="initial-commit">{t("初始提交（没有父提交）")}</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("作者")}</dt>
+                    <dd title={detailAuthor}>{detailAuthor || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("邮箱")}</dt>
+                    <dd title={detailEmail}>{detailEmail || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("时间")}</dt>
+                    <dd className="commit-time">
+                      <span className="full-time" title={fullLocalTime(detailTime)}>{fullLocalTime(detailTime)}</span>
+                    </dd>
+                  </div>
+                </dl>
+                <div className="commit-message-block">
+                  <span className="section-label">{t("完整提交说明")}</span>
+                  <pre className="commit-message">{historyDetail?.message || detailSubject}</pre>
+                </div>
+              </details>
+              <div className="commit-tools">
+                <button type="button" className="secondary-button" onClick={readHistoryDiff} disabled={loading}>
+                  {t("查看完整 Diff")}
+                </button>
+                <details className="commit-more">
+                  <summary>{t("更多操作")}<CaretDown size={13} aria-hidden="true" /></summary>
+                  <button
+                    type="button"
+                    className="text-action"
+                    ref={node => { historyActionButtons.current.cherry = node; }}
+                    onClick={() => cherry.requestCherryPick(historySelected)}
+                    disabled={loading}
+                    title={t("把这个提交遴选到当前分支（先预览，不会立即执行）")}
+                  >
+                    <GitCommit size={15} aria-hidden="true" />
+                    {t("遴选此提交")}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-action"
+                    ref={node => { historyActionButtons.current.revert = node; }}
+                    onClick={() => revert.requestRevert(historySelected)}
+                    disabled={loading}
+                    title={t("撤销这个提交在当前分支上的变更（先预览，不会立即执行）")}
+                  >
+                    <ArrowCounterClockwise size={15} aria-hidden="true" />
+                    {t("撤销此提交")}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-action"
+                    ref={node => { historyActionButtons.current.rebase = node; }}
+                    onClick={() => rebase.requestRebase(historySelected)}
+                    disabled={loading}
+                    title={t("改写所选基点之后的提交（先预览，不会立即执行）")}
+                  >
+                    <ArrowsDownUp size={15} aria-hidden="true" />
+                    {t("交互式变基")}
+                  </button>
+                </details>
+              </div>
               <section className="history-files">
-                <h3>{t("改动文件")}</h3>
+                <div className="commit-stats" role="group" aria-label={t("变更统计")}>
+                  <h3>{historyDetail?.filesChanged == null ? t("改动文件")
+                    : historyDetail.filesChanged === 1 ? t("变更文件 1") : t("变更文件 {count}", { count: historyDetail.filesChanged })}</h3>
+                  {historyDetail?.insertions != null && (
+                    <span className="stat-chip added" title={t("新增 +{count}", { count: historyDetail.insertions })}>+{historyDetail.insertions}</span>
+                  )}
+                  {historyDetail?.deletions != null && (
+                    <span className="stat-chip deleted" title={t("删除 −{count}", { count: historyDetail.deletions })}>−{historyDetail.deletions}</span>
+                  )}
+                </div>
                 {historyDetail?.changedFiles?.length ? (
                   historyDetail.changedFiles.map((file) => {
                     const kind = changeOf(file.status);
@@ -2200,8 +2216,8 @@ export function App() {
                           onClick={() => openCommitFileDiff(file)}
                           disabled={loading}
                         >
-                          <span className={`file-kind-tag ${kind}`}>
-                            {changeKindLetter[kind]} {t(titleFor[kind])}
+                          <span className={`file-kind-tag ${kind}`} title={t(titleFor[kind])}>
+                            {changeKindLetter[kind]} <span className="visually-hidden">{t(titleFor[kind])}</span>
                           </span>
                           <code>{file.path}</code>
                         </button>
@@ -2243,7 +2259,6 @@ export function App() {
           ) : (
             <div className="inspector-flow history-selection-hint">
               <h2>{t("选择一个提交")}</h2>
-              <p className="inspector-copy">{t("这是只读审阅，不会切换分支或改写工作区。选中提交后可查看详情、文件 Diff，并可将两个提交加入比较。")}</p>
             </div>
           )}
         </aside>

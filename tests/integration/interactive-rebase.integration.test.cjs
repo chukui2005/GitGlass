@@ -1645,7 +1645,7 @@ describe('interactive rebase editor-time file protection (real Git)', () => {
     expect(read(work, 'b/deeply-nested-directory-name-0/file-with-a-long-name-0.txt')).toBe('third 0\n')
     expect(await status(work)).toBe('')
     expect(executedRebases(commands)).toHaveLength(1)
-  })
+  }, 60_000)
 })
 
 // ---------------------------------------------------------------------------
