@@ -213,11 +213,13 @@ describe('batch stage UI (rendered)', () => {
     await user.click(entry)
 
     await waitFor(() => {
-      expect(screen.getByRole('checkbox', { name: '选择暂存 README.md' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '暂存 README.md' })).toBeInTheDocument()
     })
     // 换仓库后勾选集合清空：旧仓库的选择不能渗进新仓库。
     expect(screen.queryByText('已选择 1 个')).toBeNull()
-    expect(screen.getByText('先勾选要暂存的文件')).toBeInTheDocument()
+    expect(screen.queryByText('先勾选要暂存的文件')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: '选择暂存 README.md' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '暂存全部' })).toBeNull()
     expect(screen.queryByRole('checkbox', { name: '选择暂存 src/main.jsx' })).toBeNull()
   })
 

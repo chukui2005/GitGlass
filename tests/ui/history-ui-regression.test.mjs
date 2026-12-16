@@ -79,6 +79,21 @@ describe('workbench and history entry points (rendered)', () => {
     expect(screen.queryByText('同步远程状态')).toBeNull()
   })
 
+  it('updates the sync group timestamp only after a successful confirmed fetch', async () => {
+    const { container, user, stub } = await renderRegression({
+      prepareRemote: async () => ({
+        overview: REMOTE_OVERVIEW, plan: { operationId: 'preview', displayCommand: 'git fetch origin' },
+      }),
+      executeRemote: vi.fn(async () => ({ execution: { ok: true } })),
+    })
+    const group = container.querySelector('.sync-buttons')
+    await user.click(within(group).getByRole('button', { name: '获取远程更新（先查看计划）' }))
+    expect(group.querySelector('time')).toBeNull()
+    await user.click(await screen.findByRole('button', { name: '确认获取远程更新' }))
+    await waitFor(() => expect(group.querySelector('time')).toHaveAttribute('datetime'))
+    expect(stub.executeRemote).toHaveBeenCalledWith('fetch', 'preview')
+  })
+
   it('places the history notice and the scrolling history view inside main-content', async () => {
     const { container, user } = await renderRegression()
     await user.click(screen.getByRole('button', { name: '历史审查' }))

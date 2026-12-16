@@ -88,6 +88,7 @@ const APPLY_PLAN = {
 async function renderWorkbench(overrides = {}) {
   const view = renderApp(stashStub(overrides))
   const user = userEvent.setup()
+  await user.click(await screen.findByText("搁置改动"))
   const panel = await screen.findByRole('region', { name: 'Stash' })
   return { ...view, user, panel, stub: view.gitglass }
 }

@@ -214,7 +214,7 @@ app.whenReady().then(async () => {
     // 4b. Tab 能自然聚焦到分割条（侧栏最后一个可聚焦元素之后）。
     const tabStart = await js(`(() => {
       const panel = document.querySelector('.status-panel')
-      const focusable = [...panel.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((element) => !element.disabled && element.getClientRects().length > 0)
+      const focusable = [...panel.querySelectorAll('summary, button, input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((element) => !element.disabled && element.checkVisibility() && element.getClientRects().length > 0)
       const last = focusable.at(-1)
       last?.focus()
       return { found: Boolean(last), active: document.activeElement === last }

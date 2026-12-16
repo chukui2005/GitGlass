@@ -215,7 +215,7 @@ handleUpdate('update:install', runUpdate((service, session) => service.install(s
 handleUpdate('update:resume', () => {
   const resume = updateStore.value.resume
   return resume && typeof resume.commitMessage === 'string'
-    ? { commitMessage: resume.commitMessage.slice(0, 65536), historyMode: resume.historyMode === true }
+    ? { repoPath: resume.repoPath, commitMessage: resume.commitMessage.slice(0, 65536), historyMode: resume.historyMode === true }
     : null
 })
 handleUpdate('update:resume-consumed', () => { updateStore.save({ resume: null }); return { ok: true } })

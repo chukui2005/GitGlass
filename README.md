@@ -4,68 +4,59 @@
 
 <h1 align="center">GitGlass</h1>
 
-<p align="center"><strong>Review every Git action before it changes your repository.</strong></p>
+<p align="center"><strong>An open-source Git GUI for Windows that shows the commands behind your clicks.</strong></p>
 
-<p align="center">A local-first desktop Git workspace for inspecting real commands, reviewing changes, and committing with confidence.</p>
+<p align="center">Review diffs, stage individual hunks, manage branches, and browse commit history. GitGlass runs your local Git and records commands and results in the Command Ledger.</p>
 
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-<p align="center"><a href="https://github.com/chukui2005/GitGlass/releases/latest">Download the latest stable release</a></p>
+<p align="center"><a href="https://github.com/chukui2005/GitGlass/releases/latest">Download for Windows x64</a> · <a href="docs/assets/readme/workflow.mp4">Watch the 15-second demo</a></p>
 
 <!-- section:hero -->
 
-![GitGlass workspace reviewing an unstaged change](docs/assets/readme/workspace-light.png)
+[![GitGlass reviewing a change to theme.ts](docs/assets/readme/workflow-cover.png)](docs/assets/readme/workflow.mp4)
 
-Start with a familiar review flow: select a changed file, inspect its real Git Diff, then decide what to stage.
+**15 seconds · 1080p · 60 fps · MP4** — Click the cover to follow one change from the diff to the Command Ledger and into commit history. The demo uses a development build in Chinese. The stable release may look different.
 
 <!-- section:why-gitglass -->
-
 ## Why GitGlass
 
-- **Command Ledger.** Review the Git argv actually run, working directory, stdout, stderr, exit code, and whether the operation came from you or the system.
-- **Deliberate safety boundaries.** Risky actions follow a plan, confirmation, and revalidation flow. GitGlass does not silently force-push, run `reset --hard`, or rebase.
-- **History for review.** Read commit details and real Diffs, compare commits, follow file history, and filter history without changing the working tree.
-- **Local first.** GitGlass calls your locally installed Git. It does not upload Git operations or repository content to a cloud service.
+Fixed a bug and added temporary logging in the same file? Stage just the hunk with the fix, then review the staged diff to see exactly what will go into the commit.
+
+Wondering what **Pull** does? Preview the plan before running it, then inspect the arguments and output of `git pull --ff-only` in the Command Ledger. If the branches have diverged, the pull stops so you can decide how to reconcile them.
 
 <!-- section:features -->
-
 ## Features
 
 ### Transparent execution
 
-- Inspect user actions and background reads in the Command Ledger.
-- See the exact argv, working directory, output, errors, and exit status for an execution.
-- Copy commands and diagnostic output from an individual ledger entry.
+- Distinguish your actions from background reads. Inspect command arguments, working directory, output, and exit status.
+- Expand a failed command to copy the command or diagnostic output for troubleshooting.
 
 ### Everyday workspace
 
-- Review working-tree and staged file status with real Git Diffs.
-- Stage, unstage, and batch-select tracked changes before committing.
-- Create commits and inspect local branches from one workspace.
+- Stage individual hunks or entire files, select multiple files, unstage changes, and commit.
+- Create, switch, and merge local branches. Preview fetch, pull, and push operations.
+- Use Git stash to set unfinished changes aside and reapply them when you return.
 
 ### History and review
 
-- Read recent commits, statistics, changed files, and full Diffs.
-- Compare two commits in a fixed base-to-target direction.
-- Filter history by keyword, author, local branch, and tracked file; inspect a file's history.
+- Filter commit history by keyword, author, branch, or file. Follow the history of a single file.
+- Compare two commits and inspect change statistics, file lists, and line-by-line diffs.
 
 ### Safety and recovery
 
-- Preview and confirm normal Fetch, Push, and `pull --ff-only` operations.
-- Discard only one tracked, unstaged file after reviewing its Diff and typing its name.
-- Delete merged non-current local branches and create rescue branches from reflog entries.
-
-### Current limits
-
-- Windows x64. Install Git and make `git` available on the command line.
-- GitGlass does not support force push, remote-branch deletion, automatic merge, rebase, stash, or `reset --hard`.
-- Windows builds are unsigned, so Windows SmartScreen may show an “Unknown publisher” warning.
+- Review the diff and type the filename before discarding unstaged changes to a tracked file.
+- Create a rescue branch from an earlier position in the Git reflog.
+- GitGlass leaves force pushes, remote branch deletion, and `git reset --hard` out of the GUI.
 
 <!-- section:download -->
 
 ## Download and install
 
 The [latest stable release](https://github.com/chukui2005/GitGlass/releases/latest) includes a Windows x64 installer and a portable ZIP.
+
+Git must be on your PATH. Windows builds are unsigned, so SmartScreen may show an “Unknown publisher” warning.
 
 ### NSIS installer
 
@@ -109,10 +100,11 @@ npm run dev
 For deeper material, see [Architecture](docs/architecture.md), [Design](docs/design.md), [QA report](docs/archive/qa-v0.4.md), [release instructions](docs/releasing.md), and [contributing](CONTRIBUTING.md).
 
 <!-- section:security -->
-
 ## Security boundaries
 
-GitGlass uses the Git installed on your machine, and the Command Ledger makes each executed command reviewable. It does not collect, upload, or host repository content. Please report security concerns through [GitHub Issues](https://github.com/chukui2005/GitGlass/issues).
+GitGlass runs Git locally without a GitGlass account. Fetch, pull, and push communicate with your configured remote. Check paths, remote URLs, and command output for sensitive information before sharing diagnostics.
+
+Please report security concerns through [GitHub Issues](https://github.com/chukui2005/GitGlass/issues).
 
 <!-- section:license -->
 

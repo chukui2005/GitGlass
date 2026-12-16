@@ -112,6 +112,12 @@ describe('CommandPalette keyboard navigation in the real workbench (rendered)', 
     return { options, active: selectedOption(options) }
   }
 
+  it('finds Stash by the workspace label', async () => {
+    const { user, palette } = await openWithShortcut()
+    await user.type(within(palette).getByRole('textbox', { name: '搜索命令' }), '搁置改动')
+    expect(within(palette).getByRole('option', { name: /保存 Stash/ })).toBeDisabled()
+  })
+
   it('opens with Ctrl+K, skips unavailable commands and wraps while keeping the active command highlighted', async () => {
     const { user, palette } = await openWithShortcut()
     const { options } = activeOption(palette)

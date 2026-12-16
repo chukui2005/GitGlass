@@ -100,6 +100,7 @@ async function renderMerge(overrides = {}) {
     ...overrides,
   })
   const user = userEvent.setup()
+  await user.click(await screen.findByLabelText("管理分支与远程仓库"))
   await waitFor(() => {
     expect(screen.getByRole('button', { name: '合并分支' })).toBeInTheDocument()
   })
