@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.13](https://github.com/chukui2005/GitGlass/compare/v0.6.13-beta.2...v0.6.13) (2026-12-16)
+
+### Features
+
+* streamline branch switching, sync actions and diff review ([dc97228](https://github.com/chukui2005/GitGlass/commit/dc97228a95847b37f635b0ca15af3808882b03da))
+
 ## [0.6.13-beta.2](https://github.com/chukui2005/GitGlass/compare/v0.6.13-beta.1...v0.6.13-beta.2) (2026-12-16)
 
 ### Features
