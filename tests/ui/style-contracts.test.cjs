@@ -181,6 +181,8 @@ describe('workbench style contracts', () => {
     // 换行只让代码列折行：行本身仍是 grid 的一行，行号/标记列宽不变，
     // 宽度从 max-content 改成 minmax(0,1fr)，横向滚动条随之消失。
     const wrapRow = ':root[data-diff-wrap="true"] .diff-line'
+    expect(declarations(styles, '.diff-block')['contain-intrinsic-block-size']).toContain('1lh')
+    expect(declarations(styles, ':root[data-diff-wrap="true"] .diff-block')['content-visibility']).toBe('visible')
     expect(declarations(styles, wrapRow)).toMatchObject({
       'min-width': '0',
       'grid-template-columns': '40px 40px 20px minmax(0,1fr)',

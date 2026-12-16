@@ -276,7 +276,7 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .diff-rows{display:block;width:max-content;min-width:100%}
 .diff-block{
   content-visibility:auto;
-  contain-intrinsic-block-size:auto calc(var(--block-lines) * var(--line-diff));
+  contain-intrinsic-block-size:auto calc(var(--block-lines) * 1lh);
   contain-intrinsic-inline-size:auto none
 }
 .diff-line:not(.file):not(.hunk):not(.metadata):not(.binary){display:flex;align-items:stretch}
@@ -664,6 +664,8 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .diff-line code{tab-size:var(--diff-tab-size)}
 :root[data-diff-wrap="true"] .diff-content{overflow-x:hidden}
 :root[data-diff-wrap="true"] .diff-rows{width:100%}
+/* Wrapped lines have variable heights. Measure them before positioning the scrollbar. */
+:root[data-diff-wrap="true"] .diff-block{content-visibility:visible}
 :root[data-diff-wrap="true"] .diff-line{min-width:0;grid-template-columns:40px 40px 20px minmax(0,1fr)}
 :root[data-diff-wrap="true"] .diff-line:not(.file):not(.hunk):not(.metadata):not(.binary)>code{flex:1 1 0;min-width:0}
 /* 折行时范围文字单独占一行，避免按行选择工具栏压缩文字。 */
