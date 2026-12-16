@@ -249,7 +249,7 @@ app.whenReady().then(async () => {
     const graphRemoteCommit = await js(`document.querySelector('[data-ref-name="refs/remotes/origin/integration/demo"]')?.getAttribute('data-ref-commit')`)
     if (graphRemoteCommit !== localCommit) throw new Error('历史图的 origin/integration/demo 与提交不一致')
     await js(`document.querySelector('[data-ref-name="refs/tags/demo-tag"]').click()`)
-    await waitUntil(() => js(`document.querySelector('.inspector-heading h2')?.textContent === ${JSON.stringify(COMMIT_MESSAGE)} && document.querySelector('.file-facts code')?.textContent === ${JSON.stringify(localCommit)}`), '历史图标签定位提交')
+    await waitUntil(() => js(`document.querySelector('.commit-inspector h2')?.textContent === ${JSON.stringify(COMMIT_MESSAGE)} && document.querySelector('.commit-identifiers code')?.title === ${JSON.stringify(localCommit)}`), '历史图标签定位提交')
 
     const sizes = []
     for (const size of [{ width: 1440, height: 900, name: 'v0610-integration-1440' }, { width: 1024, height: 680, name: 'v0610-integration-1024' }]) {
@@ -258,8 +258,8 @@ app.whenReady().then(async () => {
       // A window focus can race a silent refresh; re-apply the tag selection
       // before each capture so both screenshots show the located commit.
       await js(`document.querySelector('[data-ref-name="refs/tags/demo-tag"]').click()`)
-      await waitUntil(() => js(`document.querySelector('.inspector-heading h2')?.textContent === ${JSON.stringify(COMMIT_MESSAGE)} && document.querySelector('.file-facts code')?.textContent === ${JSON.stringify(localCommit)}`), `标签定位在 ${size.width}×${size.height}`)
-      await waitUntil(() => js(`document.querySelector('.context-panel button.secondary-button') && !document.querySelector('.context-panel button.secondary-button').disabled`), '标签详情读取完成')
+      await waitUntil(() => js(`document.querySelector('.commit-inspector h2')?.textContent === ${JSON.stringify(COMMIT_MESSAGE)} && document.querySelector('.commit-identifiers code')?.title === ${JSON.stringify(localCommit)}`), `标签定位在 ${size.width}×${size.height}`)
+      await waitUntil(() => js(`document.querySelector('.commit-tools button.secondary-button') && !document.querySelector('.commit-tools button.secondary-button').disabled`), '标签详情读取完成')
       await js(`document.activeElement && document.activeElement.blur && document.activeElement.blur()`)
       await js('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
       const measured = await js(`(() => {
