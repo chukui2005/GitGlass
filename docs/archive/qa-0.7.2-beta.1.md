@@ -22,22 +22,22 @@
 
 | 需求 | 场景 | 实现入口 | 可复测的行为 |
 | --- | ---: | --- | --- |
-| [分支间比较](../../openspec/changes/add-visual-conflict-recovery/specs/history-review/spec.md#requirement-分支间比较) | 5 | [branch-comparison.cjs:28](../../electron/branch-comparison.cjs#L28) | [真实分支](../../tests/integration/branch-comparison.integration.test.cjs)验证分叉、同一提交、改名、二进制、截断和缺少本地对象。[比较窗口](../../tests/ui/branch-comparison.test.mjs)验证交换、删除、重新选择和迟到结果。 |
-| [冲突处理](../../openspec/changes/add-visual-conflict-recovery/specs/merge-recovery/spec.md#requirement-冲突处理) | 5 | [merge-service.cjs:310](../../electron/merge-service.cjs#L310) | [合并、继续和中止](../../tests/integration/merge.integration.test.cjs)只用于合并。[来源识别](../../tests/integration/recovery-state.integration.test.cjs)区分 Stash、遴选和变基。 |
-| [逐块编辑文本冲突](../../openspec/changes/add-visual-conflict-recovery/specs/merge-recovery/spec.md#requirement-逐块编辑文本冲突) | 4 | [conflict-text.mjs:27](../../electron/conflict-text.mjs#L27)和 [conflict-editor.jsx:25](../../src/conflict-editor.jsx#L25) | [解析与重建](../../tests/unit/conflict-text.test.mjs)覆盖空侧、共同祖先、换行和残留标记。[编辑器测试](../../tests/ui/conflict-editor.test.mjs)覆盖手改、变基标签、预览和外部处理。 |
-| [冲突结果写入](../../openspec/changes/add-visual-conflict-recovery/specs/merge-recovery/spec.md#requirement-冲突结果写入) | 3 | [conflict-service.cjs:150](../../electron/conflict-service.cjs#L150)和 [conflict-file.cjs:92](../../electron/conflict-file.cjs#L92) | [写入测试](../../tests/integration/conflict-editor.integration.test.cjs)核对中文、CRLF、文件末尾、外部改动、文件和锁被替换、取消、重复确认及关联工作树隔离。 |
-| [识别待恢复的操作](../../openspec/changes/add-visual-conflict-recovery/specs/history-operations/spec.md#requirement-识别待恢复的操作) | 2 | [recovery-state.cjs:36](../../electron/recovery-state.cjs#L36) | [状态测试](../../tests/integration/recovery-state.integration.test.cjs)验证最后一个文件暂存后重开、空提交、混合标记、撤销和邮件补丁。 |
-| [确认恢复操作](../../openspec/changes/add-visual-conflict-recovery/specs/history-operations/spec.md#requirement-确认恢复操作) | 5 | [operation-recovery.cjs:87](../../electron/operation-recovery.cjs#L87)和 [recovery-files.cjs:78](../../electron/recovery-files.cjs#L78) | [执行测试](../../tests/integration/operation-recovery.integration.test.cjs)覆盖继续、跳过、中止、下一次冲突和预览失效。[确认窗口](../../tests/ui/operation-recovery.test.mjs)检查受影响范围和不可用原因。 |
-| [冲突与恢复的操作记录](../../openspec/changes/add-visual-conflict-recovery/specs/command-ledger/spec.md#requirement-冲突与恢复的操作记录) | 2 | [workbench-ui.jsx:670](../../src/workbench-ui.jsx#L670) | [账本测试](../../tests/ui/recovery-ledger.test.mjs)区分文件写入、校验拒绝和 Git 执行。检查操作标识、退出状态、取消和共享摘要。打开命令面板时禁用恢复按钮，按 `Esc` 后重新启用。[渲染测试](../../tests/ui/ledger-rendering.test.mjs)检查此时不会重绘全部 120 条记录。 |
-| [操作恢复指引](../../openspec/changes/add-visual-conflict-recovery/specs/command-ledger/spec.md#requirement-操作恢复指引) | 2 | [workbench-ledger.js:202](../../src/workbench-ledger.js#L202)和 [main.jsx:1417](../../src/main.jsx#L1417) | [窗口测试](../../tests/support/review-flow.cjs)区分未结束的操作和历史记录。查看指引不会重放命令。 |
+| [分支间比较](../../openspec/specs/history-review/spec.md#requirement-分支间比较) | 5 | [branch-comparison.cjs:28](../../electron/branch-comparison.cjs#L28) | [真实分支](../../tests/integration/branch-comparison.integration.test.cjs)验证分叉、同一提交、改名、二进制、截断和缺少本地对象。[比较窗口](../../tests/ui/branch-comparison.test.mjs)验证交换、删除、重新选择和迟到结果。 |
+| [冲突处理](../../openspec/specs/merge-recovery/spec.md#requirement-冲突处理) | 5 | [merge-service.cjs:310](../../electron/merge-service.cjs#L310) | [合并、继续和中止](../../tests/integration/merge.integration.test.cjs)只用于合并。[来源识别](../../tests/integration/recovery-state.integration.test.cjs)区分 Stash、遴选和变基。 |
+| [逐块编辑文本冲突](../../openspec/specs/merge-recovery/spec.md#requirement-逐块编辑文本冲突) | 4 | [conflict-text.mjs:27](../../electron/conflict-text.mjs#L27)和 [conflict-editor.jsx:25](../../src/conflict-editor.jsx#L25) | [解析与重建](../../tests/unit/conflict-text.test.mjs)覆盖空侧、共同祖先、换行和残留标记。[编辑器测试](../../tests/ui/conflict-editor.test.mjs)覆盖手改、变基标签、预览和外部处理。 |
+| [冲突结果写入](../../openspec/specs/merge-recovery/spec.md#requirement-冲突结果写入) | 3 | [conflict-service.cjs:150](../../electron/conflict-service.cjs#L150)和 [conflict-file.cjs:92](../../electron/conflict-file.cjs#L92) | [写入测试](../../tests/integration/conflict-editor.integration.test.cjs)核对中文、CRLF、文件末尾、外部改动、文件和锁被替换、取消、重复确认及关联工作树隔离。 |
+| [识别待恢复的操作](../../openspec/specs/history-operations/spec.md#requirement-识别待恢复的操作) | 2 | [recovery-state.cjs:36](../../electron/recovery-state.cjs#L36) | [状态测试](../../tests/integration/recovery-state.integration.test.cjs)验证最后一个文件暂存后重开、空提交、混合标记、撤销和邮件补丁。 |
+| [确认恢复操作](../../openspec/specs/history-operations/spec.md#requirement-确认恢复操作) | 5 | [operation-recovery.cjs:87](../../electron/operation-recovery.cjs#L87)和 [recovery-files.cjs:78](../../electron/recovery-files.cjs#L78) | [执行测试](../../tests/integration/operation-recovery.integration.test.cjs)覆盖继续、跳过、中止、下一次冲突和预览失效。[确认窗口](../../tests/ui/operation-recovery.test.mjs)检查受影响范围和不可用原因。 |
+| [冲突与恢复的操作记录](../../openspec/specs/command-ledger/spec.md#requirement-冲突与恢复的操作记录) | 2 | [workbench-ui.jsx:670](../../src/workbench-ui.jsx#L670) | [账本测试](../../tests/ui/recovery-ledger.test.mjs)区分文件写入、校验拒绝和 Git 执行。检查操作标识、退出状态、取消和共享摘要。打开命令面板时禁用恢复按钮，按 `Esc` 后重新启用。[渲染测试](../../tests/ui/ledger-rendering.test.mjs)检查此时不会重绘全部 120 条记录。 |
+| [操作恢复指引](../../openspec/specs/command-ledger/spec.md#requirement-操作恢复指引) | 2 | [workbench-ledger.js:202](../../src/workbench-ledger.js#L202)和 [main.jsx:1417](../../src/main.jsx#L1417) | [窗口测试](../../tests/support/review-flow.cjs)区分未结束的操作和历史记录。查看指引不会重放命令。 |
 
 ### 核验结论
 
 | 项目 | 结果 |
 | --- | --- |
-| 完整性 | [16 项任务](../../openspec/changes/add-visual-conflict-recovery/tasks.md)全部完成。四份规范新增七条需求，修订一条，保留了合并和搁置冲突的原有场景。 |
+| 完整性 | [16 项任务](../../openspec/changes/archive/2026-12-27-add-visual-conflict-recovery/tasks.md)全部完成。四份规范新增七条需求，修订一条，保留了合并和搁置冲突的原有场景。 |
 | 正确性 | 对照上表复核了八条需求和 28 个场景。测试检查了实际提交、索引、磁盘文件和账本记录，覆盖成功、取消、拒绝和再次冲突。 |
-| 一致性 | 五项[设计决策](../../openspec/changes/add-visual-conflict-recovery/design.md)均有对应实现。主进程持有写入计划，界面只提交已预览的操作标识。比较固定两端提交，恢复入口重新读取 Git 状态，账本只提供定位和刷新。未新增运行时依赖。 |
+| 一致性 | 五项[设计决策](../../openspec/changes/archive/2026-12-27-add-visual-conflict-recovery/design.md)均有对应实现。主进程持有写入计划，界面只提交已预览的操作标识。比较固定两端提交，恢复入口重新读取 Git 状态，账本只提供定位和刷新。未新增运行时依赖。 |
 
 规范检查全部通过，没有未核验的场景、阻塞问题或待处理的警告。适用范围见[文件与操作边界](#文件与操作边界)。
 
