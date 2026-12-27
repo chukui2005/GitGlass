@@ -17,7 +17,13 @@ const SUCCEEDED = {
 const RELOAD = "无法读取工作树。请检查命令账本后刷新清单。";
 const UNCERTAIN = "无法确认工作树操作结果。请先检查目录和命令账本，避免重复执行。";
 
-function WorktreeEntry({ tree, selected, busy, open, preview, start }) {
+function recoveryHint(tree) {
+  if (tree.prunable) return t("Git 标记此登记可清理。请先核对原目录，确认是否已移动。");
+  if (tree.unavailableReason === "offline") return t("请重新连接磁盘或恢复目录访问权限，再复查。");
+  return t("目录与仓库的关联未通过验证。请用 Git 核对并修复关联，再复查。");
+}
+
+function WorktreeEntry({ tree, selected, busy, open, preview, start, recheck }) {
   const { branch, head, current, main, bare, locked, available, path } = tree;
   const name = branch || path;
   const blocked = removeBlock(tree);
@@ -36,10 +42,20 @@ function WorktreeEntry({ tree, selected, busy, open, preview, start }) {
         </div>
         <bdi className="worktree-path">{path}</bdi>
         {tree.lockReason && <span>{t("锁定原因")} · <bdi>{tree.lockReason}</bdi></span>}
-        {!available && !bare && <span className="worktree-unavailable">{t("工作树目录不可用")}</span>}
+        {!available && !bare && (
+          <span className="worktree-unavailable">
+            <strong>{t("工作树目录不可用")}</strong> · {recoveryHint(tree)}
+          </span>
+        )}
         {tree.pruneReason && <bdi>{tree.pruneReason}</bdi>}
       </div>
       <div className="worktree-entry-actions">
+        {!available && !bare && (
+          <button type="button" className="secondary-button" disabled={busy} data-worktree-focus={selected || undefined}
+            aria-label={t("复查工作树 {name}", { name })} onClick={() => recheck(path)}>
+            <ArrowClockwise size={14} />{t("复查")}
+          </button>
+        )}
         {available && !current && (
           <button type="button" className="secondary-button" disabled={busy} data-worktree-focus={selected || undefined}
             aria-label={t("打开工作树 {name}", { name })} onClick={() => open(path)}>{t("打开")}</button>
@@ -105,6 +121,10 @@ export default function WorktreeDialog({ api, branch, drafts, onOpen, onRefresh,
     setNotice(null);
     setData(null);
     setRevision(value => value + 1);
+  }
+  function recheck(path) {
+    setTarget(path);
+    reload();
   }
   function start(input) {
     setForm(input);
@@ -193,7 +213,7 @@ export default function WorktreeDialog({ api, branch, drafts, onOpen, onRefresh,
         {listing && data && (
           <ul className="worktree-list" aria-label={t("已登记的工作树")}>
             {data.trees.map(tree => (
-              <WorktreeEntry key={tree.path} tree={tree} busy={busy} open={open} preview={preview} start={start}
+              <WorktreeEntry key={tree.path} tree={tree} busy={busy} open={open} preview={preview} start={start} recheck={recheck}
                 selected={target ? tree.path === target : Boolean(branch && branch === tree.branch)} />
             ))}
           </ul>

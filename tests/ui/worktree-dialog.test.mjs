@@ -78,6 +78,40 @@ it('loads on demand, uses a branch shortcut, restores focus and leaves a failed 
   expect(gitglass.operate).not.toHaveBeenCalled()
 })
 
+it('rechecks offline entries, restores focus and drops all old controls when the new listing fails', async () => {
+  const user = userEvent.setup()
+  const offline = inventory()
+  offline.trees.push(
+    { path: 'C:/removable', available: false, branch: 'usb', head: HEAD, locked: true, unavailableReason: 'offline' },
+    { path: 'C:/replaced', available: false, branch: 'other', head: HEAD, unavailableReason: 'association' },
+  )
+  const restored = structuredClone(offline)
+  restored.trees[3].available = true
+  restored.trees[3].unavailableReason = ''
+  const listWorktrees = vi.fn().mockResolvedValueOnce(offline).mockResolvedValueOnce(restored).mockRejectedValueOnce(new Error('lost'))
+  const { gitglass } = mount({ listWorktrees })
+  await launch(user)
+  expect(dialog().getByText(/Git 标记此登记可清理/)).toBeVisible()
+  expect(dialog().getByText('missing')).toBeVisible()
+  expect(dialog().getByText(/请重新连接磁盘/)).toBeVisible()
+  expect(dialog().getByText(/关联未通过验证/)).toBeVisible()
+  for (const name of ['gone', 'usb', 'other']) {
+    const entry = button('复查工作树 ' + name).closest('li')
+    expect(within(entry).getAllByRole('button')).toHaveLength(1)
+  }
+  await user.click(button('复查工作树 usb'))
+  await waitFor(() => expect(button('打开工作树 usb')).toHaveFocus())
+  expect(dialog().queryByText(/请重新连接磁盘/)).toBeNull()
+  await user.click(button('复查工作树 other'))
+  await waitFor(() => expect(button('重新读取工作树')).toHaveFocus())
+  expect(dialog().queryByRole('button', { name: /打开工作树/ })).toBeNull()
+  expect(button('新建工作树')).toBeDisabled()
+  expect(listWorktrees).toHaveBeenCalledTimes(3)
+  expect(gitglass.openWorktree).not.toHaveBeenCalled()
+  expect(gitglass.prepareWorktree).not.toHaveBeenCalled()
+  expect(gitglass.executeWorktree).not.toHaveBeenCalled()
+})
+
 it('keeps the create draft separate from an existing branch and sends only the reviewed id to execute', async () => {
   const user = userEvent.setup()
   const { gitglass } = mount()

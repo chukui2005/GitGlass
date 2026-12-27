@@ -118,8 +118,8 @@ async function readPointer(file, prefix = '') {
 
 // Both ends of a linked worktree must still point to one another. Merely
 // finding a .git folder could identify a replacement or enclosing repository.
-async function identifyTree(tree, common) {
-  const { id: rootId } = await identifyDirectory(tree.path)
+async function identifyTree(tree, common, root = null) {
+  const { id: rootId } = root || await identifyDirectory(tree.path)
   const marker = path.join(tree.path, '.git')
   const gitDir = (await fs.lstat(marker)).isDirectory() ? marker : await readPointer(marker, 'gitdir: ')
   const { id: gitId } = await identifyDirectory(gitDir)
@@ -157,19 +157,29 @@ async function inspectWorktrees(repository, isOpen) {
   check(current && !current.prunable && !current.bare, UNAVAILABLE)
   const branches = parseLocalBranches(await readGit(repository, cwd, BRANCHES, 'Read worktree branches'), trees)
   const identities = new Map()
+  const unavailable = new Map()
   // Bound file handles even in a repository with hundreds of linked trees.
   for (let start = 0; start < trees.length; start += 12) {
     await Promise.all(trees.slice(start, start + 12).map(async tree => {
-      if (tree.bare || tree.prunable) return
+      if (tree.bare) return
+      if (tree.prunable) { unavailable.set(tree.path, 'prunable'); return }
+      let root
       try {
-        identities.set(tree.path, await identifyTree(tree, common))
-      } catch { /* list unavailable entries, but never offer to operate on them */ }
+        root = await identifyDirectory(tree.path)
+        identities.set(tree.path, await identifyTree(tree, common, root))
+      } catch (error) {
+        // Only a failed read of the root itself suggests a missing volume.
+        // An accessible folder with a missing .git marker needs a link check.
+        const offline = !root && !(error instanceof WorktreeError)
+        unavailable.set(tree.path, offline ? 'offline' : 'association')
+      }
     }))
   }
   const active = identities.get(current.path)
   check(active && keyOf(active.gitDir) === keyOf(location.gitDir), UNAVAILABLE)
   const entries = trees.map(tree => ({
-    ...tree, available: identities.has(tree.path), current: tree === current, open: tree === current || isOpen(tree.path),
+    ...tree, available: identities.has(tree.path), unavailableReason: unavailable.get(tree.path) || '',
+    current: tree === current, open: tree === current || isOpen(tree.path),
   }))
   return { trees: entries, branches, commonId, common, active, identities }
 }
