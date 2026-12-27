@@ -1,0 +1,192 @@
+/* global document, window, HTMLTextAreaElement, innerWidth, innerHeight, getComputedStyle, KeyboardEvent */
+// The functions passed to js() run inside the real renderer.
+// Exercise the real window, preload, repository guard and on-disk session store.
+// The parent owns and removes this profile only after both processes have exited.
+const { app, BrowserWindow } = require('electron')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const directory = process.env.GITGLASS_WORKSPACE_SANDBOX
+const stage = process.env.GITGLASS_WORKSPACE_STAGE
+const screenshots = process.env.GITGLASS_WORKSPACE_SHOTS
+const profile = path.join(directory, 'profile')
+app.setPath('userData', profile)
+app.disableHardwareAcceleration()
+delete process.env.GITGLASS_REPOSITORY
+delete process.env.VITE_DEV_SERVER_URL
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function wait(check, description) {
+  const timeout = Date.now() + 16000
+  while (Date.now() < timeout) {
+    const result = await check()
+    if (result) return result
+    await pause(40)
+  }
+  throw new Error('Timeout waiting for ' + description)
+}
+
+app.on('browser-window-created', (_event, win) => {
+  win.webContents.setBackgroundThrottling(false)
+  win.hide()
+})
+require('../../electron/main.cjs')
+
+async function exercise() {
+  const win = await wait(() => {
+    const candidate = BrowserWindow.getAllWindows()[0]
+    return candidate?.webContents.getURL().startsWith('file:') && !candidate.webContents.isLoading() && candidate
+  }, 'window')
+  const js = (script, ...args) => win.webContents.executeJavaScript('(' + script.toString() + ')(...' + JSON.stringify(args) + ')')
+  const ready = (selector) => wait(() => js(s => Boolean(document.querySelector(s)), selector), selector)
+  const click = async selector => {
+    await ready(selector + ':not(:disabled)')
+    await js(s => document.querySelector(s).click(), selector)
+  }
+  const edit = value => js(text => {
+    const node = document.querySelector('#commit-message')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(node, text)
+    node.dispatchEvent(new Event('input', { bubbles: true }))
+  }, value)
+  const view = () => js(() => window.gitglass.getWorkspace())
+  const shot = async label => {
+    if (!screenshots) return
+    await js(() => new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve(true)))))
+    const image = await win.webContents.capturePage(undefined, { stayHidden: true })
+    fs.writeFileSync(path.join(screenshots, stage + '-' + label + '.png'), image.toPNG())
+  }
+  const layout = async () => {
+    const metrics = await js(() => {
+      const shell = document.querySelector('.app-shell')
+      const active = document.querySelector('.repository-tabs [aria-selected=true]')
+      const main = document.querySelector('#workspace-main')
+      const root = document.documentElement
+      const columns = [...document.querySelectorAll('.topbar-left,.view-switch,.top-actions')].map(el => el.getBoundingClientRect())
+      return {
+        overflow: root.scrollWidth - innerWidth,
+        tabs: document.querySelectorAll('.repository-tabs [role=tab]').length,
+        selected: active?.innerText,
+        direction: getComputedStyle(shell).gridTemplateRows,
+        collision: columns.some((col, index) => index > 0 && columns[index - 1].right > col.left + 1),
+        inside: main.getBoundingClientRect().bottom <= innerHeight,
+      }
+    })
+    assert.equal(metrics.overflow, 0, JSON.stringify(metrics))
+    assert.equal(metrics.tabs, 2, JSON.stringify(metrics))
+    assert.equal(metrics.collision, false, JSON.stringify(metrics))
+    assert.equal(metrics.inside, true, JSON.stringify(metrics))
+    assert.match(metrics.selected, /billing\/api/)
+  }
+  const A = path.join(directory, 'customer', 'api')
+  const B = path.join(directory, 'billing', 'api')
+  const firstMessage = '修正登录状态\n保留校验'
+  const otherMessage = 'fix: align monthly report'
+  if (stage.startsWith('update-')) {
+    await ready('#commit-message')
+    const pending = 'update draft for customer'
+    const stored = () => JSON.parse(fs.readFileSync(path.join(profile, 'updates.json'), 'utf8')).resume
+    if (stage === 'update-offline') {
+      const workspace = await view()
+      assert.equal(workspace.activePath, B)
+      assert.equal(workspace.tabs.find(tab => tab.path === A).commitMessage, pending)
+      assert.equal(await js(() => document.querySelector('#commit-message').value), '')
+      const ack = await js(async generation => window.gitglass.forRepository(generation).consumeUpdateResume(), workspace.generation)
+      assert.equal(ack.ok, false)
+      assert.equal(stored().repoPath, A)
+      await click('.repository-tabs [aria-selected=false]')
+      await ready('.repository-tabs [aria-selected=false]:not(:disabled)')
+      assert.equal((await view()).activePath, B)
+      assert.equal(stored().commitMessage, pending)
+    } else {
+      await wait(() => js(text => document.querySelector('#commit-message')?.value === text, pending), 'update draft')
+      assert.equal((await view()).activePath, A)
+      await wait(() => !stored(), 'update consumed')
+    }
+    assert.equal(fs.existsSync(path.join(profile, 'workspace-session.json')), false)
+  } else if (stage === 'many-tabs') {
+    const { tabs } = await view()
+    const verifyTab = async (index, width) => {
+      win.setContentSize(width, 680)
+      await wait(() => js((text, target) => {
+        const strip = document.querySelector('.repository-tabs')
+        const item = strip?.querySelector('[aria-selected=true]:not(:disabled)')?.parentElement
+        if (Math.abs(innerWidth - target) > 1 || !item?.querySelector('.repository-tab-count')) return false
+        const bounds = item.getBoundingClientRect()
+        const visible = strip.getBoundingClientRect()
+        return bounds.left >= visible.left - 1 && bounds.right <= visible.right + 1 &&
+          document.querySelector('#commit-message')?.value === text
+      }, tabs[index].commitMessage, width), 'fully visible tab ' + index + ' at ' + width)
+      assert.equal((await view()).activePath, tabs[index].path)
+    }
+    await verifyTab(tabs.length - 1, 1440)
+    await verifyTab(tabs.length - 1, 1024)
+    await shot('end')
+    await js(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true })))
+    await verifyTab(0, 1024)
+    await js(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, shiftKey: true })))
+    await verifyTab(tabs.length - 1, 1024)
+  } else if (stage.startsWith('worktree-')) {
+    await require('./worktree-flow.cjs')({ stage, directory, win, wait, js, ready, click, edit, view, shot })
+  } else if (stage === 'save') {
+    await ready('#commit-message')
+    assert.equal((await view()).activePath, A)
+    await edit(firstMessage)
+    await wait(async () => (await view()).tabs[0].commitMessage === firstMessage, 'first draft')
+    assert.equal(fs.existsSync(path.join(profile, 'workspace-session.json')), false)
+    await click('.settings-trigger')
+    await click('.restore-session input')
+    await wait(async () => (await view()).enabled, 'enable session restore')
+    await js(() => document.querySelector('.restore-session input').scrollIntoView({ block: 'center' }))
+    await shot('settings')
+    await click('.settings-heading button')
+    await click('.recent-repositories-trigger')
+    await click('.recent-repository:not(.current)')
+    await ready('.repository-tabs [aria-selected=true]')
+    await ready('#commit-message')
+    assert.equal((await view()).activePath, B)
+    assert.equal(await js(() => document.querySelector('#commit-message').value), '')
+    await edit(otherMessage)
+    await wait(async () => (await view()).tabs[1].commitMessage === otherMessage, 'second draft')
+    for (const [width, height] of [[1440, 900], [1024, 680]]) {
+      win.setContentSize(width, height)
+      await wait(() => js(target => Math.abs(innerWidth - target) <= 1, width), 'window bounds')
+      await layout()
+      await shot('workspace-' + width)
+    }
+    await click('.repository-switcher')
+    await ready('.picker-select')
+    await shot('picker')
+    await click('.workspace-dialog-heading button')
+    await click('.view-tab:last-child')
+    await wait(async () => (await view()).tabs[1].historyMode, 'history mode')
+  } else {
+    const restored = await view()
+    assert.equal(restored.activePath, B)
+    assert.deepEqual(restored.tabs.map(tab => tab.commitMessage), [firstMessage, otherMessage])
+    await ready('.view-tab:last-child[aria-pressed=true]')
+    await shot('history')
+    await click('.view-tab:first-child')
+    await wait(() => js(text => document.querySelector('#commit-message')?.value === text, otherMessage), 'restored active message')
+    await layout()
+    await shot('restored')
+    await js(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true })))
+    await wait(() => js(text => document.querySelector('#commit-message')?.value === text, firstMessage), 'returned draft')
+    assert.equal((await view()).activePath, A)
+    await click('.settings-trigger')
+    await click('.restore-session input')
+    await wait(async () => !(await view()).enabled, 'disable session restore')
+    assert.equal(fs.existsSync(path.join(profile, 'workspace-session.json')), false)
+    assert.equal(await js(() => document.querySelector('#commit-message').value), firstMessage)
+  }
+  console.log('[WORKSPACE-WINDOW] ' + stage)
+  app.quit()
+}
+
+app.whenReady().then(exercise).catch(async error => {
+  const win = BrowserWindow.getAllWindows()[0]
+  if (win && screenshots) {
+    const image = await win.webContents.capturePage(undefined, { stayHidden: true })
+    fs.writeFileSync(path.join(screenshots, stage + '-error.png'), image.toPNG())
+  }
+  console.error(error.stack)
+  app.exit(1)
+})

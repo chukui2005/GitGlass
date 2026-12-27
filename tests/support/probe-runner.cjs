@@ -36,15 +36,15 @@ function describeFailure(attempt, error) {
  * 跑一个探针并返回它的完整 stdout，前提是输出里出现了 `marker`。
  *
  * @param {string} fileName `tests/support` 下的探针文件名
- * @param {{ marker: string, env?: Record<string, string> }} options
+ * @param {{ marker: string, env?: Record<string, string>, attempts?: number }} options
  * @returns {string} 探针的 stdout
  */
-function runElectronProbe(fileName, { marker, env = {} } = {}) {
+function runElectronProbe(fileName, { marker, env = {}, attempts = ATTEMPTS } = {}) {
   const failures = []
   // ELECTRON_RUN_AS_NODE 会让 electron 以纯 Node 启动，探针拿不到 app / BrowserWindow。
   const environment = { ...process.env, ...env }
   delete environment.ELECTRON_RUN_AS_NODE
-  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const stdout = execFileSync(electronPath, [probePath(fileName)], {
         cwd: ROOT,
@@ -59,7 +59,7 @@ function runElectronProbe(fileName, { marker, env = {} } = {}) {
       failures.push(describeFailure(attempt, error))
     }
   }
-  throw new Error(`探针 ${fileName} 连续 ${ATTEMPTS} 次没有给出结果：\n${failures.join('\n')}`)
+  throw new Error(`探针 ${fileName} 连续 ${attempts} 次没有给出结果：\n${failures.join('\n')}`)
 }
 
 /**
@@ -67,11 +67,11 @@ function runElectronProbe(fileName, { marker, env = {} } = {}) {
  *
  * @param {string} fileName `tests/support` 下的探针文件名
  * @param {string} marker 标记前缀，例如 `'[LAYOUT] '`
- * @param {{ env?: Record<string, string> }} [options]
+ * @param {{ env?: Record<string, string>, attempts?: number }} [options]
  * @returns {string}
  */
-function runProbe(fileName, marker, { env } = {}) {
-  const output = runElectronProbe(fileName, { marker, env })
+function runProbe(fileName, marker, { env, attempts } = {}) {
+  const output = runElectronProbe(fileName, { marker, env, attempts })
   const line = output.split(/\r?\n/).find((entry) => entry.startsWith(marker))
   return line.slice(marker.length)
 }

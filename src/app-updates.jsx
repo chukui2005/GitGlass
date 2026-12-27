@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DownloadSimple, X } from '@phosphor-icons/react';
 import { t } from './i18n.js';
 
-export function useAppUpdates() {
+export function useAppUpdates(api) {
   const [state, setState] = useState({ phase: 'loading', supported: false, automatic: true });
   const [open, setOpen] = useState(false);
   const [requestingInstall, setRequestingInstall] = useState(false);
@@ -21,7 +21,7 @@ export function useAppUpdates() {
     return () => { disposed = true; unsubscribe(); };
   }, []);
   const invoke = async (action, ...args) => {
-    try { return await window.gitglass[action](...args); }
+    try { return await api[action](...args); }
     catch {
       setState((previous) => ({ ...previous, error: '更新请求失败，请稍后重试。' }));
       return { ok: false };
@@ -53,7 +53,7 @@ function notesText(notes) {
   return /<[^>]+>/.test(notes) ? new DOMParser().parseFromString(notes, 'text/html').body.textContent : notes;
 }
 
-export function UpdateDialog({ updates, blockedReason, onInstall }) {
+export function UpdateDialog({ updates, blockedReason, draftWarning, onInstall }) {
   const ref = useRef(null);
   const { state, installing } = updates;
   useEffect(() => {
@@ -87,6 +87,7 @@ export function UpdateDialog({ updates, blockedReason, onInstall }) {
       {state.notes && <details className="update-notes" open><summary>{t('更新说明')}</summary><pre>{notesText(state.notes)}</pre></details>}
       {state.error && <p className="update-error" role="alert">{t(state.error)}</p>}
       {blockedReason && state.phase === 'ready' && <p className="update-warning">{t(blockedReason)}</p>}
+      {draftWarning && state.phase === 'ready' && <p className="update-warning">{t('有草稿会在重启后丢失。请先备份，或打开对应标签并在设置中启用会话恢复。')}</p>}
       {state.supported && <label className="update-preference"><input type="checkbox" checked={state.automatic} disabled={installing} onChange={(event) => updates.invoke('setAutomaticUpdates', event.target.checked)} /><span>{t('自动检查并在后台下载更新')}<small>{t('下载完成后提醒；仅在你点击时重启安装。')}</small></span></label>}
     </div>
     <div className="update-footer">
