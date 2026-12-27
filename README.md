@@ -36,6 +36,7 @@ Wondering what **Pull** does? Preview the plan before running it, then inspect t
 ### Everyday workspace
 
 - Open repositories in tabs. Use **Ctrl+Tab** to return to a draft, file or history view without disturbing staged changes.
+- If a tab is offline or its folder was replaced, verify the path and use **Select draft** to copy the text manually. Reconnect the original worktree and choose **Retry opening**. Closing the tab never deletes the folder.
 - Open **Manage worktrees** from the branch menu to check out another branch in a separate folder. Preview the command before creating, locking, unlocking or removing a worktree.
 - For an unavailable worktree, check the original path and Git’s reason. Reconnect the drive or verify the link in Git, then choose **Recheck**. This rereads all entries without unlocking or removing anything.
 - Stage selected lines, hunks, or entire files, select multiple files, unstage changes, and commit.

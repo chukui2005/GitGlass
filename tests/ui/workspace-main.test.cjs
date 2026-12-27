@@ -65,6 +65,40 @@ it('restores two independent drafts across real window restarts and deletes the 
   }
 }, 180_000)
 
+it('can copy an offline draft and reconnect the original checkout without giving its replacement any state', async () => {
+  buildApplication()
+  const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-reconnect-')))
+  const profile = path.join(sandbox, 'profile')
+  const paths = ['customer', 'billing', 'replacement'].map(name => path.join(sandbox, name, 'api'))
+  try {
+    fs.mkdirSync(profile)
+    for (const cwd of paths) {
+      fs.mkdirSync(cwd, { recursive: true })
+      const init = await new GitCommandService().run({
+        cwd, argv: ['init', '-b', 'main'], source: 'background', intent: 'Create recovery fixture',
+      })
+      expect(init.ok).toBe(true)
+      fs.writeFileSync(path.join(cwd, 'notes.txt'), cwd)
+    }
+    fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({
+      language: { locale: 'en-US' }, appearance: { theme: 'dark', accent: 'teal' },
+    }))
+    fs.writeFileSync(path.join(profile, 'workspace-session.json'), JSON.stringify({
+      version: 1, activePath: paths[0],
+      tabs: paths.slice(0, 2).map((root, i) => ({ path: root, historyMode: false, commitMessage: 'task ' + i })),
+    }))
+    expect(runProbe('workspace-window.cjs', '[WORKSPACE-WINDOW] ', {
+      attempts: 1, env: { GITGLASS_WORKSPACE_SANDBOX: sandbox, GITGLASS_WORKSPACE_STAGE: 'reconnect' },
+    })).toBe('reconnect')
+    for (const root of paths) {
+      expect(fs.readFileSync(path.join(root, 'notes.txt'), 'utf8')).toBe(root)
+      expect(fs.existsSync(path.join(root, '.git', 'index'))).toBe(false)
+    }
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
+  }
+}, 90_000)
+
 it('reveals the full active tab after branch data arrives, resizing and cycling a full session', async () => {
   buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-many-tabs-')))

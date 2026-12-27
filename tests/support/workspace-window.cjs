@@ -144,6 +144,10 @@ async function exercise() {
       assert.equal(ack.ok, false)
       assert.equal(stored().repoPath, A)
       await click('.repository-tabs [aria-selected=false]')
+      await ready('#recovery-draft')
+      assert.equal(await js(() => document.querySelector('#recovery-draft').value), pending)
+      assert.equal(await js(() => document.querySelector('#recovery-draft').readOnly), true)
+      await click('.tab-recovery .secondary-button')
       await ready('.repository-tabs [aria-selected=false]:not(:disabled)')
       assert.equal((await view()).activePath, B)
       assert.equal(stored().commitMessage, pending)
@@ -153,6 +157,51 @@ async function exercise() {
       await wait(() => !stored(), 'update consumed')
     }
     assert.equal(fs.existsSync(path.join(profile, 'workspace-session.json')), false)
+  } else if (stage === 'reconnect') {
+    const parked = path.join(directory, 'parked')
+    const replacement = path.join(directory, 'replacement', 'api')
+    const move = (from, to) => wait(() => {
+      assert.ok([A, parked, replacement].includes(from) && [A, parked, replacement].includes(to))
+      assert.equal(fs.existsSync(to), false)
+      try { fs.renameSync(from, to); return true }
+      catch (error) {
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error
+        return false
+      }
+    }, 'fixture handles released')
+    const hasDraft = task => js(value => document.querySelector('#commit-message')?.value === value, task)
+    win.setContentSize(1024, 680)
+    await wait(() => hasDraft('task 0'), 'original draft')
+    await click('.repository-tabs [aria-selected=false]')
+    await wait(() => hasDraft('task 1'), 'other draft')
+    const initial = await view()
+    assert.equal(initial.activePath, B)
+    await move(A, parked)
+    await click('.repository-tabs [aria-selected=false]')
+    await ready('#recovery-draft')
+    await click('.tab-recovery .recovery-draft-label button')
+    const copy = await js(() => {
+      const draft = document.activeElement
+      const dialog = draft.closest('dialog')
+      return [draft.readOnly, draft.value.slice(draft.selectionStart, draft.selectionEnd),
+        dialog.scrollWidth <= dialog.clientWidth + 1, dialog.getBoundingClientRect().bottom <= innerHeight]
+    })
+    assert.deepEqual(copy, [true, 'task 0', true, true])
+    await shot('offline')
+    await move(replacement, A)
+    await click('.tab-recovery .primary-button')
+    await wait(() => js(() => document.querySelector('.tab-recovery [role=alert]')?.textContent.includes('original worktree')), 'replacement blocked')
+    assert.equal((await view()).generation, initial.generation)
+    assert.equal((await view()).activePath, B)
+    assert.equal(await hasDraft('task 1'), true)
+    await shot('replacement')
+    await move(A, replacement)
+    await move(parked, A)
+    await click('.tab-recovery .primary-button')
+    await wait(() => hasDraft('task 0'), 'recovered original draft')
+    assert.equal((await view()).activePath, A)
+    assert.equal((await view()).generation, initial.generation + 1)
+    assert.equal(await js(() => document.querySelector('dialog[open]') === null), true)
   } else if (stage === 'many-tabs') {
     const { tabs } = await view()
     const verifyTab = async (index, width) => {
