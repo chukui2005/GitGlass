@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.7.1](https://github.com/chukui2005/GitGlass/compare/v0.7.0...v0.7.1) (2026-12-27)
+
+### Features
+
+* offer separate tab and protected draft recovery ([1cf5a21](https://github.com/chukui2005/GitGlass/commit/1cf5a21af2ca09a946475cdc33fbb879c6c3db8a))
+* protect saved workspace drafts and serialize saves through normal shutdown ([d10e9c8](https://github.com/chukui2005/GitGlass/commit/d10e9c8d26f717d7de50c0272840cddaae6dfa95))
+* recover offline drafts without activating a replacement workspace ([00c2d47](https://github.com/chukui2005/GitGlass/commit/00c2d47d653fc97a762754938a67becac9405cae))
+* diagnose and recheck unavailable worktrees without writes ([2743287](https://github.com/chukui2005/GitGlass/commit/27432871ca6660b1fb9f9591d44d6eccc5387238))
+
+### Bug Fixes
+
+* isolate single-file history and diffs for literal paths ([b668a70](https://github.com/chukui2005/GitGlass/commit/b668a70ff1bbf25a02c916bacda06d393524f5cf))
+* flush pending drafts when the renderer closes the last window ([950410a](https://github.com/chukui2005/GitGlass/commit/950410a4fec4f56d7f5710105782296a56999605))
+* protect restart drafts and require verified delivery before clearing ([316899b](https://github.com/chukui2005/GitGlass/commit/316899b6f9b541174fc1e7a89b83a3dd99d42da4))
+* bind workspace handoffs to verified roots and skip unavailable neighbours ([dfa2007](https://github.com/chukui2005/GitGlass/commit/dfa200724eebb2b931c5777930696ff6a8003c25))
+* page large status groups and keep Git actions on literal selected paths ([831f86f](https://github.com/chukui2005/GitGlass/commit/831f86f4d5689f81819214c35e9a0d1f1972d452))
+
+### Performance
+
+* split shared libraries and load dialogs and English on demand ([9906f20](https://github.com/chukui2005/GitGlass/commit/9906f202a0dffd99f459d3eb4041f564699e7b0b))
+* avoid duplicate tab comparisons and inactive tab rendering ([eebd4ef](https://github.com/chukui2005/GitGlass/commit/eebd4ef31c0fa56e448abc8d8aaa4dba66c866e2))
+* reuse validated startup reads and bound workspace refresh state ([c721480](https://github.com/chukui2005/GitGlass/commit/c721480e499eb9af0036d41553c25dae6b668cb2))
+
 ## [0.7.0](https://github.com/chukui2005/GitGlass/compare/v0.6.14...v0.7.0) (2026-12-27)
 
 ### Features
