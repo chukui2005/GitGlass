@@ -12,23 +12,24 @@ In **Settings → Branches** (or **Settings → Rules → Rulesets**), create a 
 4. Blocks direct pushes to `main`. If the UI offers it, restrict pushes so no ordinary contributor can push directly, and apply the rule to administrators / disallow bypassing.
 5. Optionally requires resolved conversations; this is recommended for reviewable changes.
 
-Consequence to plan for: the manual release step commits `chore(release): <version>`, and this repository keeps `main` PR-only. The release commit therefore travels through a short-lived `chore/release-<version>` pull request (`npm run release -- <version> --no-tag`), and the tag is placed on the merged `main` commit afterwards. See [release steps](releasing.md#end-to-end-flow).
+Release commits follow the same rule. See the [release PR and tagging instructions](releasing.md#end-to-end-flow).
 
 Do not configure a bot account to bypass this rule. The repository workflow files cannot enforce these GitHub settings on their own.
 
 ## What the required check runs
 
-`GitGlass CI / Quality (test and build)` runs on `windows-2022` and is the only required check. On every PR and every push to `main` it executes, in order:
+The [CI workflow](../.github/workflows/ci.yml) runs on `windows-2022` for pull requests targeting `main` and pushes to `main`. The same job covers documentation and code changes.
 
-1. `npm ci` — install from the lockfile. This alone does **not** download the Electron binary; `pretest` and `prepack:win` run `npm run prepare:electron` first, so the UI probes and the packaging steps work on a fresh runner.
-2. `npm test` — the vitest suite (unit, UI probes, integration, release and docs).
-3. `npm run lint` — ESLint flat config (`eslint.config.mjs`); the check must report **0 errors**. `react-hooks/exhaustive-deps` is a warning, so warnings are allowed but visible.
-4. `npm run typecheck` — `tsc --noEmit` with `allowJs` + `checkJs` over the main process and the renderer modules that already have unit tests.
-5. `npm run test:coverage` — the same suite with v8 coverage. Thresholds are **50%** for statements, branches, functions and lines; the step fails below that. `coverage/` is gitignored.
-6. `npm run build` — Vite production build.
-7. `npm run dist:win` and `npm run verify:release` — real NSIS/ZIP artifacts, checksums and updater metadata.
-
-A PR that changes behaviour has to keep all seven green; a PR that only touches docs still has to keep the lint and typecheck steps green.
+| Step | Command | What it checks |
+| --- | --- | --- |
+| Install | `npm ci` | Install dependencies from the lockfile. |
+| Lint | `npm run lint` | ESLint reports zero errors. |
+| Type-check | `npm run typecheck` | TypeScript checks the files in [tsconfig.json](../tsconfig.json). |
+| Test | `npm run test:coverage` | Run Vitest once with V8 coverage. Statements, branches, functions and lines must each reach 50%. |
+| Build | `npm run build` | Build the renderer with Vite. |
+| Package | `npm run dist:win` | Build the NSIS installer and ZIP, then generate checksums. |
+| Verify | `npm run verify:release` | Check the artifacts, checksums and update metadata. |
+| Smoke test | `npx vitest run tests/ui/electron-shell.test.cjs` | Launch the packaged application and check the Windows shell. |
 
 ## Enable native Auto-merge
 
@@ -36,7 +37,7 @@ In **Settings → General → Pull Requests**, enable **Allow auto-merge**. Then
 
 ## Enable publishing
 
-Publishing needs no repository secret. A maintainer runs `npm run release -- <version>` and pushes the tag (`git push origin main --follow-tags`); a tag pushed by a real user starts `Publish Release` like any other push event. This is deliberate: a tag created by the built-in `GITHUB_TOKEN` does not trigger another workflow, which is why bot-driven releases needed a personal token and this flow does not.
+A maintainer pushes the [release tag](releasing.md#tag-the-merged-commit) after the PR merges. This triggers [Publish Release](../.github/workflows/publish-release.yml) without a separate personal access token.
 
 Under **Settings → Actions → General**, allow repository Actions to run and do not grant broad default write permissions. The workflows request their own minimal permissions: CI reads contents, the Windows build job reads contents, and only the final GitHub Release job gets `contents: write`.
 

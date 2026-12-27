@@ -27,7 +27,7 @@ export default defineConfig({
       // the real app instead). The renderer entry (src/main.jsx) used to be
       // excluded too; 0.6.5 split it into hooks + workbench-ui.jsx, and the
       // rendered tests now cover it, so it is measured like everything else.
-      // See docs/improvement-plan.md and docs/conventions.md.
+      // See docs/archive/improvement-plan.md and docs/conventions.md.
       exclude: ['electron/main.cjs', 'electron/preload.cjs'],
       thresholds: { statements: 50, branches: 50, functions: 50, lines: 50 },
     },

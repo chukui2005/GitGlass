@@ -1,17 +1,19 @@
 # GitGlass 工作台 UI 改版交接稿
 
+> 历史记录。现行规范见[文档导航](../README.md)，本文保留当时的方案和验收背景。
+
 设计基线为 GitGlass 0.6.7，提交 `48bc4ec`。这轮把用户最常走的「选文件 → 看差异 → 暂存 → 提交」做得更容易扫读。沿用 DBX 的紧凑列表、连续面板和细分隔线，把 GitGlass 的识别点放在 Diff、动作预览与底部命令账本。 [DBX 中文项目说明](https://github.com/t8y2/dbx/blob/main/README.zh-CN.md) · [DBX 桌面端设计变量](https://github.com/t8y2/dbx/blob/main/apps/desktop/src/styles/tokens.css)
 
 ## 目标稿与现状
 
 目标稿使用 `1440 × 900` CSS px。示例仓库里有 3 个未暂存文件、1 个已暂存文件，正在审阅 `src/settings/configuration.ts`。目标稿为静态视觉参考，交互和不同状态以本文规格为准。
 
-![目标界面，左侧优先显示文件名，中间只有一条 Diff 文件标题，右侧分开当前文件与创建提交](assets/ui-redesign/workbench-after.png)
+![目标界面，左侧优先显示文件名，中间只有一条 Diff 文件标题，右侧分开当前文件与创建提交](../assets/ui-redesign/workbench-after.png)
 
 <details>
 <summary>查看同一临时仓库在当前版本中的实际截图</summary>
 
-![现有 GitGlass 工作区，完整路径在 Diff 上方重复，文件动作和提交表单紧邻](assets/ui-redesign/workbench-before.png)
+![现有 GitGlass 工作区，完整路径在 Diff 上方重复，文件动作和提交表单紧邻](../assets/ui-redesign/workbench-before.png)
 
 </details>
 
@@ -81,7 +83,7 @@
 
 ## 开发位置与验收
 
-这轮实现集中于 [应用工作区布局](../src/main.jsx)、[工作台组件](../src/workbench-ui.jsx) 和 [样式](../src/styles.css)。优先复用 [Diff 展示](../src/diff-presentation.js)、[面板尺寸](../src/panel-resize.js) 和 [账本展示规则](../src/workbench-ledger.js)。Git 命令、IPC 接口、记录格式和安全校验沿用现有实现。以实际代码和 [0.6.7 更新记录](../CHANGELOG.md) 为行为基线，[原设计文档](design.md) 里关于工作区默认历史图、隐藏提交表单和账本自动展开的旧文字仅作演进背景。[已有 UI 反馈](improvement-plan.md#066-beta1-验收反馈2026-11-20用户提出)
+这轮实现集中于 [应用工作区布局](../../src/main.jsx)、[工作台组件](../../src/workbench-ui.jsx) 和 [样式](../../src/styles.css)。优先复用 [Diff 展示](../../src/diff-presentation.js)、[面板尺寸](../../src/panel-resize.js) 和 [账本展示规则](../../src/workbench-ledger.js)。Git 命令、IPC 接口、记录格式和安全校验沿用现有实现。以实际代码和 [0.6.7 更新记录](../../CHANGELOG.md) 为行为基线，[原设计文档](design-evolution.md) 里关于工作区默认历史图、隐藏提交表单和账本自动展开的旧文字仅作演进背景。[已有 UI 反馈](improvement-plan.md#066-beta1-验收反馈2026-11-20用户提出)
 
 | 场景 | 通过条件 |
 | --- | --- |

@@ -35,7 +35,7 @@
 
 ### 日常工作区
 
-- 按改动块或文件暂存，批量选择文件，撤销暂存并创建提交。
+- 按行、改动块或整个文件暂存，批量选择文件，撤销暂存并创建提交。
 - 创建、切换和合并本地分支，预览获取（Fetch）、拉取（Pull）和推送（Push）操作。
 - 临时要切换任务时，用 Stash 搁置未提交的改动，回来后再应用到工作区。
 
@@ -92,12 +92,15 @@ git --version
 
 ## 开发
 
+先安装 Git 和 [.node-version](.node-version) 指定的 Node.js 版本，在仓库根目录执行以下命令。
+
 ```powershell
-npm install
+npm ci
+npm run prepare:electron
 npm run dev
 ```
 
-深入资料请参阅[架构说明](docs/architecture.md)、[设计](docs/design.md)、[QA 报告](docs/archive/qa-v0.4.md)、[发布说明](docs/releasing.md)和[贡献指南](CONTRIBUTING.md)。
+[文档导航](docs/README.md) · [功能规范](docs/README.md#功能索引) · [贡献指南](CONTRIBUTING.md) · [发布流程](docs/releasing.md)
 
 <!-- section:security -->
 ## 安全边界
