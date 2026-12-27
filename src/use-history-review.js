@@ -124,6 +124,7 @@ import { t } from "./i18n.js";
 /**
  * @typedef {object} HistoryReviewOptions
  * @property {HistoryIpc} gitglass 渲染进程的 IPC 桥
+ * @property {{ historyMode?: boolean, historyDraft?: HistoryFilters, historyApplied?: HistoryFilters }} [restored]
  * @property {string | null} repo 当前仓库路径；没有仓库时筛选/比较入口保持关闭
  * @property {boolean} loading 任何 Git 操作进行中都为 true（这些函数会自己开关它）
  * @property {(value: boolean) => void} setLoading
@@ -135,8 +136,8 @@ import { t } from "./i18n.js";
  * 返回值沿用 `App` 里的变量名，便于把 JSX 原样接过来。
  * @param {HistoryReviewOptions} options
  */
-export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshLedger }) {
-  const [mode, setMode] = useState(false);
+export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshLedger, restored = {} }) {
+  const [mode, setMode] = useState(restored.historyMode === true);
   const [selected, setSelected] = useState(/** @type {HistoryCommit | null} */ (null));
   const [detail, setDetail] = useState(/** @type {HistoryDetail | null} */ (null));
   const [result, setResult] = useState(/** @type {HistoryDiffResult | null} */ (null));
@@ -145,8 +146,8 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
   // 不读取工作区。`status` 让加载、失败、二进制和超限各有明确界面。
   const [blame, setBlame] = useState(/** @type {(HistoryBlameResult & { status: string, shortHash?: string }) | null} */ (null));
   const [compare, setCompare] = useState(/** @type {ComparePair} */ ({ base: null, target: null }));
-  const [draft, setDraft] = useState(/** @type {HistoryFilters} */ (emptyHistoryFilters));
-  const [applied, setApplied] = useState(/** @type {HistoryFilters | null} */ (null));
+  const [draft, setDraft] = useState(restored.historyDraft ?? emptyHistoryFilters);
+  const [applied, setApplied] = useState(/** @type {HistoryFilters | null} */ (restored.historyApplied ?? null));
   const [commits, setCommits] = useState(/** @type {HistoryCommit[]} */ ([]));
   const [commitsReason, setCommitsReason] = useState("");
   const [listLimit, setListLimit] = useState(80);

@@ -1,6 +1,6 @@
 // Compact application settings. The dialog only renders props; persistence,
 // editor detection and native-theme resolution stay in the hooks / main process.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "@phosphor-icons/react";
 import {
   ACCENT_OPTIONS,
@@ -20,6 +20,51 @@ import {
 } from "./editor-model.js";
 import { LANGUAGE_OPTIONS, isDefaultLanguage } from "./language-model.js";
 import { t } from "./i18n.js";
+
+function WorkspaceRestoreSetting({ session }) {
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const { enabled, error, unreadable } = session.workspace;
+  async function configure(next) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await session.configure(next);
+    } finally {
+      setBusy(false);
+      setConfirm(false);
+    }
+  }
+  return (
+    <fieldset className="settings-group" aria-busy={busy}>
+      <legend>{t("启动与恢复")}</legend>
+      <label className="restore-session">
+        <input type="checkbox" checked={enabled} disabled={busy || unreadable}
+          aria-describedby="restore-help" onChange={event => configure(event.target.checked)} />
+        {t("启动时恢复仓库标签和提交草稿")}
+      </label>
+      <p className="settings-hint" id="restore-help">
+        {t("在本机应用数据目录以明文保存打开的路径、草稿和视图。关闭后会清除这份会话，保留当前窗口内容。")}
+      </p>
+      {error && <p role="alert" className="settings-error">{t(error)}</p>}
+      {unreadable && (
+        <div className="settings-group-actions">
+          {confirm ? (
+            <>
+              <button type="button" className="secondary-action" disabled={busy} onClick={() => setConfirm(false)}>{t("取消")}</button>
+              <button type="button" className="secondary-action" disabled={busy} onClick={() => configure(false)}>{t("确认清除保存的草稿和标签")}</button>
+            </>
+          ) : (
+            <button type="button" className="secondary-action" onClick={() => setConfirm(true)}>{t("清除无法读取的会话…")}</button>
+          )}
+        </div>
+      )}
+      {enabled && error && (
+        <button type="button" className="secondary-action" disabled={busy} onClick={() => configure(true)}>{t("重试保存")}</button>
+      )}
+    </fieldset>
+  );
+}
 
 /**
  * @param {object} props
@@ -57,6 +102,7 @@ import { t } from "./i18n.js";
  * @param {() => void} props.onClose
  */
 export function SettingsDialog({
+  session,
   language,
   languageReady = true,
   onLanguageRetry,
@@ -418,6 +464,7 @@ export function SettingsDialog({
             )}
           </div>
         </fieldset>
+        {session && <WorkspaceRestoreSetting session={session} />}
         {activeError && (
           <p className="settings-error" role="alert">{t(activeError)}</p>
         )}

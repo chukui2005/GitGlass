@@ -1,0 +1,81 @@
+.worktree-dialog.listing { width: min(770px, calc(100vw - 72px)); }
+.worktree-dialog.editing { width: min(610px, calc(100vw - 72px)); }
+.worktree-dialog[open] { display: flex; flex-direction: column; }
+.worktree-dialog .workspace-dialog-heading { border-bottom: 1px solid var(--line); }
+.worktree-tools { display: flex; margin-left: auto; gap: 8px; align-items: center; }
+.worktree-dialog .workspace-dialog-heading h2 { font-size: 16px; }
+.worktree-body { overflow: auto; min-height: 0; }
+.worktree-list { list-style: none; margin: 0; padding: 0; }
+.worktree-entry {
+  display: flex; align-items: center; justify-content: space-between; gap: 20px;
+  padding: 15px 18px; border-top: 1px solid var(--line);
+}
+.worktree-entry:first-child { border-top: 0; }
+.worktree-entry[data-selected="true"] { box-shadow: inset 3px 0 var(--blue); background: var(--blue-soft); }
+.worktree-description {
+  display: grid; min-width: 0; gap: 5px; overflow-wrap: anywhere;
+  color: var(--muted); font-size: var(--font-secondary); line-height: var(--line-secondary);
+}
+.worktree-name, .worktree-locked, .worktree-entry-actions {
+  display: flex; align-items: center; gap: 8px;
+}
+.worktree-name { flex-wrap: wrap; row-gap: 4px; }
+.worktree-name strong { font: 650 var(--font-body)/var(--line-body) var(--mono); color: var(--text); }
+.worktree-name b { color: var(--blue); font-weight: 600; }
+.worktree-name code { font: var(--font-aux)/var(--line-aux) var(--mono); }
+.worktree-locked, .worktree-unavailable { color: var(--orange-ink); gap: 3px; }
+.worktree-entry-actions { flex: none; gap: 4px; }
+.worktree-entry-actions .secondary-button { height: 28px; margin-right: 6px; font-size: var(--font-secondary); }
+.worktree-entry-actions .icon-button { color: var(--muted); }
+.worktree-entry-actions .worktree-remove:not(:disabled):hover { background: var(--red-soft); color: var(--red-ink); }
+.worktree-path { color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
+.worktree-message {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  font-size: var(--font-secondary); padding: 11px 18px; background: var(--sidebar); color: var(--muted);
+}
+.worktree-message.failure { background: var(--red-soft); color: var(--red-ink); }
+.worktree-message.success { background: var(--green-soft); color: var(--green-ink); }
+.worktree-message button { flex: none; padding: 2px; color: inherit; text-decoration: underline; border: 0; background: transparent; }
+.worktree-form, .worktree-review {
+  display: grid; gap: 16px; padding: 18px; margin: 0; min-width: 0;
+  border: 0; grid-template-columns: minmax(0, 1fr);
+}
+.worktree-dialog p { margin: 0; }
+.worktree-hint { font-size: var(--font-secondary); color: var(--muted); }
+.worktree-modes { display: flex; gap: 18px; border-bottom: 1px solid var(--line); }
+.worktree-modes button {
+  margin-bottom: -1px; padding: 0 0 8px; background: transparent; border: 0;
+  color: var(--muted); border-bottom: 2px solid transparent;
+}
+.worktree-modes [aria-pressed="true"] { color: var(--blue); border-color: var(--blue); font-weight: 650; }
+.worktree-fields, .worktree-parent {
+  display: grid; gap: 6px 12px; grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.worktree-parent { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.worktree-parent label { grid-column: 1 / -1; }
+.worktree-dialog label { display: grid; gap: 6px; min-width: 0; font-weight: 550; overflow-wrap: anywhere; }
+.worktree-dialog input, .worktree-dialog select, .worktree-dialog textarea {
+  min-width: 0; width: 100%; height: 33px; padding: 0 9px; font: 400 var(--font-body)/var(--line-body) var(--mono);
+  background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius);
+}
+.worktree-dialog input::placeholder { font-family: inherit; color: var(--muted); }
+.worktree-dialog textarea { height: auto; padding: 6px 9px; resize: vertical; user-select: text; }
+.worktree-dialog :is(input,select,textarea,button):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.worktree-review dl {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 22px; margin: 0;
+  font-size: var(--font-secondary); color: var(--muted);
+}
+.worktree-review dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); color: var(--text); }
+.worktree-risk { display: flex; align-items: flex-start; gap: 8px; color: var(--red-ink); font-weight: 550; }
+.worktree-risk svg { flex: none; margin-top: 1px; }
+.worktree-command {
+  margin: 7px 0 0; padding: 10px 12px; font: var(--font-secondary)/1.6 var(--mono);
+  overflow-wrap: anywhere; white-space: pre-wrap; background: var(--sunken); border-left: 2px solid var(--line-strong);
+  user-select: text;
+}
+.worktree-dialog .danger-action:not(:disabled) { color: var(--red-ink); background: var(--red-soft); border-color: var(--red); }
+.worktree-dialog .danger-action:not(:disabled):hover { box-shadow: inset 0 0 0 1px var(--red); }
+@media (forced-colors: active) {
+  .worktree-modes [aria-pressed="true"] { border-bottom-color: Highlight; }
+  .worktree-entry[data-selected="true"] { border-left: 3px solid Highlight; }
+}

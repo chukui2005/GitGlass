@@ -23,11 +23,13 @@ app.whenReady().then(async () => {
     assert.equal(app.hasSingleInstanceLock(), true)
     const result = await window.webContents.executeJavaScript(`(async () => {
       const state = await window.gitglass.getUpdateState();
-      const repository = await window.gitglass.getState();
+      const { generation } = await window.gitglass.getWorkspace();
+      const scope = window.gitglass.forRepository(generation);
+      const repository = await scope.getState();
       await window.gitglass.setAutomaticUpdates(false);
       const settings = await window.gitglass.getUpdateState();
-      const installation = await window.gitglass.installUpdate({ commitMessage: '草稿', historyMode: false });
-      return { state, settings, repository, installation, resume: await window.gitglass.getUpdateResume() };
+      const installation = await scope.installUpdate({ commitMessage: '草稿', historyMode: false });
+      return { state, settings, repository, installation, resume: await scope.getUpdateResume() };
     })()`)
     assert.equal(result.state.supported, false)
     assert.equal(result.state.phase, 'unsupported')

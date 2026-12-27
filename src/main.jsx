@@ -1,5 +1,7 @@
+import { useWorkspaceSession } from "./use-workspace-session.js";
+import { RepositoryPicker, RepositoryTabs, WorkspaceDialog, useRepositoryTabs } from "./workspace-tabs.jsx";
 import { BranchMenu, SyncButtons } from "./branch-menu.jsx";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   CaretDown,
@@ -16,6 +18,7 @@ import {
   GitBranch,
   GitCommit,
   GitMerge,
+  GitFork,
   ListNumbers,
   MagnifyingGlass,
   Trash,
@@ -49,6 +52,7 @@ import { shouldRefreshOnChange } from "./auto-refresh.js";
 import { isBlockingContextOpen, resolveShortcut, shortcutLabel } from "./shortcut-policy.js";
 import { commandAvailability } from "./command-palette-model.js";
 import "./styles.css";
+import "./workspace.css";
 import { useAppUpdates, UpdateButton, UpdateDialog } from "./app-updates.jsx";
 import { useHistoryReview } from "./use-history-review.js";
 import { branchName, useSafetyPlans } from "./use-safety-plans.js";
@@ -145,17 +149,47 @@ function buildPaletteCommands({
   ];
 }
 
-// Exported so the UI tests can mount the real workbench with a stubbed
-// `window.gitglass` bridge instead of asserting on this file's source text.
-// See tests/support/render-app.mjs.
+const WorktreeDialog = lazy(() => import("./worktree-dialog.jsx"));
+
+// Exported so tests/support/render-app.mjs can mount the real workbench.
 export function App() {
-  const updates = useAppUpdates();
   const language = useLanguage(window.gitglass);
   const appearance = useAppearance(window.gitglass);
   const editor = useEditor(window.gitglass);
   // Diff 阅读偏好只写根节点上的三个 CSS 值：工作区两段 Diff、历史文件 Diff 与
   // 提交比较共用同一套 Diff 组件，因此一次写入就同时生效。
   const diffReading = useDiffReading(window.gitglass);
+  const session = useWorkspaceSession(window.gitglass);
+  const updates = useAppUpdates(session.gitglass);
+  if (session.loadFailed) {
+    return (
+      <main className="workspace-load-error" role="alert">
+        <p>{t("无法载入仓库标签，请重试。")}</p>
+        <button type="button" className="secondary-button" onClick={session.retry}>{t("重试")}</button>
+      </main>
+    );
+  }
+  if (!session.workspace) return null;
+  return (
+    <Workbench key={session.workspace.generation} session={session}
+      updates={updates} language={language} appearance={appearance} editor={editor} diffReading={diffReading} />
+  );
+}
+
+function Workbench({ session, updates, language, appearance, editor, diffReading }) {
+  const { workspace, drafts, setDrafts, gitglass } = session;
+  // Only the initial view for this activation is replayed. User actions after
+  // mount must not be overwritten by subsequent session updates.
+  const [initial] = useState(() => ({
+    view: workspace.views.get(workspace.activePath) || {},
+    state: workspace.opened,
+    startup: workspace.startup,
+  }));
+  const disposed = useRef(false);
+  useEffect(() => {
+    disposed.current = false;
+    return () => { disposed.current = true; };
+  }, []);
   // 三栏宽度：持久化、窗口变窄时夹紧、拖拽与键盘调整（纯计算在 panel-resize.js）。
   const {
     panelWidths,
@@ -165,10 +199,10 @@ export function App() {
     resetPanelWidth,
     resizePanelWithKeyboard,
   } = usePanelResize();
-  const [repo, setRepo] = useState(null);
+  const [repo, setRepo] = useState(workspace.activePath);
   // 最近打开仓库：[{ path, name, exists }]，由主进程在每次读取时重算 exists。
   const [recentRepositories, setRecentRepositories] = useState([]);
-  const [state, setState] = useState({ branch: "", files: [], ok: true });
+  const [state, setState] = useState(initial.state || { branch: "", files: [], ok: true });
   const [selected, setSelected] = useState(null);
   // 批量暂存勾选集合：Set<stageSelectionKey>，独立于右侧 Diff 选中状态；
   // 一律通过创建新的 Set 进行不可变更新。
@@ -187,22 +221,26 @@ export function App() {
   const [stagedOverview, setStagedOverview] = useState({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
   // 总览是否展开由 App 持有：只有这样「收起后不再跟随刷新、重新展开才按需读取」才成立。
   const [stagedOverviewOpen, setStagedOverviewOpen] = useState(false);
-  // 仅在当前窗口内记住各仓库草稿，不把提交说明写入本地存储。
-  const [drafts, setDrafts] = useState(() => new Map());
   const message = drafts.get(repo) || "";
   function setMessage(value) {
     setDrafts(previous => new Map(previous).set(repo, value));
   }
   const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useState(workspace.openedNotice ? { type: "success", text: workspace.openedNotice } : null);
+  useEffect(() => {
+    if (workspace.error) setNotice({ type: "error", text: workspace.error, pinned: true, sessionError: true });
+    else setNotice(current => current?.sessionError ? null : current);
+  }, [workspace.error]);
   // 悬停或聚焦在横幅内（含 × / 钉住按钮）时暂停自动收起，离开后重新计时。
   // 拆成两个标志，避免"鼠标离开但焦点还在横幅里"被误判成可以继续计时。
   const [noticeHovered, setNoticeHovered] = useState(false);
   const [noticeFocused, setNoticeFocused] = useState(false);
   const [branches, setBranches] = useState([]);
+  const [worktrees, setWorktrees] = useState(null);
+  const worktreeOpener = useRef(null);
   const [records, setRecords] = useState([]);
-  const [ledgerFilter, setLedgerFilter] = useState("user");
-  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [ledgerFilter, setLedgerFilter] = useState(initial.view.ledgerFilter || "user");
+  const [ledgerOpen, setLedgerOpen] = useState(Boolean(initial.view.ledgerOpen));
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editorOpening, setEditorOpening] = useState(false);
@@ -305,9 +343,9 @@ export function App() {
     dismissResult,
     handleEscape,
     resetAll: resetHistoryState,
-    resetReview: resetHistoryReview,
   } = useHistoryReview({
-    gitglass: window.gitglass,
+    restored: initial.view,
+    gitglass,
     repo,
     loading,
     setLoading,
@@ -338,7 +376,7 @@ export function App() {
     requestRescue,
     confirmSafety,
   } = useSafetyPlans({
-    gitglass: window.gitglass,
+    gitglass,
     branch: state.branch,
     loading,
     setLoading,
@@ -373,7 +411,7 @@ export function App() {
     confirmRemoteTask,
     reprepareRemoteTask,
   } = useRemoteOverview({
-    gitglass: window.gitglass,
+    gitglass,
     repo,
     loading,
     setLoading,
@@ -386,7 +424,7 @@ export function App() {
   // 克隆仓库：与「打开仓库」并列的第二种入口。成功后复用同一个
   // applyOpenedRepository，所以最近仓库、watcher、历史/勾选清理不会出现第二份逻辑。
   const clone = useCloneRepository({
-    gitglass: window.gitglass,
+    gitglass,
     loading,
     setLoading,
     setNotice,
@@ -394,7 +432,7 @@ export function App() {
   });
   // Stash：查看、保存与应用。两条写入都是「先预览、再确认」，计划留在主进程。
   const stash = useStash({
-    gitglass: window.gitglass,
+    gitglass,
     repo,
     loading,
     setLoading,
@@ -407,7 +445,7 @@ export function App() {
   // 合并与冲突：发起合并的计划、未合并索引里的冲突文件、继续 / 中止与合并工具。
   // 冲突视图只认真实索引，是否正在合并只认 MERGE_HEAD（见 src/use-merge.js）。
   const merge = useMerge({
-    gitglass: window.gitglass,
+    gitglass,
     repo,
     branch: state.branch,
     loading,
@@ -422,7 +460,7 @@ export function App() {
   // 遴选单个提交：从历史视图选中普通提交后进入「预览 → 确认」。
   // 冲突或空提交会切回工作区，让已有冲突面板与状态横幅继续接手。
   const cherry = useCherryPick({
-    gitglass: window.gitglass,
+    gitglass,
     repo,
     loading,
     setLoading,
@@ -436,7 +474,7 @@ export function App() {
   // 撤销单个提交：从历史视图选中普通提交后进入「预览 → 确认」。
   // 冲突会切回工作区，让已有冲突面板与状态横幅继续接手。
   const revert = useRevert({
-    gitglass: window.gitglass,
+    gitglass,
     repo,
     loading,
     setLoading,
@@ -451,7 +489,7 @@ export function App() {
   // 顺序与 fixup 每次调整都重新交给主进程校验；冲突时切回工作区，让已有冲突面板
   // 与「停在变基状态」横幅接手（首版不在应用内继续或中止）。
   const rebase = useRebase({
-    gitglass: window.gitglass,
+    gitglass,
     repo,
     loading,
     setLoading,
@@ -523,32 +561,47 @@ export function App() {
   // 这个 effect 必须排在首屏恢复之前，挂载时才能保证 ref 已经就位。
   useEffect(() => {
     refreshAllRef.current = refreshAll;
-    automaticRefresh.current.loading = loading;
+    automaticRefresh.current.loading = loading || Boolean(worktrees);
     automaticRefresh.current.hasRepository = Boolean(repo);
   });
-  // 首屏：先恢复更新前保存的草稿与模式，再整体刷新一次；哨兵只用一次。
-  // 依赖里只有 setHistoryMode（useHistoryReview 暴露的稳定 setter）：
-  // refreshAll 通过 ref 取最新闭包，所以这个 effect 不会重复执行。
+  // A restart after an update may fall back to another root. Keep the draft
+  // under the path recorded by the updater, including when that tab is offline.
   useEffect(() => {
+    let cancelled = false;
     (async () => {
-      const resume = await window.gitglass.getUpdateResume();
-      if (resume) {
-        setHistoryMode(resume.historyMode);
+      const resume = await gitglass.getUpdateResume();
+      if (cancelled) return;
+      const result = await refreshAllRef.current?.(initial.view.selected, {
+        initialState: initial.state, selectedCommit: initial.view.commit,
+      });
+      if (cancelled || !resume || !result?.ok) return;
+      const path = resume.repoPath || result.state.path;
+      if (path) {
+        if (path === result.state.path) setHistoryMode(resume.historyMode === true);
+        setDrafts(previous => {
+          const current = previous.get(path);
+          if (current && current !== initial.view.commitMessage) return previous;
+          return new Map(previous).set(path, resume.commitMessage);
+        });
       }
-      const initial = await refreshAllRef.current?.();
-      if (resume && initial?.ok) {
-        // 更新重启时原仓库可能离线，草稿仍归原路径，不显示在回退打开的仓库里。
-        const path = resume.repoPath || initial.state.path;
-        if (path) {
-          setDrafts(previous => previous.has(path) ? previous : new Map(previous).set(path, resume.commitMessage));
-        }
-        await window.gitglass.consumeUpdateResume();
-      }
-    })().catch(() => setNotice({ type: "error", text: "无法恢复工作区，请重新打开仓库。" }));
-  }, [setHistoryMode]);
+      await gitglass.consumeUpdateResume();
+    })().catch(() => {
+      if (!cancelled) setNotice({ type: "error", text: "无法恢复工作区，请重新打开仓库。" });
+    });
+    return () => { cancelled = true; };
+  }, [gitglass, initial, setDrafts, setHistoryMode]);
+
   useEffect(() => {
-    loadRecentRepositories();
-  }, []);
+    if (!repo || !gitglass.rememberWorkspaceView) return;
+    gitglass.rememberWorkspaceView({ commitMessage: message, historyMode }).catch(() => {
+      if (!disposed.current) setNotice({ type: "error", text: "无法保存当前标签的草稿。" });
+    });
+  }, [repo, message, historyMode, gitglass]);
+  useEffect(() => {
+    gitglass.getRecentRepositories?.().then((list) => {
+      if (!disposed.current) setRecentRepositories(Array.isArray(list) ? list : []);
+    }).catch(() => { /* Opening a repository still works without the recent list. */ });
+  }, [gitglass]);
   // 窗口重新获得焦点、或主进程在 .git 上看到变化（终端里 commit / 切换分支）
   // 时静默刷新一次：不弹通知、不打开账本。loading、静默刷新进行中一律丢弃；
   // 刷新结束后 1 秒内的事件也丢弃，但与 index 无关的 HEAD / refs 变化可以穿过
@@ -583,28 +636,28 @@ export function App() {
     const onWindowFocus = () => {
       triggerAutomaticRefresh("");
     };
-    const unsubscribe = window.gitglass.onRepositoryChanged?.(onRepositoryChanged);
+    const unsubscribe = gitglass.onRepositoryChanged?.(onRepositoryChanged);
     window.addEventListener("focus", onWindowFocus);
     return () => {
       if (typeof unsubscribe === "function") unsubscribe();
       window.removeEventListener("focus", onWindowFocus);
     };
-  }, []);
+  }, [gitglass]);
   // watcher 状态：挂载时读一次 + 订阅推送。不可用时只提示一次（同一段失败不
   // 重复打扰），恢复可用后重新武装；没有打开仓库时不提示（没有东西可刷新）。
   useEffect(() => {
     let disposed = false;
-    window.gitglass.getWatcherState?.()
+    gitglass.getWatcherState?.()
       .then((status) => {
         if (!disposed) setWatcherActive(status?.active !== false);
       })
       .catch(() => { /* 查询失败保持乐观值，下一次推送会纠正。 */ });
-    const unsubscribe = window.gitglass.onWatcherChanged?.((payload) => setWatcherActive(payload?.active !== false));
+    const unsubscribe = gitglass.onWatcherChanged?.((payload) => setWatcherActive(payload?.active !== false));
     return () => {
       disposed = true;
       if (typeof unsubscribe === "function") unsubscribe();
     };
-  }, []);
+  }, [gitglass]);
   const watcherNoticeArmed = useRef(true);
   useEffect(() => {
     if (watcherActive) {
@@ -670,7 +723,9 @@ export function App() {
     }
   }
   async function refreshLedger(cycle) {
-    const next = await window.gitglass.getLedger();
+    if (disposed.current) return;
+    const next = await gitglass.getLedger();
+    if (disposed.current) return;
     setRecords((previous) =>
       reuseUnchangedRecords(
         previous,
@@ -710,10 +765,10 @@ export function App() {
   async function runRefresh(preference, options) {
     const sequence = ++refreshSequence.current;
     const cycle = `refresh-${Date.now()}-${sequence}`;
-    const next = await window.gitglass.getState();
+    const next = options?.initialState ?? await gitglass.getState();
     // A newer refresh started while this one was in flight: its result would be
     // stale, so drop it instead of letting an older snapshot win.
-    if (sequence !== refreshSequence.current) return { ok: false, stale: true };
+    if (disposed.current || sequence !== refreshSequence.current) return { ok: false, stale: true };
     const resolved = resolveRepositoryRefresh(repo, next, options);
     if (!resolved.ok) {
       clearStaleRepositoryState(resolved);
@@ -727,19 +782,24 @@ export function App() {
     }
     setRepo(next.path || repo);
     await applyState(next, preference, cycle);
-    if (sequence !== refreshSequence.current) return { ok: false, stale: true };
+    if (disposed.current || sequence !== refreshSequence.current) return { ok: false, stale: true };
     const queryToken = beginQuery();
     const [branchResult, commitResult, remoteResult, remoteBranchResult] = await Promise.all([
-      window.gitglass.getBranches(),
-      historyApplied ? window.gitglass.queryHistory(historyApplied) : window.gitglass.getCommits(),
-      window.gitglass.getRemoteOverview(),
+      gitglass.getBranches(),
+      historyApplied ? gitglass.queryHistory(historyApplied) : gitglass.getCommits(),
+      gitglass.getRemoteOverview(),
       // 远程跟踪分支与 overview 一起读：侧栏的检出入口永远来自 Git 的实际引用。
-      window.gitglass.getRemoteBranches ? window.gitglass.getRemoteBranches() : Promise.resolve({ branches: [] }),
+      gitglass.getRemoteBranches ? gitglass.getRemoteBranches() : Promise.resolve({ branches: [] }),
       // 冲突视图与整体刷新同源：外部 Git 变化、操作成功、切库都会重读真实索引。
       merge.refreshConflicts({ repoPath: next.path || repo }),
     ]);
+    if (disposed.current || sequence !== refreshSequence.current) return { ok: false, stale: true };
     setBranches(branchResult.branches || []);
-    applyQueryResultIfCurrent(queryToken, commitResult);
+    const applied = applyQueryResultIfCurrent(queryToken, commitResult);
+    if (applied && options?.selectedCommit && historyMode) {
+      const match = commitResult.commits?.find((entry) => entry.hash === options.selectedCommit);
+      if (match) await selectHistoryCommit(match);
+    }
     applyOverview(remoteResult);
     applyRemoteBranches(remoteBranchResult?.branches || []);
     // Stash 列表跟随每次刷新：外部保存 / 删除条目后，序号与内容都以 Git 为准。
@@ -781,7 +841,7 @@ export function App() {
     setDiffHunks(null);
     setLineSelection(null);
     setDiffMessage("正在读取文件差异…");
-    const result = await window.gitglass.getDiff(file);
+    const result = await gitglass.getDiff(file);
     // 读取期间用户又选了别的文件：这份结果属于旧文件，绝不能覆盖当前视图。
     if (sequence !== diffSequence.current) {
       await refreshLedger(cycle);
@@ -819,7 +879,7 @@ export function App() {
   // 主进程仍会重新读取 Diff 并校验快照/行范围，不可靠时自动降级为打开文件。
   async function openSelectedInEditor(line = null) {
     if (!selected || editorOpening) return;
-    const open = window.gitglass?.openInEditor;
+    const open = gitglass?.openInEditor;
     if (typeof open !== "function") {
       setNotice({ type: "error", text: "当前环境不支持在编辑器中打开文件。" });
       return;
@@ -851,7 +911,7 @@ export function App() {
   // 文件已删除/越界时由主进程返回原因。
   async function openHistoryInEditor() {
     if (!historyResult?.path || editorOpening) return;
-    const open = window.gitglass?.openInEditor;
+    const open = gitglass?.openInEditor;
     if (typeof open !== "function") {
       setNotice({ type: "error", text: "当前环境不支持在编辑器中打开文件。" });
       return;
@@ -871,7 +931,7 @@ export function App() {
     if (!repo || loading || !diffHunks?.support?.ok || !hunk) return;
     setLoading(true);
     try {
-      const result = await window.gitglass.applyDiffHunk(direction, {
+      const result = await gitglass.applyDiffHunk(direction, {
         path: diffHunks.path,
         snapshot: diffHunks.snapshot,
         hunk,
@@ -929,7 +989,7 @@ export function App() {
     // 方向由选择的区域决定：已暂存区域调用取消暂存通道，未暂存区域调用暂存通道。
     // 两条通道的载荷形状相同，渲染层不能自己声明方向。
     const unstage = selection.area === "staged";
-    const bridge = unstage ? window.gitglass?.unstageDiffHunkLines : window.gitglass?.applyDiffHunkLines;
+    const bridge = unstage ? gitglass?.unstageDiffHunkLines : gitglass?.applyDiffHunkLines;
     if (typeof bridge !== "function") {
       setNotice({ type: "error", text: "当前环境不支持按行操作。" });
       return;
@@ -957,7 +1017,7 @@ export function App() {
     const sequence = ++stagedOverviewSequence.current;
     setStagedOverview((current) => ({ ...current, status: "loading" }));
     try {
-      const overview = await window.gitglass.getStagedOverview();
+      const overview = await gitglass.getStagedOverview();
       // 迟到的响应：已经有更新的读取发起，或仓库在读取期间被切换。
       if (sequence !== stagedOverviewSequence.current) return;
       if (currentRepository.current !== requestedRepo) return;
@@ -975,17 +1035,9 @@ export function App() {
       if (!options.silent) setNotice({ type: "error", text: GENERIC_GIT_FAILURE });
     }
   }
-  async function loadRecentRepositories() {
-    try {
-      const list = await window.gitglass.getRecentRepositories();
-      setRecentRepositories(Array.isArray(list) ? list : []);
-    } catch {
-      // 最近仓库列表不可用时保持当前内容，不影响主工作区。
-    }
-  }
   async function forgetRecentRepository(candidate, options = {}) {
     try {
-      const list = await window.gitglass.forgetRecentRepository(candidate);
+      const list = await gitglass.forgetRecentRepository(candidate);
       setRecentRepositories(Array.isArray(list) ? list : []);
       if (!options.silent) {
         setNotice({ type: "success", text: `已从最近仓库移除：${candidate}` });
@@ -996,42 +1048,33 @@ export function App() {
       }
     }
   }
-  // 打开仓库成功后的统一收尾：选目录与最近仓库切换都必须走这里，
-  // 避免出现第二份「清历史/清勾选」逻辑。
+  function currentView() {
+    return {
+      path: repo || workspace.activePath, branch: state.branch, unavailable: !repo || !state.ok,
+      changes: repo && state.ok && state.path === repo ? state.files.length : null,
+      selected: selected && { path: selected.path, area: selected.area },
+      historyMode, historyDraft, historyApplied, commit: historySelected?.hash,
+      ledgerFilter, ledgerOpen,
+    };
+  }
+
+  // Only a validated target may replace the active subtree. This also drops
+  // pending plans, old diff locators, cached details and batch selections.
   async function applyOpenedRepository(result) {
     const opened = resolveRepositoryRefresh(repo, result.state, { notifyOnFailure: true });
     if (!opened.ok) {
-      clearStaleRepositoryState(opened);
-      setLedgerOpen(true);
-      setLedgerFilter("background");
       setNotice({ type: "error", text: opened.message });
       await refreshLedger();
-      await loadRecentRepositories();
       return { ok: false, message: opened.message };
     }
-    setRepo(result.path);
-    // 切换仓库后清空历史审阅状态，避免旧仓库的选中提交与缓存混入。
-    resetHistoryReview();
-    // 切换仓库后清空批量暂存选择，避免旧仓库的勾选混入新仓库。
-    setStageSelection(new Set());
-    // 旧仓库的合并计划与冲突视图同样作废。
-    merge.resetMerge();
-    cherry.resetCherryPick();
-    revert.resetRevert();
-    rebase.resetRebase();
-    // 新仓库从收起态开始：总览按需读取，不会带着旧仓库的数据自动展开。
-    setStagedOverviewOpen(false);
-    setStagedOverview({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
-    const refreshed = await refreshAll(undefined, { notifyOnFailure: true });
-    if (refreshed.ok) setNotice({ type: "success", text: `已打开仓库：${result.path}` });
-    await loadRecentRepositories();
-    return refreshed;
+    if (!disposed.current) session.activate(result, currentView());
+    return opened;
   }
   async function chooseRepo() {
     if (!canStartRepositoryContextOperation(loading)) return;
     setLoading(true);
     try {
-      const result = await window.gitglass.chooseRepository();
+      const result = await gitglass.chooseRepository();
       if (result.canceled) return;
       if (!result.ok) {
         setLedgerOpen(true);
@@ -1050,18 +1093,18 @@ export function App() {
       setLoading(false);
     }
   }
-  async function openRecentRepository(item) {
+  async function openRecentRepository(item, { fromTab = false } = {}) {
     if (!item?.path || !canStartRepositoryContextOperation(loading)) return;
     setLoading(true);
     try {
-      const result = await window.gitglass.openRepository(item.path);
+      const result = await gitglass.openRepository(item.path);
       if (!result?.ok) {
         setLedgerOpen(true);
         setLedgerFilter("background");
         setNotice({ type: "error", text: result?.message || GENERIC_GIT_FAILURE });
         await refreshLedger();
         // 路径已在磁盘上消失：给出中文原因并把它从最近列表移除，而不是静默失败。
-        if (result?.missing || item.exists === false) {
+        if (!fromTab && (result?.missing || item.exists === false)) {
           await forgetRecentRepository(item.path, { silent: true });
         }
         return;
@@ -1083,7 +1126,7 @@ export function App() {
     // 收起态的账本摘要行（最近：xx）仍然可见，需要细节时用户自己展开。
     let completed = false;
     try {
-      const result = await window.gitglass.operate(action, payload);
+      const result = await gitglass.operate(action, payload);
       completed = Boolean(result.execution?.ok);
       setFocusedOperationId(result.execution?.operationId || null);
       setNotice(operationNotice(action, result));
@@ -1108,13 +1151,60 @@ export function App() {
       setLoading(false);
     }
   }
+  const tabs = useRepositoryTabs({
+    session, loading, setLoading, setNotice, current: currentView(), openPath: openRecentRepository,
+  });
+  const showStrip = tabs.tabs.length > 1;
+  const worktreesAvailable = Boolean(repo && gitglass.listWorktrees);
+  function showWorktrees(branch = "") {
+    if (loading || !worktreesAvailable) return;
+    const trigger = document.activeElement;
+    worktreeOpener.current = trigger?.closest(".branch-menu")?.querySelector("summary")
+      || (paletteOpen ? paletteTriggerRef.current : trigger);
+    tabs.dismiss();
+    setWorktrees({ branch });
+  }
+  useEffect(() => {
+    if (worktrees || !worktreeOpener.current) return;
+    const trigger = worktreeOpener.current;
+    worktreeOpener.current = null;
+    if (trigger.isConnected && !trigger.disabled && trigger !== document.body) trigger.focus();
+    else document.querySelector(".repository-switcher")?.focus();
+  }, [worktrees]);
+  async function refreshAfterWorktree(execution, removedPath) {
+    if (removedPath) {
+      session.forgetRemoved(removedPath);
+      await forgetRecentRepository(removedPath, { silent: true });
+    }
+    if (execution) setFocusedOperationId(execution.operationId);
+    if (execution && !execution.rejected) {
+      const refreshed = await refreshAll(selected);
+      return Boolean(refreshed?.ok);
+    }
+    await refreshLedger();
+    return true;
+  }
+  function closeWorktrees(ledger = false) {
+    setWorktrees(null);
+    if (ledger) {
+      setLedgerOpen(true);
+      setLedgerFilter("all");
+    }
+    refreshLedger().catch(() => {});
+  }
+  useEffect(() => {
+    if (initial.startup) return;
+    const target = document.querySelector('.repository-tabs [aria-selected="true"]')
+      || document.querySelector('.repository-switcher') || document.querySelector('.open-repository > .secondary-button');
+    target?.focus();
+  }, [initial]);
   const shortcutPlatform = navigator.userAgent;
   const commandShortcut = shortcutLabel("K", shortcutPlatform);
   const historySearchShortcut = shortcutLabel("F", shortcutPlatform);
   const ledgerShortcut = shortcutLabel("J", shortcutPlatform);
   // 合并的三份确认面（计划 / 中止 / 合并工具）与会话级弹窗同类：打开时阻断页面快捷键。
   const mergeContextOpen = Boolean(merge.mergeTask || merge.abortTask || merge.mergetoolTask);
-  const modalOpen = isBlockingContextOpen({
+  const modalOpen = Boolean(tabs.dialog || worktrees) || isBlockingContextOpen({
     paletteOpen,
     settingsOpen,
     safetyPlan,
@@ -1266,6 +1356,8 @@ export function App() {
   }, [historyMode, loading, cherry.cherryTask, revert.revertTask, rebase.rebaseTask]);
 
   function escapeCurrentContext() {
+    if (worktrees) return; // The native dialog owns Escape, including its busy state.
+    if (tabs.dialog) { tabs.dismiss(); return; }
     if (settingsOpen) { closeSettings(); return; }
     if (stash.task) { stash.cancel(); return; }
     if (cherry.cherryTask) { cancelHistoryPlan("cherry", cherry.cancelCherryPick); return; }
@@ -1297,7 +1389,11 @@ export function App() {
       });
       if (!action) return;
       event.preventDefault();
-      if (action === "open-palette") openCommandPalette(document.activeElement);
+      if (action === "next-tab") tabs.cycle(1);
+      else if (action === "previous-tab") tabs.cycle(-1);
+      else if (action === "close-tab") tabs.requestClose(repo || workspace.activePath);
+      else if (action === "reopen-tab") tabs.reopen();
+      else if (action === "open-palette") openCommandPalette(document.activeElement);
       else if (action === "close-palette") closeCommandPalette();
       else if (action === "focus-history-search") {
         historySearchRef.current?.focus();
@@ -1357,11 +1453,29 @@ export function App() {
       },
     },
   });
+  if (worktreesAvailable) {
+    paletteCommands.push({
+      id: "worktrees", label: t("管理工作树"), keywords: "新建 打开 工作树 分支 worktree branch checkout",
+      available: !loading, reason: "", run: () => showWorktrees(),
+    });
+  }
+  if (tabs.tabs.length) {
+    paletteCommands.push({
+      id: "workspace-tabs", label: t("切换仓库标签"), keywords: "仓库 标签 切换 repository tabs switch",
+      available: !loading, reason: "", run: tabs.show,
+    });
+  }
+  if (tabs.lastClosed) {
+    paletteCommands.push({
+      id: "reopen-tab", label: t("重新打开标签"), keywords: "恢复 仓库 标签 reopen tab",
+      available: !loading, reason: "", shortcut: "Ctrl Shift T", run: tabs.reopen,
+    });
+  }
   function executePaletteCommand(command) {
     if (!command.available) return;
     // 从命令面板进入设置时先卸载面板，但不要把焦点抢回顶栏：设置对话框
     // 自己接管焦点，关闭后再回到命令按钮。
-    if (command.id === "settings") {
+    if (["settings", "workspace-tabs", "worktrees"].includes(command.id)) {
       setPaletteOpen(false);
       command.run();
       return;
@@ -1567,7 +1681,7 @@ export function App() {
   return (
     <I18nProvider language={language.effectiveLanguage}>
     <main
-      className={`app-shell ${ledgerOpen ? "ledger-open" : "ledger-closed"} ${isDarwin ? "platform-darwin" : ""} ${workspaceBanner ? "has-banner" : ""}`}
+      className={`app-shell ${ledgerOpen ? "ledger-open" : "ledger-closed"} ${isDarwin ? "platform-darwin" : ""} ${workspaceBanner ? "has-banner" : ""} ${showStrip ? "has-tabs" : ""}`}
     >
       <a className="skip-link" href="#workspace-main">
         {t("跳至主工作区")}
@@ -1580,7 +1694,14 @@ export function App() {
             <BrandMark size={20} />
             <h1>GitGlass</h1>
             <span className="topbar-divider" aria-hidden="true" />
-            <strong title={repo || ""}>{repo ? basename(repo) : t("未打开仓库")}</strong>
+            {tabs.tabs.length || tabs.lastClosed ? (
+              <button type="button" className="repository-switcher" disabled={loading || blockingContextOpen}
+                onClick={tabs.show} aria-label={t("切换仓库标签")} aria-haspopup="dialog"
+                title={[repo, t("切换仓库标签")].filter(Boolean).join("\n")}>
+                <strong title={repo || ""}>{repo ? basename(repo) : t("未打开仓库")}</strong>
+                <CaretDown size={12} />
+              </button>
+            ) : <strong>{t("未打开仓库")}</strong>}
           </div>
           <div className="top-state">
             {repo && (
@@ -1589,6 +1710,12 @@ export function App() {
                   <div className="section-label">
                     <span>{t("本地分支")}</span>
                     <b>{branches.length}</b>
+                    {worktreesAvailable && (
+                      <button type="button" className="worktree-launch" data-worktrees disabled={loading || blockingContextOpen}
+                        aria-haspopup="dialog" onClick={() => showWorktrees()}>
+                        <GitFork size={14} />{t("管理工作树")}
+                      </button>
+                    )}
                   </div>
                   {branches.map((branch) => {
                     const current =
@@ -1598,14 +1725,17 @@ export function App() {
                         <button
                           type="button"
                           className={`branch-row ${current ? "current" : ""}`}
-                          onClick={() => requestSwitch(branch)}
-                          disabled={loading}
+                          data-worktrees={branch.occupied || undefined}
+                          title={branch.occupied ? t("在工作树中查看 {branch}", { branch: branchName(branch) }) : undefined}
+                          onClick={() => branch.occupied ? showWorktrees(branchName(branch)) : requestSwitch(branch)}
+                          disabled={loading || (branch.occupied && (!worktreesAvailable || blockingContextOpen))}
                         >
                           <GitBranch size={14} />
                           <code title={branchName(branch)}>{branchName(branch)}</code>
                           {current && <span>{t("当前")}</span>}
+                          {branch.occupied && <span>{t("在其他工作树")}</span>}
                         </button>
-                        {!current && (
+                        {!current && !branch.occupied && (
                           <button
                             type="button"
                             className="branch-delete"
@@ -1768,14 +1898,14 @@ export function App() {
           )}
           <span className="topbar-divider" aria-hidden="true" />
           <div className="open-repository">
-            <button type="button" className="secondary-button" onClick={chooseRepo} aria-label={t("打开仓库")} title={t("打开仓库")} disabled={loading}>
+            <button type="button" className="secondary-button" onClick={chooseRepo} aria-label={t("打开仓库")} title={t("打开仓库")} disabled={loading || blockingContextOpen}>
               <FolderOpen size={15} />
               <span className="top-action-label">{t("打开仓库")}</span>
             </button>
             <RecentRepositoriesMenu
               repositories={recentRepositories}
               currentPath={repo}
-              disabled={loading}
+              disabled={loading || blockingContextOpen}
               onOpen={openRecentRepository}
               onForget={forgetRecentRepository}
             />
@@ -1787,13 +1917,23 @@ export function App() {
             onClick={clone.start}
             aria-label={t("克隆仓库")}
             title={t("从远程地址克隆仓库")}
-            disabled={loading}
+            disabled={loading || blockingContextOpen}
           >
             <CloudArrowDown size={15} />
             <span className="top-action-label">{t("克隆")}</span>
           </button>
         </div>
       </header>
+      {showStrip && (
+        <RepositoryTabs manager={tabs} disabled={loading || blockingContextOpen} onOpen={chooseRepo}>
+          {worktreesAvailable && (
+            <button type="button" className="worktree-launch" disabled={loading || blockingContextOpen}
+              onClick={() => showWorktrees()} aria-haspopup="dialog" title={t("管理工作树")}>
+              <GitFork size={15} />{t("工作树")}
+            </button>
+          )}
+        </RepositoryTabs>
+      )}
       {workspaceBanner && (
         <div
           className={`app-notice ${workspaceBanner.type}`}
@@ -2418,6 +2558,7 @@ export function App() {
         <UpdateDialog
           updates={updates}
           blockedReason={loading ? "Git 操作尚未完成，请完成后再更新。" : modalOpen ? "请先完成或关闭当前操作。" : ""}
+          draftWarning={[...drafts].some(([path, draft]) => draft && path !== repo && (!workspace.enabled || !workspace.paths.includes(path)))}
           onInstall={() => updates.install({ commitMessage: message, historyMode })}
         />
       )}
@@ -2431,6 +2572,7 @@ export function App() {
       )}
       {settingsOpen && (
         <SettingsDialog
+          session={gitglass.setWorkspaceRestore ? session : null}
           language={language.language}
           languageReady={language.ready}
           onLanguageRetry={language.reload}
@@ -2464,6 +2606,21 @@ export function App() {
           onDiffReadingRetry={diffReading.reload}
           onClose={closeSettings}
         />
+      )}
+      {tabs.dialog && (
+        <RepositoryPicker manager={tabs} onOpen={chooseRepo}>
+          {worktreesAvailable && (
+            <button type="button" className="secondary-button" onClick={() => showWorktrees()} aria-haspopup="dialog">
+              <GitFork size={15} />{t("管理工作树")}
+            </button>
+          )}
+        </RepositoryPicker>
+      )}
+      {worktrees && (
+        <Suspense fallback={<WorkspaceDialog title={t("正在读取工作树…")} onClose={() => closeWorktrees()} />}>
+          <WorktreeDialog api={gitglass} branch={worktrees.branch} drafts={drafts} onOpen={applyOpenedRepository}
+            onRefresh={refreshAfterWorktree} onClose={closeWorktrees} />
+        </Suspense>
       )}
       {clone.open && (
         <CloneRepositoryDialog

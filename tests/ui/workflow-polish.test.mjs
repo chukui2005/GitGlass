@@ -22,11 +22,12 @@ it('keeps unsent drafts in the right repository during a round trip', async () =
   })
   const field = await screen.findByLabelText('提交说明')
   await user.type(field, 'draft A')
-  const open = screen.getByRole('button', { name: '打开仓库' })
-  await user.click(open)
+  const open = () => screen.getByRole('button', { name: '打开仓库' })
+  await user.click(open())
   await waitFor(() => expect(screen.getByLabelText('提交说明')).toHaveValue(''))
   await user.type(screen.getByLabelText('提交说明'), 'draft B')
-  await user.click(open)
+  // The active workbench remounts when the main process installs a new root.
+  await user.click(open())
   await waitFor(() => expect(screen.getByLabelText('提交说明')).toHaveValue('draft A'))
 })
 

@@ -51,6 +51,9 @@ export function resolveShortcut(event, context = {}) {
     return null
   }
   if (event?.altKey || !commandModifier) return null
+  if (key === 'tab') return event.shiftKey ? 'previous-tab' : 'next-tab'
+  if (key === 't' && event.shiftKey && !event.repeat) return 'reopen-tab'
+  if (key === 'w' && !editing && !event.shiftKey && !event.repeat) return 'close-tab'
   if (key === 'enter') {
     return editing && isCommitMessageTarget(event.target) && context.hasStaged && context.hasMessage ? 'commit' : null
   }
