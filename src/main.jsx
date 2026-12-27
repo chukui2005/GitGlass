@@ -1,7 +1,7 @@
 import { useWorkspaceSession } from "./use-workspace-session.js";
 import { RepositoryPicker, RepositoryTabs, useRepositoryTabs } from "./workspace-tabs.jsx";
 import { BranchMenu, SyncButtons } from "./branch-menu.jsx";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   CaretDown,
@@ -595,7 +595,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     return () => { cancelled = true; };
   }, [gitglass, initial, setDrafts, setHistoryMode]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!repo || !gitglass.rememberWorkspaceView) return;
     gitglass.rememberWorkspaceView({ commitMessage: message, historyMode }).catch(() => {
       if (!disposed.current) setNotice({ type: "error", text: "无法保存当前标签的草稿。" });

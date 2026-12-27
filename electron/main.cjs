@@ -1,10 +1,12 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, screen, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { RepositoryContext } = require('./repository-context.cjs')
 const { WorktreeService } = require('./worktree-service.cjs')
 const { keyOf } = require('./worktree-inventory.cjs')
 const { WorkspaceSession } = require('./workspace-session.cjs')
+const { DraftProtection } = require('./draft-protection.cjs')
+const { guardWorkspaceExit } = require('./workspace-exit.cjs')
 const { CommandLedger, GitCommandService } = require('./git-command-service.cjs')
 const { RepositoryService, isPath, resolveGitDirectory } = require('./repository-service.cjs')
 const { RepositoryWatcher } = require('./repository-watcher.cjs')
@@ -252,11 +254,11 @@ function startUpdateService() {
     supported,
     reason: supported ? '' : !app.isPackaged ? '开发模式不检查更新。请使用 Windows 安装版体验应用内更新。' : '此版本暂不支持原地更新，请安装 Windows x64 安装版以启用应用内更新。',
     gate: operationGate,
-    saveSession: (session) => {
+    saveSession: async (session) => {
       if (!session || typeof session.commitMessage !== 'string' || session.commitMessage.length > 65536 || typeof session.historyMode !== 'boolean') throw new Error('无法保存当前草稿，更新未开始。')
       if (workspace.enabled) {
         workspace.update(session)
-        if (!workspace.flush()) throw new Error('无法保存当前草稿，更新未开始。')
+        if (!await workspace.flush()) throw new Error('无法保存当前草稿，更新未开始。')
       }
       updateStore.save({ resume: { repoPath: context.active.repository.cwd, commitMessage: session.commitMessage, historyMode: session.historyMode } })
     },
@@ -286,6 +288,7 @@ const createEditor = (repository) => new EditorService({
 })
 
 const ledger = new CommandLedger()
+const draftProtection = new DraftProtection(safeStorage)
 function createServices(root) {
   const commandService = new GitCommandService({ ledger, owner: root })
   const repository = new RepositoryService(commandService, () => root)
@@ -311,8 +314,8 @@ handleUpdate('workspace:get', () => ({
   opened: watcherActive ? context.takeInitialRead() : null,
 }))
 handleRepository('workspace:view', (_scope, view) => workspace.update(view))
-handleRepository('workspace:restore', (_scope, enabled) => ({
-  ok: workspace.setEnabled(enabled), workspace: workspaceSnapshot(),
+handleRepository('workspace:restore', async (_scope, mode) => ({
+  ok: await workspace.setEnabled(mode), workspace: workspaceSnapshot(),
 }))
 
 async function openRepository(candidate, requireRoot = false, validateRoot = null) {
@@ -607,9 +610,9 @@ if (primaryInstance) app.whenReady().then(async () => {
   // Window bounds live next to the other userData stores; `screen` is safe
   // here because the whole block runs inside app.whenReady().
   const windowState = new WindowStateStore(path.join(app.getPath('userData'), 'window-state.json'))
-  workspace = new WorkspaceSession(path.join(app.getPath('userData'), 'workspace-session.json'), (error) => {
+  workspace = await WorkspaceSession.open(path.join(app.getPath('userData'), 'workspace-session.json'), (error) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('workspace:error', error)
-  })
+  }, draftProtection)
   workspace.restoreUpdate(updateStore.value.resume)
   context = new RepositoryContext({
     createServices,
@@ -651,6 +654,10 @@ if (primaryInstance) app.whenReady().then(async () => {
   })
   mainWindow = new BrowserWindow({ ...launchBounds, minWidth: 1024, minHeight: 680, backgroundColor: windowThemeColors(launchTheme).background, icon: path.join(__dirname, '..', 'public', iconFile), ...titleBarOptions, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } })
   applyWindowAppearance(mainWindow, launchTheme)
+  guardWorkspaceExit({
+    window: mainWindow, app, dialog, ipcMain, workspace,
+    english: () => languageService.snapshot().effectiveLanguage === 'en-US',
+  })
   trackWindowBounds(mainWindow, windowState)
   startupProbe('window-created')
   // ready-to-show 是 BrowserWindow 的事件（不是 webContents 的）；did-finish-load 更稳定，
@@ -696,7 +703,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) mainWindow.show() })
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
-app.on('will-quit', () => { workspace?.finish(); quitting = true; updates?.dispose(); appearanceService?.dispose(); stopWatching() })
+app.on('will-quit', () => { quitting = true; updates?.dispose(); appearanceService?.dispose(); stopWatching() })
 
 module.exports = {
   get commandService() { return context?.active.commandService },

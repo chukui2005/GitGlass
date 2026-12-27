@@ -44,7 +44,9 @@ it('moves between two real worktrees through the shipped bridge, commits only in
     expect(await git(['status', '--porcelain'], linked)).toBe('')
     const session = JSON.parse(fs.readFileSync(path.join(profile, 'workspace-session.json'), 'utf8'))
     expect(session.activePath).toBe(linked)
-    expect(session.tabs.map(tab => tab.commitMessage)).toEqual(['原始任务草稿', 'follow up on export tests'])
+    expect(session).toMatchObject({ version: 2, mode: 'protected', drafts: expect.any(String) })
+    expect(session.tabs.map(tab => tab.path)).toEqual([main, linked])
+    expect(JSON.stringify(session)).not.toMatch(/commitMessage|原始任务草稿|follow up on export tests/)
     fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({
       appearance: { theme: 'dark', accent: 'teal' }, language: { locale: 'en-US' },
     }))
@@ -54,7 +56,9 @@ it('moves between two real worktrees through the shipped bridge, commits only in
     expect(fs.existsSync(detached)).toBe(true)
     expect(await git(['show', 'refs/heads/hotfix/repair:app.txt'])).toBe('repair complete')
     const final = JSON.parse(fs.readFileSync(path.join(profile, 'workspace-session.json'), 'utf8'))
-    expect(final.tabs).toEqual([{ path: main, commitMessage: '原始任务草稿', historyMode: false }])
+    expect(final.tabs).toEqual([{ path: main, identity: session.tabs[0].identity, historyMode: false }])
+    expect(final.tabs[0].identity).toBeTruthy()
+    expect(JSON.stringify(final)).not.toMatch(/commitMessage|原始任务草稿|follow up on export tests/)
   } finally {
     repo.cleanup()
   }
