@@ -49,6 +49,10 @@ it('restores two independent drafts across real window restarts and deletes the 
     for (const stage of ['save', 'restore']) {
       if (stage === 'restore') {
         const saved = JSON.parse(fs.readFileSync(path.join(profile, 'workspace-session.json'), 'utf8'))
+        expect(saved).toMatchObject({ version: 2, mode: 'protected', drafts: expect.any(String) })
+        expect(JSON.stringify(saved)).not.toMatch(/commitMessage|修正登录状态|align monthly report/)
+        expect(saved.tabs.map(tab => tab.path)).toEqual(paths)
+        expect(saved.tabs.every(tab => Boolean(tab.identity))).toBe(true)
         expect(saved.tabs[1].historyMode).toBe(true)
         fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({
           appearance: { theme: 'dark', accent: 'teal' }, language: { locale: 'en-US' },
@@ -127,7 +131,11 @@ it('reveals the full active tab after branch data arrives, resizing and cycling 
     expect(runProbe('workspace-window.cjs', '[WORKSPACE-WINDOW] ', {
       env: { GITGLASS_WORKSPACE_SANDBOX: sandbox, GITGLASS_WORKSPACE_STAGE: 'many-tabs' },
     })).toBe('many-tabs')
-    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ version: 1, tabs, activePath: last.path })
+    const migrated = JSON.parse(fs.readFileSync(file, 'utf8'))
+    expect(migrated).toMatchObject({ version: 2, mode: 'protected', activePath: last.path, drafts: expect.any(String) })
+    expect(migrated.tabs.map(tab => tab.path)).toEqual(tabs.map(tab => tab.path))
+    expect(migrated.tabs.filter(tab => tab.identity).map(tab => tab.path)).toEqual([tabs[0].path, last.path])
+    expect(JSON.stringify(migrated)).not.toMatch(/commitMessage|draft 0|draft 63/)
   } finally {
     fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
   }

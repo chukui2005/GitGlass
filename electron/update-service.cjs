@@ -220,7 +220,7 @@ class UpdateService extends EventEmitter {
       // Validate again after the user has left the package on disk for a while.
       await this.updater.restore(this.pending)
       verified = true
-      this.saveSession(session)
+      await this.saveSession(session)
       await this.updater.installPreparedUpdate()
       return { ok: true }
     } catch (error) {

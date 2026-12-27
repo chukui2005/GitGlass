@@ -1,5 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+// A barrier for the main process on normal close. User input has already
+// dispatched workspace:view in a layout effect. No draft travels in this reply.
+ipcRenderer.on('workspace:drain', (_event, id) => ipcRenderer.send('workspace:drained', id))
+
 // Each mounted workbench keeps its own generation. Do not read a mutable
 // "current path" when dispatching an async continuation from an older tab.
 function repositoryBridge(generation) {
