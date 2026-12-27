@@ -135,6 +135,12 @@ The ledger keeps up to 300 records in memory and re-reads all of them through `g
 
 `WindowStateStore` (`electron/window-state.cjs`) keeps the main window's last bounds in `userData/window-state.json` under the same fault-tolerance rules: a missing, oversized or damaged file falls back to defaults instead of blocking launch. `resolveLaunchBounds()` turns that state into launch options — the default size is 80% of the primary work area capped at 1400×940 and never below `minWidth`/`minHeight` (1024×680), so a 1366×768 laptop gets a window that fits. A saved position only survives when the saved rectangle still intersects some display's work area by at least 200×100 px with at least half of a 64px title strip visible; otherwise the window is centered again and the size falls back to the default. Sizes are clamped against the display the window will actually appear on, so a window saved on a now-disconnected large monitor shrinks to the primary work area. `trackWindowBounds()` records `resize`/`move` readings while skipping maximized, minimized and full-screen states (the Windows `-32000` minimized coordinates and maximized bounds must never reach the file) and writes the last normal bounds once on `close`; a failed write never blocks closing.
 
+### Working tree status limits
+
+`RepositoryService.state()` reads individual paths with `git --no-optional-locks status --porcelain=v1 -z --untracked-files=all`. If a successful read exceeds 64 KiB, the service retries once in the same working tree with a 1 MiB budget. Both calls appear in the ledger. The retry retains only execution metadata. Its output is redacted before parsing and supplies the entire file list.
+
+A failed or truncated retry invalidates the snapshot even if the last visible path ends at a NUL separator. The service returns `ok: false` with an empty branch and file list. Callers must check this flag before treating the tree as clean. See the [status requirements](../openspec/specs/repository-access/spec.md#requirement-工作区状态完整性), [service tests](../tests/unit/repository-service.test.cjs) and [batch staging tests](../tests/integration/batch-stage.integration.test.cjs).
+
 ### Clone and open boundary (0.6.10)
 
 `repo:clone:*` is the first write flow that can start with **no repository open**, so its validation is earlier and narrower than every other operation:
