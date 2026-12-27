@@ -55,17 +55,28 @@ export function cyclePath(paths, active, direction) {
 // The displayed path is never used in a repository request.
 export function tabLabels(paths) {
   const parts = paths.map(path => path.replace(/\\/g, '/').split('/').filter(Boolean))
+  // Count shared suffixes in a single pass, even if every tab has the same
+  // name and a long common parent chain. Keep original casing for display.
+  const root = new Map()
+  const chains = parts.map(segments => {
+    let siblings = root
+    const chain = []
+    for (let i = segments.length - 1; i >= 0; --i) {
+      const key = segments[i].toLowerCase()
+      if (!siblings.has(key)) siblings.set(key, { count: 0, children: new Map() })
+      const node = siblings.get(key)
+      node.count++
+      chain.push(node)
+      siblings = node.children
+    }
+    return chain
+  })
   const result = new Map()
   for (const [index, path] of paths.entries()) {
     const segments = parts[index]
-    let length = 1
-    let label = segments.at(-1) || path
-    while (length < segments.length && parts.some((other, i) =>
-      i !== index && other.slice(-length).join('/').toLowerCase() === label.toLowerCase())) {
-      length++
-      label = segments.slice(-length).join('/')
-    }
-    result.set(path, label)
+    const unique = chains[index].findIndex(node => node.count === 1)
+    const length = unique < 0 ? segments.length : unique + 1
+    result.set(path, segments.slice(-length).join('/') || path)
   }
   return result
 }

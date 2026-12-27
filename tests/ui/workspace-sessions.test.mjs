@@ -2,10 +2,22 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { A, B, mountWorkspace } from '../support/workspace-fixture.mjs'
+import { tabLabels } from '../../src/workspace-model.js'
 
 const open = () => screen.getByRole('button', { name: '打开仓库' })
 const draft = () => screen.getByLabelText('提交说明')
 const search = () => screen.getByRole('textbox', { name: '搜索提交历史' })
+
+it('disambiguates long shared suffixes without changing path keys or display casing', () => {
+  const roots = Array.from({ length: 64 }, (_, i) => 'D:\\dev\\org' + i + '\\apps\\src\\' + (i % 2 ? 'API' : 'api'))
+  const labels = tabLabels([...roots, 'D:/dev/tools', '/', 'C:/'])
+  for (const [i, root] of roots.entries()) {
+    expect(labels.get(root)).toBe('org' + i + '/apps/src/' + (i % 2 ? 'API' : 'api'))
+  }
+  expect(labels.get('/')).toBe('/')
+  expect(labels.get('D:/dev/tools')).toBe('tools')
+  expect(labels.get('C:/')).toBe('C:')
+})
 
 it('restores the draft, selected file, ledger and applied history filters only to their owning root', async () => {
   const user = userEvent.setup()
