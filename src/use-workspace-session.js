@@ -60,12 +60,13 @@ export function useWorkspaceSession(api) {
     })
   }
 
-  const configure = async (enabled) => {
+  const configure = async (mode) => {
     try {
-      const result = await gitglass.setWorkspaceRestore(enabled)
+      const result = await gitglass.setWorkspaceRestore(mode)
       const next = result.workspace
       setWorkspace(current => ({
-        ...current, enabled: next.enabled, unreadable: next.unreadable, error: next.error,
+        ...current, enabled: next.enabled, mode: next.mode ?? (next.enabled ? 'protected' : 'off'),
+        unreadable: next.unreadable, error: next.error,
       }))
       return result.ok
     } catch {

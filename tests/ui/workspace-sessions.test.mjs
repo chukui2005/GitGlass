@@ -185,6 +185,40 @@ it('does not duplicate a tab when opening a previously visited root', async () =
   expect(screen.getAllByRole('tab')).toHaveLength(2)
 })
 
+it('opts in to tabs first and retries only the requested draft setting without dropping edits', async () => {
+  const user = userEvent.setup()
+  const error = 'Windows 无法保护提交草稿。原有文件已保留，可重试或改为只保存标签。'
+  let fail = true
+  const setWorkspaceRestore = vi.fn(async mode => {
+    if (mode === 'protected' && fail) {
+      fail = false
+      return { ok: false, workspace: { enabled: true, mode: 'tabs', error } }
+    }
+    return { ok: true, workspace: { enabled: Boolean(mode), mode: mode || 'off', error: '' } }
+  })
+  mountWorkspace({ setWorkspaceRestore })
+  fireEvent.change(await screen.findByLabelText('提交说明'), { target: { value: 'still editing' } })
+  await user.click(screen.getByRole('button', { name: '设置' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '设置' }))
+  const tabs = dialog.getByRole('checkbox', { name: /启动时恢复/ })
+  const drafts = dialog.getByRole('checkbox', { name: /同时恢复/ })
+  expect(drafts).toBeDisabled()
+  await user.click(tabs)
+  await waitFor(() => expect(drafts).toBeEnabled())
+  expect(drafts).not.toBeChecked()
+  await user.click(drafts)
+  expect(await dialog.findByText(error)).toBeVisible()
+  expect(drafts).not.toBeChecked()
+  expect(tabs).toBeChecked()
+  await user.click(dialog.getByText('重试保存'))
+  await waitFor(() => expect(drafts).toBeChecked())
+  await user.click(drafts)
+  await user.click(tabs)
+  expect(drafts).toBeDisabled()
+  expect(setWorkspaceRestore.mock.calls.map(([mode]) => mode)).toEqual(['tabs', 'protected', 'protected', 'tabs', false])
+  expect(draft()).toHaveValue('still editing')
+})
+
 it('requires confirmation before clearing unreadable data and keeps the open draft in memory', async () => {
   const user = userEvent.setup()
   const error = '无法读取上次的标签和草稿。原文件已保留，可在设置中清除。'

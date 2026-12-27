@@ -9,9 +9,11 @@
   grid-template-rows: var(--appbar-height) var(--tab-strip-height) auto minmax(0, 1fr) var(--session-ledger-height);
 }
 .workspace-load-error { display: grid; place-content: center; height: 100vh; }
-.restore-session { display: flex; align-items: center; gap: 8px; font-size: var(--font-body); }
-.restore-session input { margin: 0; width: 15px; height: 15px; accent-color: var(--blue); }
-.restore-session input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.restore-session, .restore-drafts { display: flex; align-items: center; gap: 8px; font-size: var(--font-body); }
+.restore-drafts { margin-top: 10px; }
+.restore-drafts:has(input:disabled) { color: var(--muted); }
+.restore-session input, .restore-drafts input { margin: 0; width: 15px; height: 15px; accent-color: var(--blue); }
+.restore-session input:focus-visible, .restore-drafts input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .repository-switcher {
   display: flex; align-items: center; gap: 4px; height: 28px;
   min-width: 0; padding: 0 4px; color: var(--muted);
