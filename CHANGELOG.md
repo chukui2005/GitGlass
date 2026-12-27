@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.14](https://github.com/chukui2005/GitGlass/compare/v0.6.13...v0.6.14) (2026-12-27)
+
+### Bug Fixes
+
+* account for deferred updates in startup timing reports ([c03f1ac](https://github.com/chukui2005/GitGlass/commit/c03f1ac680ba42a6b304c0d1781b1087d31a8b72))
+* keep truncated worktree paths out of repository operations ([7f8fbb1](https://github.com/chukui2005/GitGlass/commit/7f8fbb188ab4e47ca807f12fd3e9539b15598c9e))
+
 ## [0.6.13](https://github.com/chukui2005/GitGlass/compare/v0.6.13-beta.2...v0.6.13) (2026-12-16)
 
 ### Features
