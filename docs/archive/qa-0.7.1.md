@@ -16,12 +16,22 @@
 
 | 需求 | 实现 | 验收证据 |
 | --- | --- | --- |
-| [大改动列表](../../openspec/changes/stabilize-workspace-recovery/specs/repository-access/spec.md#requirement-大改动列表) · 5 个场景 | [文件分段和批量选择](../../src/workbench-ui.jsx) 483–647 行、[Git 参数](../../electron/file-args.mjs) | [翻页、筛选、跨页勾选、刷新和切回](../../tests/ui/file-paging.test.mjs) · [真实 Git 与匹配符](../../tests/integration/batch-stage.integration.test.cjs) · [单文件历史](../../tests/integration/history-review.integration.test.cjs) |
-| [工作树异常复查](../../openspec/changes/stabilize-workspace-recovery/specs/linked-worktrees/spec.md#requirement-工作树异常复查) · 3 个场景 | [目录和双向指针验证](../../electron/worktree-inventory.cjs) 111 行起、[复查入口](../../src/worktree-dialog.jsx) | [失效登记、离线与指针失配](../../tests/integration/worktree-inventory.integration.test.cjs) · [复查成功和失败](../../tests/ui/worktree-dialog.test.mjs) |
-| [本地恢复范围](../../openspec/changes/stabilize-workspace-recovery/specs/workspace-sessions/spec.md#requirement-本地恢复范围) · 4 个场景 | [会话格式](../../electron/session-format.cjs) 28–100 行、[Windows 保护](../../electron/draft-protection.cjs)、[恢复设置](../../src/settings-dialog.jsx) | [模式、迁移、解密错误与并发保存](../../tests/unit/workspace-session.test.cjs) · [双语设置](../../tests/ui/workspace-sessions.test.mjs) |
-| [离线标签恢复](../../openspec/changes/stabilize-workspace-recovery/specs/workspace-sessions/spec.md#requirement-离线标签恢复) · 4 个场景 | [目录身份和关闭候选](../../electron/repository-context.cjs) 75–131 行、[失效标签](../../src/workspace-tabs.jsx) 221 行起 | [替换、复查、关闭失败与邻居选择](../../tests/integration/repository-context.integration.test.cjs) · [重连原目录](../../tests/ui/workspace-main.test.cjs) |
-| [可选的本地恢复](../../openspec/changes/stabilize-workspace-recovery/specs/workspace-sessions/spec.md#requirement-可选的本地恢复) · 3 个场景 | [顺序保存和停用](../../electron/workspace-session.cjs) 146–212 行、[退出保护](../../electron/workspace-exit.cjs) | [正常退出和保存失败](../../tests/unit/workspace-exit.test.cjs) · [普通与更新恢复](../../tests/ui/workspace-main.test.cjs) |
-| [重启草稿保护](../../openspec/changes/stabilize-workspace-recovery/specs/application-updates/spec.md#requirement-重启草稿保护) · 3 个场景 | [交接与确认](../../electron/update-recovery.cjs) 55–164 行、[安装前检查](../../electron/update-service.cjs) | [正常交接、离线与失败](../../tests/unit/update-recovery.test.cjs) · [安装时机](../../tests/unit/update-service.test.cjs) · [下载和用户界面](../../tests/ui/update-ui.test.cjs) |
+| [大改动列表](../../openspec/specs/repository-access/spec.md#requirement-大改动列表) · 5 个场景 | [文件分段和批量选择](../../src/workbench-ui.jsx) 483–647 行、[Git 参数](../../electron/file-args.mjs) | [翻页、筛选、跨页勾选、刷新和切回](../../tests/ui/file-paging.test.mjs) · [真实 Git 与匹配符](../../tests/integration/batch-stage.integration.test.cjs) · [单文件历史](../../tests/integration/history-review.integration.test.cjs) |
+| [工作树异常复查](../../openspec/specs/linked-worktrees/spec.md#requirement-工作树异常复查) · 3 个场景 | [目录和双向指针验证](../../electron/worktree-inventory.cjs) 111 行起、[复查入口](../../src/worktree-dialog.jsx) | [失效登记、离线与指针失配](../../tests/integration/worktree-inventory.integration.test.cjs) · [复查成功和失败](../../tests/ui/worktree-dialog.test.mjs) |
+| [本地恢复范围](../../openspec/specs/workspace-sessions/spec.md#requirement-本地恢复范围) · 4 个场景 | [会话格式](../../electron/session-format.cjs) 28–100 行、[Windows 保护](../../electron/draft-protection.cjs)、[恢复设置](../../src/settings-dialog.jsx) | [模式、迁移、解密错误与并发保存](../../tests/unit/workspace-session.test.cjs) · [双语设置](../../tests/ui/workspace-sessions.test.mjs) |
+| [离线标签恢复](../../openspec/specs/workspace-sessions/spec.md#requirement-离线标签恢复) · 4 个场景 | [目录身份和关闭候选](../../electron/repository-context.cjs) 75–131 行、[失效标签](../../src/workspace-tabs.jsx) 221 行起 | [替换、复查、关闭失败与邻居选择](../../tests/integration/repository-context.integration.test.cjs) · [重连原目录](../../tests/ui/workspace-main.test.cjs) |
+| [可选的本地恢复](../../openspec/specs/workspace-sessions/spec.md#requirement-可选的本地恢复) · 3 个场景 | [顺序保存和停用](../../electron/workspace-session.cjs) 146–212 行、[退出保护](../../electron/workspace-exit.cjs) | [正常退出和保存失败](../../tests/unit/workspace-exit.test.cjs) · [普通与更新恢复](../../tests/ui/workspace-main.test.cjs) |
+| [重启草稿保护](../../openspec/specs/application-updates/spec.md#requirement-重启草稿保护) · 3 个场景 | [交接与确认](../../electron/update-recovery.cjs) 55–164 行、[安装前检查](../../electron/update-service.cjs) | [正常交接、离线与失败](../../tests/unit/update-recovery.test.cjs) · [安装时机](../../tests/unit/update-service.test.cjs) · [下载和用户界面](../../tests/ui/update-ui.test.cjs) |
+
+### 核验结论
+
+| 维度 | 结论 |
+| --- | --- |
+| 完整性 | [14 项任务](../../openspec/changes/archive/2026-12-27-stabilize-workspace-recovery/tasks.md)全部完成。四份现行规范新增五条需求、修订一条，无删除或改名。 |
+| 正确性 | 六条需求、22 个场景均有实现与通过的测试。按上表逐个场景核对了 38 个不同的测试用例。 |
+| 一致性 | 与[设计决策](../../openspec/changes/archive/2026-12-27-stabilize-workspace-recovery/design.md)一致。主进程核验身份和持久化，界面只保留当前页控件，更新草稿单独交接。未新增运行时依赖。 |
+
+规范检查、场景核验与实现复查全部通过，无阻塞问题或未核验项。测试环境和保护范围的限制见[复测与边界](#复测与边界)。
 
 ## 会话文件边界
 
@@ -57,7 +67,19 @@ Vite 仍使用默认 500 kB 警告阈值。入口脚本由 712.09 kB 降至 268.
 
 预验收时，组件发起 6 次范围请求，传输 1,050,492 字节安装程序数据。计入清单和两版分块表后，响应正文共 1,276,492 字节。重建结果与 107,257,686 字节的预验收安装程序逐字节相同。差分下载取决于旧安装程序缓存、服务端能力和构建产物，这个数字仅适用于本次测试。
 
+从空缓存重新检查时，更新组件改为下载完整安装程序，结果与原件一致。在显示就绪后断开测试源，将临时缓存的安装程序截短 256 字节，再触发安装。二次校验拒绝损坏的文件，清除失效下载记录，未启动安装程序、未写入重启草稿，应用保持运行。
+
 用同一解包目录各启动 5 次，进程创建到 `ready-to-show` 的中位数为 602 ms（便携模式）和 591 ms（临时启用安装标记）。两组取值区间有重叠，此时没有打开大仓库。测量结束后检查安装标记已移除。本轮没有在用户系统安装 0.7.1，也没有向线上更新源发布候选包。真实安装与线上升级的证据见 [0.6.14 到 0.7.0](qa-0.7.0.md#正式发布与跨版本升级)。
+
+## 回归结果
+
+在 Windows 11 x64、Git 2.45.1、Node.js 22.12.0 和 Electron 45.2.3 环境中，使用干净检出和锁定依赖。ESLint、TypeScript、Vite 生产构建及 144 个测试文件通过。1,543 项测试全部通过，包含真实 Git、双语窗口和已打包 EXE 检查。测试目录来自 `8d531ee`，另在独立目录中生成 0.7.1 版本文件。已核对测试程序与预验收包的 `app.asar` 摘要一致。
+
+| 行 | 语句 | 函数 | 分支 |
+| ---: | ---: | ---: | ---: |
+| 87.43% | 84.59% | 86.79% | 74.89% |
+
+覆盖率按 [Vite 测试配置](../../vite.config.mjs)计算。`electron/main.cjs` 和 `electron/preload.cjs` 运行在子进程中，另用真实窗口检查。验证中修正了两条测试的环境依赖。交互式变基现在逐项比对八个实际参数，并单独检查不含临时目录前缀的长度。Windows 菜单检查聚焦导入和平台条件，再通过打包后的实际菜单状态确认结果。
 
 ## 复测与边界
 
@@ -76,6 +98,12 @@ npm run report:size
 npm run report:startup -- --runs=5
 npm run report:startup -- --installed --runs=5
 openspec validate --all --strict
+```
+
+在本地已有的分版本目录中复核时，直接指定产物目录。以下命令只读文件，不会打包、安装或创建标签。
+
+```powershell
+node --input-type=module -e "import {verifyRelease} from './scripts/verify-release.mjs'; console.log(await verifyRelease('release/0.7.1', '0.7.1', 'v0.7.1'))"
 ```
 
 - 普通恢复默认关闭。Windows 保护草稿正文。恢复时还会核对草稿与目录的对应关系。普通会话中的路径、标签顺序、文件系统身份、历史模式与活动目录仍可读。恢复依赖当前 Windows 账户和原来的 GitGlass 用户数据目录。无法保证跨账户恢复，也不能防止同一账户下的程序读取内容。
