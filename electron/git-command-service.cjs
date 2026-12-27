@@ -1,6 +1,7 @@
 const { spawn: nodeSpawn } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
 const fs = require('node:fs')
+const path = require('node:path')
 const { displayGitCommand } = require('./command-display.mjs')
 
 // Network commands can legitimately take minutes; everything else should fail
@@ -101,6 +102,25 @@ function within(promise, milliseconds, setTimer = setTimeout, clearTimer = clear
  */
 const RESERVED_ENVIRONMENT = new Set(['GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'SSH_ASKPASS'])
 
+// A shell, hook or parent Git command may already have selected another
+// worktree, index or object store. Clear Git's repository-local environment
+// before applying trusted per-command overrides such as our temporary index.
+const LOCAL_GIT_ENV = new Set([
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_IMPLICIT_WORK_TREE',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_OBJECT_DIRECTORY', 'GIT_QUARANTINE_PATH',
+  'GIT_REPLACE_REF_BASE', 'GIT_NO_REPLACE_OBJECTS', 'GIT_SHALLOW_FILE', 'GIT_GRAFT_FILE',
+  'GIT_PREFIX', 'GIT_NAMESPACE', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+])
+
+function gitEnvironment(overrides = null) {
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase()
+    if (LOCAL_GIT_ENV.has(upper) || RESERVED_ENVIRONMENT.has(upper) || /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(upper)) delete env[key]
+  }
+  return { ...env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', ...safeEnvironmentOverrides(overrides) }
+}
+
 /**
  * @param {unknown} env Caller-supplied overrides
  * @returns {Record<string, string>} Only string values, never a prompt variable
@@ -109,10 +129,30 @@ function safeEnvironmentOverrides(env) {
   const result = {}
   if (!env || typeof env !== 'object') return result
   for (const [key, value] of Object.entries(env)) {
-    if (typeof value !== 'string' || RESERVED_ENVIRONMENT.has(key)) continue
+    if (typeof value !== 'string' || RESERVED_ENVIRONMENT.has(key.toUpperCase())) continue
     result[key] = value
   }
   return result
+}
+
+// A single budget for the window, even when many worktrees are open. The
+// initiating root is internal metadata, distinct from a command's actual cwd.
+class CommandLedger {
+  constructor(limit = 300) {
+    this.limit = limit
+    this.entries = []
+  }
+
+  append(owner, record) {
+    const snapshot = Object.freeze({ ...record })
+    this.entries.unshift({ owner, snapshot })
+    if (this.entries.length > this.limit) this.entries.length = this.limit
+    return snapshot
+  }
+
+  history(owner) {
+    return this.entries.filter((entry) => entry.owner === owner).map((entry) => entry.snapshot)
+  }
 }
 
 /**
@@ -126,6 +166,8 @@ class GitCommandService {
     idFactory = randomUUID,
     now = () => new Date().toISOString(),
     maxRecords = 300,
+    ledger = new CommandLedger(maxRecords),
+    owner = null,
     defaultTimeoutMs = DEFAULT_TIMEOUT_MS,
     defaultMaxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES,
     killGraceMs = KILL_GRACE_MS,
@@ -138,8 +180,9 @@ class GitCommandService {
     this.existsSync = existsSync
     this.idFactory = idFactory
     this.now = now
-    this.maxRecords = maxRecords
-    this.records = []
+    this.ledger = ledger
+    this.owner = owner
+    this.worktree = null
     this.defaultTimeoutMs = defaultTimeoutMs
     this.defaultMaxOutputBytes = defaultMaxOutputBytes
     this.killGraceMs = killGraceMs
@@ -151,11 +194,23 @@ class GitCommandService {
 
   createOperationId() { return this.idFactory() }
 
+  bindWorktree(root, isCurrent) {
+    if (this.worktree) throw new Error('A command service can only bind one worktree')
+    this.worktree = { root, isCurrent }
+  }
+
+  commandEnvironment(cwd, overrides = null) {
+    const env = gitEnvironment(overrides)
+    // A missing .git in a nested checkout must never redirect to its parent.
+    if (this.worktree && cwd === this.worktree.root) return { ...env, GIT_CEILING_DIRECTORIES: path.dirname(cwd) }
+    return env
+  }
+
   plan({ argv, intent, cwd, operationId = null }) {
     return { phase: 'planned', operationId: operationId || this.createOperationId(), intent, argv: [...argv], displayCommand: displayGitCommand(argv), cwd }
   }
 
-  history() { return [...this.records] }
+  history() { return this.ledger.history(this.owner) }
 
   /**
    * Records a locally rejected user operation WITHOUT executing anything.
@@ -172,9 +227,7 @@ class GitCommandService {
       stdout: '', stderr: redactCredentials(stderr), userMessage, exitCode: null, ok: false,
       outputTruncated: false, timedOut: false, rejected: true,
     }
-    this.records.unshift(Object.freeze({ ...record }))
-    if (this.records.length > this.maxRecords) this.records.length = this.maxRecords
-    return this.records[0]
+    return this.ledger.append(this.owner, record)
   }
 
   /**
@@ -198,9 +251,7 @@ class GitCommandService {
       ...(displayNote ? { displayNote } : {}),
       ...(succeeded ? {} : { failed: true }),
     }
-    this.records.unshift(Object.freeze({ ...record }))
-    if (this.records.length > this.maxRecords) this.records.length = this.maxRecords
-    return this.records[0]
+    return this.ledger.append(this.owner, record)
   }
 
   async run(request) { return (await this.execute(request)).record }
@@ -216,7 +267,11 @@ class GitCommandService {
   async runCapturingOutput(request) { return this.execute(request) }
 
   /** @returns {Promise<{ record: object, stdout: string }>} */
-  async execute({ argv, intent, source, cwd, operationId = null, redactOutput = null, maxOutputBytes = null, timeoutMs = null, input = null, target = '', hunk = '', env = null, retainOutput = true }) {
+  async execute({ argv, intent, source, cwd, operationId = null, redactOutput = null, maxOutputBytes = null, timeoutMs = null, input = null, target = '', hunk = '', env = null, retainOutput = true, discoverRoot = false }) {
+    if (!discoverRoot && this.worktree && cwd === this.worktree.root && !this.worktree.isCurrent()) {
+      const reason = '仓库目录已移动或被替换，请重新打开仓库。'
+      return { record: this.recordRejection({ argv, cwd, intent, source, stderr: reason, userMessage: reason }), stdout: '' }
+    }
     const outputLimit = Number.isSafeInteger(maxOutputBytes) && maxOutputBytes > 0 ? maxOutputBytes : this.defaultMaxOutputBytes
     const timeout = Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : this.defaultTimeoutMs
     // 有些读取只用于内部计算（例如远程配置版本）：账本留执行元数据，输出一个字都不留。
@@ -264,9 +319,7 @@ class GitCommandService {
       record.exitCode = Number.isInteger(exitCode) ? exitCode : -1
       record.ok = record.exitCode === 0 && !timedOut
       record.endedAt = this.now()
-      this.records.unshift(Object.freeze({ ...record }))
-      if (this.records.length > this.maxRecords) this.records.length = this.maxRecords
-      return { record: this.records[0], stdout: rawStdout }
+      return { record: this.ledger.append(this.owner, record), stdout: rawStdout }
     }
     if (!cwd || !this.existsSync(cwd)) return finish(-1, 'No repository is open.')
     return new Promise((resolve) => {
@@ -282,7 +335,7 @@ class GitCommandService {
           cwd,
           shell: false,
           windowsHide: true,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', ...safeEnvironmentOverrides(env) },
+          env: discoverRoot ? gitEnvironment(env) : this.commandEnvironment(cwd, env),
         })
       } catch (error) { settle(-1, error.message); return }
       const collect = (field, data) => {
@@ -344,7 +397,7 @@ class GitCommandService {
     if (typeof headOid !== 'string' || !HEAD_OID_PATTERN.test(headOid)) {
       return { ok: false, code: 'invalid-head', reason: '无法确认当前 HEAD。', release: noRelease }
     }
-    if (!cwd || !this.existsSync(cwd)) {
+    if (!cwd || !this.existsSync(cwd) || (this.worktree && cwd === this.worktree.root && !this.worktree.isCurrent())) {
       return { ok: false, code: 'lock-failed', reason: '仓库不可访问。', release: noRelease }
     }
     // 只给这条内部事务关闭仓库钩子，并给 Git 自己的引用锁等待一个明确上限；
@@ -392,8 +445,7 @@ class GitCommandService {
       // 只有真正收到 prepare: ok、正常 abort 并以 0 退出，才算一次成功的引用事务。
       record.ok = prepared && !timedOut && record.exitCode === 0
       record.endedAt = this.now()
-      this.records.unshift(Object.freeze({ ...record }))
-      if (this.records.length > this.maxRecords) this.records.length = this.maxRecords
+      this.ledger.append(this.owner, record)
     }
 
     let child
@@ -402,7 +454,7 @@ class GitCommandService {
         cwd,
         shell: false,
         windowsHide: true,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' },
+        env: this.commandEnvironment(cwd),
       })
     } catch (error) {
       record.stderr = error.message
@@ -523,6 +575,7 @@ class GitCommandService {
 }
 
 module.exports = {
+  CommandLedger,
   GitCommandService,
   displayGitCommand,
   redactCredentials,
