@@ -87,6 +87,46 @@ describe('V0.5.6 real history query', () => {
     }
   }, 20_000)
 
+  it('reports a clipped result only after 200 matching commits in the Git scope', async () => {
+    const { cwd, commands, repository } = await fixture()
+    const run = (argv, input) => commands.run({ argv, input, intent: 'Fixture', source: 'background', cwd })
+    try {
+      // One fast-import creates real, distinct file revisions without 201 commit processes.
+      const input = Array.from({ length: 201 }, (_, i) => {
+        const n = String(i + 1)
+        return `commit refs/heads/boundary\ncommitter Cap <cap@example.test> ${1700000000 + i} +0000\ndata ${n.length}\n${n}\nM 100644 inline count.txt\ndata ${n.length}\n${n}\n\n`
+      }).join('')
+      expect((await run(['fast-import', '--quiet'], input)).ok).toBe(true)
+      for (const count of [199, 200, 201]) {
+        const branch = `limit-${count}`
+        expect((await run(['switch', '-c', branch, `boundary~${201 - count}`])).ok).toBe(true)
+        for (const filters of [{ author: 'cap@example.test' }, { filePath: 'count.txt' }, { branch }]) {
+          const result = await repository.queryHistory(filters)
+          expect(result.ok).toBe(true)
+          expect(result.truncated).toBe(count > 200)
+          expect(result.commits.map(commit => commit.subject)).toEqual(
+            Array.from({ length: Math.min(count, 200) }, (_, i) => String(count - i)),
+          )
+        }
+      }
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true })
+    }
+  }, 20_000)
+
+  it('does not parse a partial row when the byte budget cuts a scoped query short', async () => {
+    const { cwd } = await fixture()
+    try {
+      const service = new RepositoryService(new GitCommandService({ defaultMaxOutputBytes: 24 }), () => cwd)
+      const result = await service.queryHistory({ author: 'Ben' })
+      expect(result.ok).toBe(true)
+      expect(result.truncated).toBe(true)
+      expect(result.commits).toEqual([])
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
   it('filters a unique literal email in Git even when it is older than 200 newer commits', async () => {
     const { cwd, commands, repository } = await fixture()
     const run = (argv) => commands.run({ argv, intent: 'Fixture', source: 'background', cwd })

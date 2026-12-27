@@ -282,8 +282,11 @@ describe('history refs and bounded graph (rendered)', () => {
       .toHaveAttribute('title', '虚线指向列表外的父提交')
   })
 
-  it('keeps the list-only view when a file filter would use Git history simplification', async () => {
-    const { container, stub, user } = await renderHistory()
+  it.each([false, true])('keeps file history list-only and reports confirmed truncation (%s)', async (truncated) => {
+    const { container, stub, user } = await renderHistory({
+      // The page is full in both cases; only the backend knows whether another match exists.
+      queryHistory: vi.fn(async () => ({ commits: [MERGE], limit: 1, truncated })),
+    })
     await user.click(screen.getByText('高级筛选'))
     const fileInput = screen.getByPlaceholderText('当前已跟踪文件')
     await user.type(fileInput, 'src/main.jsx')
@@ -292,6 +295,7 @@ describe('history refs and bounded graph (rendered)', () => {
 
     const notice = container.querySelector('.history-graph-notice.list-only')
     expect(notice).toHaveTextContent('文件筛选仅显示列表')
+    expect(Boolean(within(notice).queryByText('历史读取已截断'))).toBe(truncated)
     expect(container.querySelector('svg.commit-graph')).toBeNull()
     // The commit list remains usable.
     expect(screen.getByRole('button', { name: `查看提交 ${MERGE.subject}` })).toBeInTheDocument()

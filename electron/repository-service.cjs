@@ -29,7 +29,8 @@ const DIFF_OUTPUT_BYTES = 1024 * 1024
 const STATUS_RETRY_BYTES = 1024 * 1024
 const HISTORY_QUERY_LIMIT = 200
 const HISTORY_DEFAULT_LIMIT = 80
-const HISTORY_PRETTY = '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D'
+const HISTORY_FIELDS = '%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D'
+const HISTORY_PRETTY = '--pretty=format:' + HISTORY_FIELDS
 
 // Git combines --grep and --author with AND. Read each scoped commit once
 // instead, preserving topological order and limiting results *after* matching.
@@ -1122,7 +1123,9 @@ class RepositoryService {
     const search = filters.keyword ? historySearch(filters.keyword) : null
     const argv = ['log', '--no-show-signature', '--topo-order', '--date=iso-strict', '--regexp-ignore-case']
     if (search) argv.push(HISTORY_PRETTY + '%x00%B%x00')
-    else argv.push(`-${HISTORY_QUERY_LIMIT}`, HISTORY_PRETTY)
+    // Let Git apply its scope first; a single extra match proves there is more.
+    // tformat terminates even the final row, so byte-clipped output can be parsed safely.
+    else argv.push(`-${HISTORY_QUERY_LIMIT + 1}`, '--pretty=tformat:' + HISTORY_FIELDS)
     // Git's --author is regex-based, including email identities. Escape every
     // metacharacter so both names and emails remain literal Git-side filters.
     if (filters.author) argv.push(`--author=${escapeGitRegexLiteral(filters.author)}`)
@@ -1131,8 +1134,10 @@ class RepositoryService {
     const record = await this.commands.run({ argv: scopedArgs, intent: 'Query commit history', source: 'background', cwd: this.cwd,
       ...(search && { filterStdout: search.filter, maxOutputBytes: 1024 * 1024 }) })
     const emptyHistory = !record.ok && /does not have any commits|ambiguous argument|unknown revision|fatal: .*(does not have any commits)/i.test(record.stderr || '')
-    const rows = search && record.outputTruncated ? record.stdout.slice(0, record.stdout.lastIndexOf('\n') + 1) : record.stdout
-    return { ok: record.ok, commits: record.ok ? parseCommits(rows) : [], filters, limit: HISTORY_QUERY_LIMIT, truncated: record.outputTruncated === true || Boolean(search?.truncated), record, reason: record.ok ? '' : emptyHistory ? '此仓库还没有提交记录。' : '无法读取提交历史。请检查筛选条件后重试；诊断信息已保留在命令账本。' }
+    const rows = record.outputTruncated ? record.stdout.slice(0, record.stdout.lastIndexOf('\n') + 1) : record.stdout
+    const commits = record.ok ? parseCommits(rows) : []
+    const truncated = record.outputTruncated === true || Boolean(search?.truncated) || commits.length > HISTORY_QUERY_LIMIT
+    return { ok: record.ok, commits: commits.slice(0, HISTORY_QUERY_LIMIT), filters, limit: HISTORY_QUERY_LIMIT, truncated, record, reason: record.ok ? '' : emptyHistory ? '此仓库还没有提交记录。' : '无法读取提交历史。请检查筛选条件后重试；诊断信息已保留在命令账本。' }
   }
 
   async verifyHistoryCommit(hash) {
