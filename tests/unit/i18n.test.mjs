@@ -7,6 +7,7 @@ import {
   t,
   translate,
 } from '../../src/i18n.js'
+import '../support/english-catalog.mjs'
 
 describe('renderer translation catalog', () => {
   beforeEach(() => setActiveLanguage('zh-CN'))

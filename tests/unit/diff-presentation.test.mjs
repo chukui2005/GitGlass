@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { presentDiff } from '../../src/diff-presentation.js'
+import '../support/english-catalog.mjs'
 import { createTranslator } from '../../src/i18n.js'
 
 // 用数组拼 patch：每一行的前缀（空格 / + / -）都是断言的一部分，不能被缩进吃掉。

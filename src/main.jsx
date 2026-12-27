@@ -1,7 +1,7 @@
 import { useWorkspaceSession } from "./use-workspace-session.js";
-import { RepositoryPicker, RepositoryTabs, WorkspaceDialog, useRepositoryTabs } from "./workspace-tabs.jsx";
+import { RepositoryPicker, RepositoryTabs, useRepositoryTabs } from "./workspace-tabs.jsx";
 import { BranchMenu, SyncButtons } from "./branch-menu.jsx";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   CaretDown,
@@ -67,8 +67,7 @@ import { useRebase } from "./use-rebase.js";
 import { usePanelResize } from "./use-panel-resize.js";
 import { useStash } from "./use-stash.js";
 import { StashApplyContext, StashSaveContext, StashSection } from "./stash-panel.jsx";
-import { CloneRepositoryDialog } from "./clone-repository-dialog.jsx";
-import { SettingsDialog } from "./settings-dialog.jsx";
+import { deferredDialog } from "./deferred-dialog.jsx";
 import { useAppearance } from "./use-appearance.js";
 import { useDiffReading } from "./use-diff-reading.js";
 import { useEditor } from "./use-editor.js";
@@ -151,7 +150,9 @@ function buildPaletteCommands({
   ];
 }
 
-const WorktreeDialog = lazy(() => import("./worktree-dialog.jsx"));
+const WorktreeDialog = deferredDialog(() => import("./worktree-dialog.jsx").then(module => module.default));
+const SettingsDialog = deferredDialog(() => import("./settings-dialog.jsx").then(module => module.SettingsDialog));
+const CloneRepositoryDialog = deferredDialog(() => import("./clone-repository-dialog.jsx").then(module => module.CloneRepositoryDialog));
 
 // Exported so tests/support/render-app.mjs can mount the real workbench.
 export function App() {
@@ -2610,10 +2611,8 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
         </RepositoryPicker>
       )}
       {worktrees && (
-        <Suspense fallback={<WorkspaceDialog title={t("正在读取工作树…")} onClose={() => closeWorktrees()} />}>
-          <WorktreeDialog api={gitglass} branch={worktrees.branch} drafts={drafts} onOpen={applyOpenedRepository}
-            onRefresh={refreshAfterWorktree} onClose={closeWorktrees} />
-        </Suspense>
+        <WorktreeDialog api={gitglass} branch={worktrees.branch} drafts={drafts} onOpen={applyOpenedRepository}
+          onRefresh={refreshAfterWorktree} onClose={closeWorktrees} />
       )}
       {clone.open && (
         <CloneRepositoryDialog

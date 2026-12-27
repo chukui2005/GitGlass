@@ -9,6 +9,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { renderApp } from '../support/render-app.mjs'
+import '../support/english-catalog.mjs'
 import { setActiveLanguage } from '../../src/i18n.js'
 import { commitDetailFixture, commitFixture, minutesAgo, repositoryState } from '../support/gitglass-fixtures.mjs'
 

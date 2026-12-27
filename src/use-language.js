@@ -5,7 +5,7 @@ import {
   isLanguage,
   languageOr,
 } from "./language-model.js";
-import { setActiveLanguage, translate } from "./i18n.js";
+import { loadLanguageCatalog, setActiveLanguage, translate } from "./i18n.js";
 
 const INITIAL_STATE = {
   language: { ...LANGUAGE_DEFAULTS },
@@ -20,6 +20,7 @@ const INITIAL_STATE = {
 };
 
 const READ_FAILED_MESSAGE = "无法读取语言设置，将使用简体中文。";
+const CATALOG_ERROR = "英文资源加载失败，请重试。 Couldn’t load English. Please try again.";
 
 function snapshotFrom(value) {
   const language = languageOr(value?.language);
@@ -66,7 +67,9 @@ export function useLanguage(gitglass) {
     try {
       const value = await read();
       if (value?.ok && isLanguage(value?.language)) {
-        return { ok: true, ...snapshotFrom(value) };
+        const snapshot = snapshotFrom(value);
+        if (!await loadLanguageCatalog(snapshot.effectiveLanguage)) return { ok: false, reason: CATALOG_ERROR };
+        return { ok: true, ...snapshot };
       }
       return {
         ok: false,
@@ -85,12 +88,20 @@ export function useLanguage(gitglass) {
       ? gitglass.onLanguageChanged.bind(gitglass)
       : null;
     const unsubscribe = subscribe
-      ? subscribe((value) => {
+      ? subscribe(async (value) => {
           if (!isLanguage(value?.language)) return;
           const snapshot = snapshotFrom(value);
           receivedPush = true;
           // While a local write is pending, its invoke response is authoritative.
           if (savingRef.current) return;
+          const request = ++requestRef.current;
+          const loaded = await loadLanguageCatalog(snapshot.effectiveLanguage);
+          if (disposed || request !== requestRef.current) return;
+          if (!loaded) {
+            readyRef.current = false;
+            setState(current => ({ ...current, ready: false, readFailed: true, error: CATALOG_ERROR }));
+            return;
+          }
           savedRef.current = snapshot;
           readyRef.current = true;
           setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });
@@ -173,18 +184,28 @@ export function useLanguage(gitglass) {
     const previous = savedRef.current;
     const request = ++requestRef.current;
     savingRef.current = true;
-    setState((current) => ({
-      ...current,
-      language: { ...next },
-      effectiveLanguage: effectiveLanguageFor(next, current.systemLanguage),
-      saving: true,
-      error: "",
-    }));
+    setState(current => ({ ...current, saving: true, error: "" }));
     try {
+      const effective = effectiveLanguageFor(next, previous.systemLanguage);
+      const loaded = await loadLanguageCatalog(effective);
+      if (request !== requestRef.current) return { ok: false };
+      if (!loaded) {
+        setState(current => ({ ...current, saving: false, error: CATALOG_ERROR }));
+        return { ok: false };
+      }
+      setState(current => ({ ...current, language: { ...next }, effectiveLanguage: effective }));
       const result = await gitglass.setLanguage({ ...next });
       if (request !== requestRef.current) return { ok: false };
       if (result?.ok && isLanguage(result.language)) {
         const snapshot = snapshotFrom(result);
+        // The system language can change during a write of "follow system".
+        const ready = await loadLanguageCatalog(snapshot.effectiveLanguage);
+        if (request !== requestRef.current) return { ok: false };
+        if (!ready) {
+          readyRef.current = false;
+          setState({ ...previous, ready: false, readFailed: true, saving: false, error: CATALOG_ERROR });
+          return { ok: false };
+        }
         savedRef.current = snapshot;
         readyRef.current = true;
         setState({ ...snapshot, ready: true, readFailed: false, saving: false, error: "" });

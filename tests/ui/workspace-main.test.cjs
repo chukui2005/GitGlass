@@ -5,6 +5,28 @@ const { GitCommandService } = require('../../electron/git-command-service.cjs')
 const { MAX_SAVED_TABS } = require('../../electron/workspace-session.cjs')
 const { buildApplication, runProbe } = require('../support/probe-runner.cjs')
 
+it.each(['en-US', 'zh-CN'])('loads the settings chunk and English catalog on demand and retries without losing the draft (%s)', async locale => {
+  buildApplication()
+  const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-panel-')))
+  try {
+    const profile = path.join(sandbox, 'profile')
+    const cwd = path.join(sandbox, 'customer', 'api')
+    fs.mkdirSync(profile)
+    fs.mkdirSync(cwd, { recursive: true })
+    expect((await new GitCommandService().run({
+      cwd, argv: ['init', '-b', 'main'], source: 'background', intent: 'Initialize panel test repository',
+    })).ok).toBe(true)
+    fs.writeFileSync(path.join(profile, 'recent-repos.json'), JSON.stringify({ paths: [cwd] }))
+    fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({ language: { locale } }))
+    const stage = locale === 'en-US' ? 'chunks' : 'catalog'
+    expect(runProbe('workspace-window.cjs', '[WORKSPACE-WINDOW] ', {
+      attempts: 1, env: { GITGLASS_WORKSPACE_SANDBOX: sandbox, GITGLASS_WORKSPACE_STAGE: stage },
+    })).toBe(stage)
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
+  }
+}, 90_000)
+
 it('restores two independent drafts across real window restarts and deletes the opted-in copy on disable', async () => {
   buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-workspace-window-')))

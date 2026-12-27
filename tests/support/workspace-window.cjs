@@ -80,7 +80,58 @@ async function exercise() {
   const B = path.join(directory, 'billing', 'api')
   const firstMessage = '修正登录状态\n保留校验'
   const otherMessage = 'fix: align monthly report'
-  if (stage.startsWith('update-')) {
+  if (stage === 'catalog') {
+    await ready('#commit-message')
+    await edit(firstMessage)
+    await click('.settings-trigger')
+    const english = 'input[name=settings-language][value="en-US"]'
+    await ready(english + ':not(:disabled)')
+    assert.equal(await js(() => window.performance.getEntriesByType('resource')
+      .some(entry => /\/english-messages-/.test(entry.name))), false)
+    let attempts = 0
+    win.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+      if (/\/english-messages-[^/]+\.js/.test(details.url)) {
+        attempts++
+        callback({ cancel: attempts === 1 })
+      } else callback({})
+    })
+    const saved = () => JSON.parse(fs.readFileSync(path.join(profile, 'preferences.json'), 'utf8')).language.locale
+    await click(english)
+    await wait(() => js(() => document.querySelector('.settings-error')?.innerText.includes('load English')), 'English failure')
+    assert.equal(saved(), 'zh-CN')
+    assert.equal(await js(() => document.documentElement.lang), 'zh-CN')
+    await click(english)
+    await wait(() => js(() => document.documentElement.lang === 'en-US' &&
+      document.querySelector('.settings-heading')?.textContent.includes('Settings')), 'English retry')
+    await wait(() => saved() === 'en-US', 'English preference')
+    assert.ok(attempts >= 2)
+    await click('.settings-heading button')
+    assert.equal(await js(() => document.querySelector('#commit-message').value), firstMessage)
+  } else if (stage === 'chunks') {
+    await wait(() => js(() => document.documentElement.lang === 'en-US'), 'English ready')
+    await ready('#commit-message')
+    await edit(firstMessage)
+    assert.equal(await js(() => window.performance.getEntriesByType('resource')
+      .some(entry => /\/(settings|clone-repository|worktree)-dialog-/.test(entry.name))), false)
+    let attempts = 0
+    win.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+      if (/\/settings-dialog-[^/]+\.js/.test(details.url)) {
+        attempts++
+        callback({ cancel: attempts === 1 })
+      } else callback({})
+    })
+    await js(() => document.querySelector('.settings-trigger').focus())
+    await click('.settings-trigger')
+    await ready('.workspace-dialog [role=alert]')
+    assert.equal(await js(() => document.activeElement.textContent), 'Retry')
+    await shot('failure')
+    await click('.workspace-dialog [data-initial-focus]')
+    await wait(() => js(() => document.querySelector('.settings-dialog')?.contains(document.activeElement)), 'retry focus')
+    assert.ok(attempts >= 2)
+    await click('.settings-heading button')
+    await wait(() => js(() => document.activeElement.matches('.settings-trigger')), 'restore opener')
+    assert.equal(await js(() => document.querySelector('#commit-message').value), firstMessage)
+  } else if (stage.startsWith('update-')) {
     await ready('#commit-message')
     const pending = 'update draft for customer'
     const stored = () => JSON.parse(fs.readFileSync(path.join(profile, 'updates.json'), 'utf8')).resume
