@@ -75,5 +75,13 @@ export function useWorkspaceSession(api) {
     }
   }
 
-  return { workspace, drafts, setDrafts, gitglass, activate, forgetRemoved, configure, loadFailed, retry }
+  const clearUpdateRecovery = async () => {
+    try {
+      if (!(await gitglass.clearUpdateRecovery()).ok) return false
+      setWorkspace(current => ({ ...current, updateProblem: null }))
+      return true
+    } catch { return false }
+  }
+
+  return { workspace, drafts, setDrafts, gitglass, activate, forgetRemoved, configure, clearUpdateRecovery, loadFailed, retry }
 }

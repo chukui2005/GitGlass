@@ -49,6 +49,7 @@ app.whenReady().then(async () => {
     await js(`window.gitglassUpdateTest.publish({ phase: 'ready', notes: '<p>改进更新体验</p>', progress: 100 })`)
     await waitUntil(() => js(`Boolean(document.querySelector('.update-dot'))`), '更新就绪红点出现')
     await js(`document.querySelector('[aria-label="更新已就绪"]').click()`)
+    await waitUntil(() => js(`document.querySelector('.update-body')?.innerText.includes('当前草稿会由 Windows 账户保护')`), '重启前的草稿保护说明')
     await waitUntil(async () => (await js(`document.querySelector('.update-notes pre')?.textContent`)) === '改进更新体验', '更新说明以纯文本渲染')
     const output = process.env.GITGLASS_UPDATE_SCREENSHOT
     if (output) {

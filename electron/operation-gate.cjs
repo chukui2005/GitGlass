@@ -1,3 +1,5 @@
+const GIT_BUSY = 'Git 操作尚未完成，请完成后再次点击“重启并更新”。'
+
 class OperationGate {
   constructor() { this.active = 0; this.locked = false }
 
@@ -8,10 +10,10 @@ class OperationGate {
   }
 
   acquire() {
-    if (this.locked || this.active) throw new Error('Git 操作尚未完成，请完成后再次点击“重启并更新”。')
+    if (this.locked || this.active) throw new Error(GIT_BUSY)
     this.locked = true
     return () => { this.locked = false }
   }
 }
 
-module.exports = { OperationGate }
+module.exports = { OperationGate, GIT_BUSY }
