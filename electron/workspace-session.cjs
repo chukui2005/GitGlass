@@ -43,6 +43,9 @@ class WorkspaceSession {
     this.file = file
     this.onError = onError
     this.tabs = new Map()
+    // A closed root can be reopened with its in-window draft. Forget a pin
+    // only after verified worktree removal, not on a normal close.
+    this.identities = new Map()
     this.activePath = null
     this.pendingUpdatePath = null
     this.enabled = false

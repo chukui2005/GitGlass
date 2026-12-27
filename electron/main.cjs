@@ -328,16 +328,8 @@ handleRepository('workspace:close', async (_scope, root) => {
   const beforeActivate = () => acknowledgeUpdate(root)
   let result = { ok: true }
   if (workspace.activePath === root) {
-    const paths = [...workspace.tabs.keys()]
-    const index = paths.indexOf(root)
-    const next = paths[index + 1] ?? paths[index - 1]
-    if (next) {
-      result = await context.open(next, { requireRoot: true, beforeActivate })
-      if (!result.ok) return result
-    } else {
-      beforeActivate()
-      context.clear()
-    }
+    result = await context.closeActive([...workspace.tabs.keys()], beforeActivate)
+    if (!result.ok) return result
   } else acknowledgeUpdate(root)
   workspace.forget(root)
   return { ...result, workspace: workspaceSnapshot() }
@@ -369,7 +361,11 @@ handleRepository('worktree:choose-parent', async () => {
   return { canceled: false, path: choice.filePaths[0] }
 })
 handleRepository('worktree:prepare', ({ worktrees }, input) => worktrees.prepare(input))
-handleRepository('worktree:execute', ({ worktrees }, request) => worktrees.execute(request))
+handleRepository('worktree:execute', async ({ worktrees }, request) => {
+  const result = await worktrees.execute(request)
+  if (result.ok && result.removedPath) workspace.identities.delete(keyOf(result.removedPath))
+  return result
+})
 // 克隆在两种状态下都可用，所以它的三个入口不依赖当前仓库：目录选择器只回传用户
 // 选的父目录，计划和执行都由主进程校验后自己构造 argv、自己决定工作目录。
 handleRepository('repo:clone:choose-target', async () => {
@@ -617,6 +613,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   workspace.restoreUpdate(updateStore.value.resume)
   context = new RepositoryContext({
     createServices,
+    identities: workspace.identities,
     remember: (root) => recentRepositories.remember(root),
     onActivate: (root) => {
       workspace.activate(root)
