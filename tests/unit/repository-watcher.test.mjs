@@ -241,6 +241,30 @@ describe('createDebouncer', () => {
 })
 
 describe('RepositoryWatcher', () => {
+  it('follows shared refs but keeps index and HEAD events local to the linked worktree', () => {
+    const common = gitDirectoryFixture()
+    const linked = path.join(common, 'worktrees', 'topic')
+    fs.mkdirSync(linked, { recursive: true })
+    fs.writeFileSync(path.join(linked, 'commondir'), '../..\n')
+    const { watcher, watch, clock } = createWatcher()
+    const events = []
+    expect(watcher.watch(linked, (event) => events.push(event.reason))).toBe(true)
+    const root = listenerFor(watch, common)
+    root('change', 'index')
+    root('change', 'HEAD')
+    expect(events).toEqual([])
+    listenerFor(watch, path.join(common, 'refs'))('change', 'heads/main')
+    expect(events).toEqual(['refs'])
+    clock.advance(1000)
+    root('change', 'packed-refs')
+    expect(events).toEqual(['refs', 'refs'])
+    clock.advance(1000)
+    listenerFor(watch, linked)('change', 'index')
+    expect(events).toEqual(['refs', 'refs', 'index'])
+    watcher.close()
+    expect(watch.calls.every((handle) => handle.closed)).toBe(true)
+  })
+
   it('watches the git directory plus the refs and logs directories that exist', () => {
     const gitDirectory = gitDirectoryFixture()
     const { watcher, watch } = createWatcher()
