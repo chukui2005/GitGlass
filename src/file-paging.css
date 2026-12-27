@@ -1,0 +1,29 @@
+/* Keep navigation available while reviewing a long status group. */
+.file-paging {
+  position: sticky; top: -10px; z-index: 1; padding: 4px 0;
+  background: var(--sidebar); border-bottom: 1px solid var(--line);
+}
+.file-query, .file-pages {
+  display: flex; align-items: center; gap: 5px; color: var(--muted);
+}
+.file-query {
+  min-height: 28px; padding: 0 6px; border-radius: var(--radius);
+  border: 1px solid var(--line-strong); background: var(--surface);
+}
+.file-query:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); }
+.file-query input {
+  min-width: 0; flex: 1; border: 0; padding: 3px 0; outline: none;
+  font: inherit; font-size: 12px; color: var(--text); background: transparent;
+}
+.file-query input::-webkit-search-cancel-button { display: none; }
+.file-query input::placeholder { color: var(--muted); }
+.file-pages {
+  justify-content: space-between; margin-top: 3px;
+  font: var(--font-aux)/var(--line-aux) var(--mono);
+}
+.file-paging .icon-button { height: 23px; width: 24px; flex: none; }
+.file-paging .icon-button[aria-disabled="true"] { opacity: .45; cursor: default; background: transparent; }
+.file-paging ~ .file-row { scroll-margin-top: 70px; }
+.file-paging + .batch-toolbar .batch-tools-row { flex-wrap: wrap; }
+.file-paging + .batch-toolbar .batch-tool { min-width: max-content; }
+.batch-limit { margin: 0; color: var(--orange); font-size: 12px; line-height: var(--line-secondary); }

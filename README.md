@@ -38,6 +38,7 @@ Wondering what **Pull** does? Preview the plan before running it, then inspect t
 - Open repositories in tabs. Use **Ctrl+Tab** to return to a draft, file or history view without disturbing staged changes.
 - Open **Manage worktrees** from the branch menu to check out another branch in a separate folder. Preview the command before creating, locking, unlocking or removing a worktree.
 - Stage selected lines, hunks, or entire files, select multiple files, unstage changes, and commit.
+- With more than 100 files in a group, filter by relative path and press **Page Up / Page Down** in the filter to browse. **Select page** keeps earlier selections. **Stage selected** includes checked files on all pages, up to 200 files and 8,192 path characters per operation.
 - Create, switch, and merge local branches. Preview fetch, pull, and push operations.
 - Use Git stash to set unfinished changes aside and reapply them when you return.
 
