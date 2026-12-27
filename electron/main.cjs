@@ -650,10 +650,11 @@ if (primaryInstance) app.whenReady().then(async () => {
   })
   mainWindow = new BrowserWindow({ ...launchBounds, minWidth: 1024, minHeight: 680, backgroundColor: windowThemeColors(launchTheme).background, icon: path.join(__dirname, '..', 'public', iconFile), ...titleBarOptions, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } })
   applyWindowAppearance(mainWindow, launchTheme)
-  guardWorkspaceExit({
+  const quitAfterLastWindow = guardWorkspaceExit({
     window: mainWindow, app, dialog, ipcMain, workspace,
     english: () => languageService.snapshot().effectiveLanguage === 'en-US',
   })
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin') void quitAfterLastWindow() })
   trackWindowBounds(mainWindow, windowState)
   startupProbe('window-created')
   // ready-to-show 是 BrowserWindow 的事件（不是 webContents 的）；did-finish-load 更稳定，
@@ -698,7 +699,6 @@ if (primaryInstance) app.whenReady().then(async () => {
   setTimeout(startUpdateService, 10_000).unref()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) mainWindow.show() })
 })
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 app.on('will-quit', () => { quitting = true; updates?.dispose(); appearanceService?.dispose(); stopWatching() })
 
 module.exports = {

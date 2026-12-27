@@ -55,6 +55,32 @@ function guardWorkspaceExit({ window, app, dialog, ipcMain, workspace, english }
       else window.close()
     } finally { saving = false }
   })
+
+  // A renderer's window.close() can destroy the BrowserWindow without its
+  // cancellable close event. At window-all-closed the main process still owns
+  // the last received edit, but there is no window to drain or return to.
+  return async function quitAfterLastWindow() {
+    if (!permitted && workspace.needsFlush) {
+      const deferQuit = event => event.preventDefault()
+      app.on('before-quit', deferQuit)
+      try {
+        while (!await workspace.finish()) {
+          const en = english()
+          const choice = await dialog.showMessageBox({
+            type: 'warning', title: 'GitGlass',
+            message: en ? 'The window closed before the latest workspace changes could be saved.'
+              : '窗口已关闭，最近的标签或草稿修改尚未保存。',
+            detail: en ? 'Retry saving or quit and keep only the last saved copy.'
+              : '可以重试保存。若放弃本次保存，将只保留上一次保存的副本。',
+            buttons: en ? ['Retry saving', 'Quit without saving'] : ['重试保存', '放弃本次保存并退出'],
+            defaultId: 0, cancelId: 0, noLink: true,
+          })
+          if (choice.response === 1) break
+        }
+      } finally { app.off('before-quit', deferQuit) }
+    }
+    app.quit()
+  }
 }
 
 module.exports = { guardWorkspaceExit }

@@ -290,6 +290,7 @@ async function exercise() {
   } else if (stage.startsWith('worktree-')) {
     await require('./worktree-flow.cjs')({ stage, directory, win, wait, js, ready, click, edit, view, shot })
   } else if (stage.startsWith('privacy-')) {
+    const previous = 'app quit\n退出前编辑'
     const newest = 'immediate exit\n中文末次编辑'
     const file = path.join(profile, 'workspace-session.json')
     const saved = () => JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -297,8 +298,17 @@ async function exercise() {
     if (stage === 'privacy-now') {
       await ready('#commit-message')
       assert.equal((await view()).mode, 'protected')
-      await edit(newest)
+      await edit(previous)
       // Deliberately no wait for IPC, a timer or a view read before app.quit().
+    } else if (stage === 'privacy-renderer-close') {
+      await ready('#commit-message')
+      assert.equal(await js(() => document.querySelector('#commit-message').value), previous)
+      await edit(newest)
+      // Renderer-initiated close can destroy the window without emitting
+      // BrowserWindow's cancellable close event on Windows.
+      console.log('[WORKSPACE-WINDOW] ' + stage)
+      await js(() => window.close())
+      return
     } else if (stage === 'privacy-replaced') {
       await ready('#commit-message')
       const snapshot = await view()
@@ -407,7 +417,8 @@ async function exercise() {
     assert.equal(await js(() => document.querySelector('#commit-message').value), firstMessage)
   }
   console.log('[WORKSPACE-WINDOW] ' + stage)
-  app.quit()
+  if (stage === 'privacy-tabs') win.close()
+  else app.quit()
 }
 
 app.whenReady().then(exercise).catch(async error => {
