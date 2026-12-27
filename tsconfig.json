@@ -14,6 +14,7 @@
   },
   "include": [
     "electron/**/*.cjs",
+    "electron/**/*.mjs",
     "src/cherry-pick-reason.js",
     "src/workbench-ledger.js",
     "src/workspace-model.js",

@@ -6,6 +6,7 @@ const { setTimeout: pause } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 const { CommandLedger } = require('../../electron/git-command-service.cjs')
 const profile = process.env.GITGLASS_MEASURE_PROFILE
+const rounds = Number(process.env.GITGLASS_ROUNDS ?? 5)
 assert.ok(profile)
 app.setPath('userData', profile)
 app.disableHardwareAcceleration()
@@ -54,19 +55,21 @@ async function benchmark() {
   }
   const memory = () => {
     const pid = win.webContents.getOSProcessId()
-    const sample = app.getAppMetrics().find(item => item.pid === pid).memory
-    return Math.round(sample.workingSetSize / 1024)
+    const metrics = app.getAppMetrics()
+    const workingSet = id => Math.round(metrics.find(item => item.pid === id).memory.workingSetSize / 1024)
+    return [workingSet(pid), workingSet(process.pid)]
   }
   await settle(0, 0)
   const startupMs = Math.round(performance.now() - started)
   const initialStatusCommands = reads
   const counts = await run(() => ({
+    viewport: [window.innerWidth, window.innerHeight, window.devicePixelRatio],
     tabs: document.querySelectorAll('.repository-tabs [role="tab"]').length,
     largeRows: [...document.querySelectorAll('.file-section .section-label b')].reduce((n, el) => n + Number(el.innerText), 0),
     mountedRows: document.querySelectorAll('.file-row').length,
     elements: document.querySelectorAll('*').length,
   }))
-  const rendererWorkingSetMiB = [memory()]
+  const samples = [memory()]
   const refreshMs = [], toSmallMs = [], toLargeMs = []
   async function sample(action, index, series) {
     const previous = refreshes
@@ -77,24 +80,26 @@ async function benchmark() {
     await pause(250)
   }
   const select = index => run(i => document.querySelectorAll('.repository-tabs [role="tab"]')[i].click(), index)
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < rounds; i++) {
     await sample(() => win.webContents.send('repo:changed', { reason: 'refs' }), 0, refreshMs)
     await sample(() => select(63), 63, toSmallMs)
     await sample(() => select(0), 0, toLargeMs)
-    rendererWorkingSetMiB.push(memory())
+    samples.push(memory())
   }
   const view = await run(() => window.gitglass.getWorkspace())
   assert.equal(view.tabs.length, 64)
   assert.ok(view.tabs.every((tab, i) => tab.commitMessage.startsWith('task ' + i + '\n')))
-  const median = series => [...series].sort((a, b) => a - b)[2]
+  const median = series => [...series].sort((a, b) => a - b)[Math.floor(series.length / 2)]
   return {
-    ...counts, startupMs, initialStatusCommands, rendererWorkingSetMiB,
+    ...counts, startupMs, initialStatusCommands, totalStatusCommands: reads,
+    rendererWorkingSetMiB: samples.map(([renderer]) => renderer),
+    mainWorkingSetMiB: samples.map(([, main]) => main),
     refreshMs, toSmallMs, toLargeMs, medianMs: [refreshMs, toSmallMs, toLargeMs].map(median),
   }
 }
 app.whenReady().then(benchmark).then(report => {
   console.log('[WORKSPACE-MEASURE] ' + JSON.stringify(report))
-  app.exit(0)
+  app.quit()
 }).catch(error => {
   console.error(error.stack)
   app.exit(1)
