@@ -51,9 +51,10 @@ function resolveGitDirectory(workingDirectory) {
   try {
     const stat = fs.statSync(candidate)
     if (stat.isDirectory()) return candidate
-    const match = /^gitdir:\\s*(.+)$/m.exec(fs.readFileSync(candidate, 'utf8'))
+    if (!stat.isFile() || stat.size > 16 * 1024 + 32) return null
+    const match = /^gitdir: ([^\r\n\0]+)(?:\r?\n)?$/.exec(fs.readFileSync(candidate, 'utf8'))
     if (!match) return null
-    return path.resolve(workingDirectory, match[1].trim())
+    return path.resolve(workingDirectory, match[1])
   } catch {
     // A bare repository keeps HEAD and objects directly in the folder.
     return fs.existsSync(path.join(workingDirectory, 'HEAD')) && fs.existsSync(path.join(workingDirectory, 'objects')) ? workingDirectory : null
@@ -892,7 +893,15 @@ class RepositoryService {
     }
   }
   commit(message) { return typeof message === 'string' && message.trim() && message.length <= 4096 ? this.run(['commit', '-m', message.trim()], 'Create commit', 'user') : Promise.resolve(this.invalid('Create commit', 'A commit message is required.')) }
-  branches() { return this.run(['branch', '--format=%(refname:short)%00%(HEAD)%00%(objectname:short)'], 'Read local branches').then((record) => ({ record, branches: record.ok ? parseBranches(record.stdout) : [] })) }
+  branches() {
+    // Ask for occupancy only. Full paths can contain newlines and belong to
+    // the on-demand, NUL-delimited worktree inventory.
+    // A same-name tag makes :short return "heads/topic". Strip only the
+    // refs/heads/ prefix so the menu and porcelain inventory agree.
+    const format = '%(refname:lstrip=2)%00%(HEAD)%00%(objectname:short)%00%(if)%(worktreepath)%(then)+%(end)'
+    return this.run(['branch', '--format=' + format], 'Read local branches')
+      .then(record => ({ record, branches: record.ok ? parseBranches(record.stdout) : [] }))
+  }
   commits() {
     // Graph layout needs children before their parents even when commit dates
     // are skewed; `--topo-order` guarantees that, unlike plain date ordering.
