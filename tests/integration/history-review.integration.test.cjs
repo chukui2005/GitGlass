@@ -22,6 +22,32 @@ async function setup() {
 }
 
 describe('real history and review integration', () => {
+  it('keeps history, tracking checks and single-file diffs literal for bracketed paths', async () => {
+    const { commands, repository } = await setup()
+    const selected = 'note[1].txt'
+    const sibling = 'note1.txt'
+    const run = async argv => {
+      const result = await commands.run({ argv, intent: 'Fixture', source: 'background', cwd })
+      expect(result.ok).toBe(true)
+    }
+    fs.writeFileSync(path.join(cwd, selected), 'selected text\n')
+    fs.writeFileSync(path.join(cwd, sibling), 'other text\n')
+    await run(['add', '--', '.'])
+    await run(['commit', '-m', 'both files'])
+    fs.appendFileSync(path.join(cwd, sibling), 'sibling edit\n')
+    await run(['commit', '-am', 'sibling only'])
+    const [later, original] = (await repository.commits()).commits
+    const history = await repository.fileHistory(selected)
+    expect(history.ok).toBe(true)
+    expect(history.entries.map(entry => entry.hash)).toEqual([original.hash])
+    const first = await repository.fileCommitDiff(original.hash, selected)
+    expect(first.diff).toContain('+selected text')
+    expect(first.diff).not.toContain('other text')
+    expect(await repository.fileCommitDiff(later.hash, selected)).toMatchObject({ ok: true, diff: '' })
+    // This literal name is absent but the unescaped pattern would match note1.txt.
+    expect(await repository.fileHistory('note[12].txt')).toMatchObject({ ok: false, entries: [] })
+  })
+
   it('reads commits, commit details, comparisons, and followed file history as background records', async () => {
     const { commands, repository } = await setup()
     const history = await repository.commits()

@@ -2,6 +2,8 @@
 
 本规范适用于所有参与 GitGlass 的人和 AI 代理。目标很简单：**每一笔上传都可审查、可回退、可复现，绝不把无关文件或未验收功能带进远程仓库。**
 
+开始前可从[文档导航](docs/README.md)按功能查找现行规范、实现入口和测试。涉及行为变更时，参阅 [OpenSpec 工作流](docs/README.md#openspec)。
+
 ## 分支规则
 
 - `main` 是稳定分支；只允许通过已验收的提交进入。
@@ -91,7 +93,7 @@ git diff --cached --check
 git diff --cached
 ```
 
-四个质量门槛的命令、配置与当前阈值见 [docs/conventions.md](docs/conventions.md#5-提交前必须通过-lint--typecheck--coverage)。
+静态检查和覆盖率的三项门槛见[工程规范](docs/conventions.md#5-提交前必须通过-lint--typecheck--coverage)。
 
 提交后、推送前再确认：
 
@@ -105,22 +107,11 @@ git push -u origin <当前分支>
 
 ## 发版协作
 
-- 普通 PR 合并到 `main` **不会**发布任何东西；发版是维护者的显式动作。
-- 版本号由维护者手写，且 `main` 只接受 PR：在 `chore/release-<版本>` 分支上执行 `npm run release -- 0.6.2 --no-tag`（Beta 用 `--beta`），脚本会更新 `package.json`/`package-lock.json`、写入 `CHANGELOG.md` 段落并提交 `chore(release): 0.6.2`。
-- 合并该 PR（Rebase and merge）后，把 tag 打在 `origin/main` 上：`git fetch origin main && git tag -a v0.6.2 -m "GitGlass v0.6.2" origin/main && git push origin v0.6.2`。CI 会在该 `v*` tag 上构建 Windows 安装包并创建 GitHub Release。
-- 本地仍可用以下命令验证 Windows 安装包；它保留 `--publish never`，不会上传任何内容：
+合并普通 PR 不会触发发版。维护者通过发布 PR 更新版本，合并后推送版本标签。请按[发布流程](docs/releasing.md#end-to-end-flow)操作。
 
-  ```powershell
-  npm ci
-  npm run dist:win
-  npm run verify:release
-  ```
-
-  预期在忽略的 `release/` 目录得到 EXE、ZIP 和 `SHA256SUMS.txt`。
-
-- Electron 使用延迟下载。`npm test` 和 `npm run pack:win` 的前置脚本会先执行 `install-electron`；仅执行 `npm ci` 不保证 Electron 二进制已经下载。
-
-- 发版完整流程、所需管理员配置及故障排查见 [docs/releasing.md](docs/releasing.md)。
+- 选择稳定版或 Beta 版本号时，查看[版本规则](docs/releasing.md#version-policy)。
+- 本地验证安装包和更新元数据时，查看 [Windows 打包检查](docs/releasing.md#local-windows-package-check)。
+- 排查 CI 权限、标签或产物问题时，查看[仓库设置](docs/ci-cd.md)和[发布故障排查](docs/releasing.md#troubleshooting)。
 
 ## AI 代理额外规则
 
@@ -134,7 +125,7 @@ git push -u origin <当前分支>
 ```text
 需求确认 → 新建分支 → 实现 → npm test / npm run build
 → 审查 git diff --cached → 小而清晰的提交 → 客户验收
-→ 合并或推送 main
+→ 通过 PR 合并到 main
 ```
 
 如果规则与项目负责人的当次明确指令冲突，以当次明确指令为准。

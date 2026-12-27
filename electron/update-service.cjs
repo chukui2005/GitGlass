@@ -1,5 +1,6 @@
 const { EventEmitter } = require('node:events')
 const semver = require('semver')
+const { GIT_BUSY } = require('./operation-gate.cjs')
 
 const HOURLY = 60 * 60 * 1000
 const SHA512 = /^[A-Za-z0-9+/]{86}==$/
@@ -214,18 +215,24 @@ class UpdateService extends EventEmitter {
     }
     let release
     let verified = false
+    let saved = false
     try {
       release = this.gate.acquire()
       this.change({ phase: 'installing', error: '' })
       // Validate again after the user has left the package on disk for a while.
       await this.updater.restore(this.pending)
       verified = true
-      this.saveSession(session)
+      await this.saveSession(session)
+      saved = true
       await this.updater.installPreparedUpdate()
       return { ok: true }
     } catch (error) {
       if (release) {
-        try { this.clearSession() } catch { /* Preserve the original error. */ }
+        // Revalidation and preparation may have failed with an older,
+        // undelivered draft still on disk. Never clear it as a side effect.
+        if (saved) {
+          try { await this.clearSession() } catch { /* Preserve the original error. */ }
+        }
         if (!verified) {
           this.pending = null
           this.availableInfo = null
@@ -251,6 +258,7 @@ class UpdateService extends EventEmitter {
 function updateError(error) {
   const message = String(error?.message || '')
   const code = String(error?.code || '')
+  if (message === GIT_BUSY) return GIT_BUSY
   if (/^[\u4e00-\u9fff]/.test(message)) return message.slice(0, 200)
   if (code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND') return '发布的版本缺少更新清单，请等待发布者补齐更新文件后重试。'
   if (code === 'ERR_UPDATER_NO_PUBLISHED_VERSIONS' || code === 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND') return '更新服务尚未提供可用版本，请稍后再检查。'

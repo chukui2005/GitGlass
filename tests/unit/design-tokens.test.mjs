@@ -13,7 +13,7 @@ const renderer = fs.readFileSync(path.join(root, 'src', 'main.jsx'), 'utf8')
 const updates = fs.readFileSync(path.join(root, 'src', 'app-updates.jsx'), 'utf8')
 
 // 读文件 + 正则的轻量断言：不启动 Electron，也不锁定规则的书写方式，只校验设计 token 与按钮体系存在。
-// 基线见 docs/ui-redesign-handoff.md（0.7 工作台改版）。
+// 基线见 docs/archive/ui-redesign-handoff.md（0.7 工作台改版）。
 describe('Design tokens: 0.7 工作台基线', () => {
   it('carries the handoff palette for canvas, panels and text', () => {
     expect(declarations(styles, ':root')).toMatchObject({

@@ -5,6 +5,24 @@ import { getActiveLanguage, t } from './i18n.js'
 // UI reuses the internal intent text (it is already human-readable) and only
 // translates the fallback labels.
 const intentText = {
+  'List worktrees': '读取工作树清单',
+  'Verify worktree location': '核实工作树位置',
+  'Read worktree branches': '读取工作树分支',
+  'Check worktree branch name': '检查工作树分支名',
+  'Verify worktree branch': '核实工作树分支',
+  'Verify worktree start': '核实工作树起点',
+  'Create worktree and branch': '新建分支和工作树',
+  'Check out branch in worktree': '在新工作树中检出分支',
+  'Verify worktree HEAD': '核实工作树 HEAD',
+  'Verify worktree commit': '核实工作树提交',
+  'Check worktree index': '检查工作树索引',
+  'Check worktree attributes': '检查工作树文件属性',
+  'Verify worktree file contents': '核实工作树文件内容',
+  'Check worktree for local data': '检查工作树本地改动',
+  'Manage worktrees': '管理工作树',
+  'Lock worktree': '锁定工作树',
+  'Unlock worktree': '解锁工作树',
+  'Remove worktree': '移除工作树',
   'Resolve repository root': '定位仓库根目录',
   'Read created commit hash': '读取新提交哈希',
   'Read current branch': '读取当前分支',
@@ -254,11 +272,21 @@ export function reuseUnchangedRecords(previous, next) {
 }
 
 
+// Retain grouping only for records still in the bounded main-process ledger.
+// A separate, ever-growing id map would outlive evicted records.
+export function refreshedRecords(previous, next, cycle) {
+  const cycles = new Map(previous.map(record => [record.id, record.refreshCycleId]))
+  return reuseUnchangedRecords(previous, next.map(record => {
+    const id = cycles.get(record.id) || (record.source === 'background' && cycle)
+    return id ? { ...record, refreshCycleId: id } : record
+  }))
+}
+
 // 只输出固定词表与数值。命令参数、意图、仓库路径、输出和异常文本均可能含私人数据。
 const shareableVerbs = new Set([
   'add', 'apply', 'branch', 'checkout', 'cherry-pick', 'clone', 'commit', 'diff',
   'fetch', 'log', 'merge', 'pull', 'push', 'rebase', 'remote', 'restore', 'revert',
-  'show', 'stash', 'status', 'switch', 'reset', 'rev-parse', 'reflog',
+  'show', 'stash', 'status', 'switch', 'reset', 'rev-parse', 'reflog', 'worktree',
 ])
 
 export function redactedLedgerSummary(record) {

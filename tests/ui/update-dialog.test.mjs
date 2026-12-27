@@ -6,7 +6,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderApp } from '../support/render-app.mjs'
-import { commitFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
+import { commitFixture, repositoryState, REPOSITORY_PATH, OTHER_REPOSITORY_PATH } from '../support/gitglass-fixtures.mjs'
 
 function updateState(overrides = {}) {
   return {
@@ -32,12 +32,59 @@ async function renderUpdates(overrides = {}) {
   const user = userEvent.setup()
   // 等首屏 effect 落地（更新状态与仓库状态都是异步读回来的）。
   await waitFor(() => {
-    expect(screen.getByRole('button', { name: '检查更新' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^(检查更新|更新已就绪)$/ })).toBeInTheDocument()
   })
   return { ...view, user, stub: view.gitglass }
 }
 
 describe('update dialog (rendered)', () => {
+  it.each(['off', 'tabs', 'protected'])('explains active draft storage and warns about unsaved other tabs in %s mode', async mode => {
+    const { user, stub } = await renderUpdates({
+      getUpdateState: async () => updateState({ phase: 'ready' }),
+      getWorkspace: async () => ({
+        activePath: REPOSITORY_PATH, generation: 1, mode, enabled: mode !== 'off',
+        tabs: [REPOSITORY_PATH, OTHER_REPOSITORY_PATH].map(path => ({ path, commitMessage: 'local ' + path })),
+      }),
+    })
+    await user.click(await screen.findByRole('button', { name: '更新已就绪' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/当前草稿会由 Windows 账户保护/)).toBeVisible()
+    expect(Boolean(dialog.queryByText(/其他标签的草稿可能/))).toBe(mode !== 'protected')
+    expect(dialog.queryByText(/local /)).toBeNull()
+    expect(stub.installUpdate).not.toHaveBeenCalled()
+  })
+
+  it('blocks a replacement install, keeps a damaged record on cancellation or failure and only then accepts clearing', async () => {
+    const clearUpdateRecovery = vi.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValue({ ok: true })
+    const { user, stub } = await renderUpdates({
+      clearUpdateRecovery,
+      getUpdateState: async () => updateState({ phase: 'ready' }),
+      getWorkspace: async () => ({
+        activePath: REPOSITORY_PATH, generation: 1, tabs: [{ path: REPOSITORY_PATH, commitMessage: 'my edit' }],
+        updateProblem: { message: '未读取更新前的草稿', canClear: true },
+      }),
+    })
+    await user.click(await screen.findByRole('button', { name: '更新已就绪' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const install = dialog.getByRole('button', { name: '重启并更新' })
+    expect(install).toBeDisabled()
+    await user.click(dialog.getByText('清除更新恢复记录…'))
+    await user.click(dialog.getByText('取消'))
+    expect(clearUpdateRecovery).not.toHaveBeenCalled()
+    for (const attempt of [1, 2]) {
+      await user.click(dialog.getByText('清除更新恢复记录…'))
+      await user.click(dialog.getByText('确认删除更新草稿'))
+      if (attempt === 1) {
+        expect(await dialog.findByText(/无法清除更新记录/)).toBeVisible()
+        expect(install).toBeDisabled()
+      }
+    }
+    await waitFor(() => expect(install).toBeEnabled())
+    expect(clearUpdateRecovery).toHaveBeenCalledTimes(2)
+    expect(stub.installUpdate).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('提交说明')).toHaveValue('my edit')
+  })
+
   it('describes the current version, channel and idle status', async () => {
     const { user, stub } = await renderUpdates()
 

@@ -1632,10 +1632,22 @@ describe('interactive rebase editor-time file protection (real Git)', () => {
     ]
     const prepared = await rebase.prepareRebase({ base, order })
     expect(prepared.ok, prepared.reason).toBe(true)
-    // 命令长度固定：不随路径数量增长（旧实现会生成约 5 万字符）。
+    // 只允许固定的四个临时文件、Git todo 路径、两个提交和分支。
+    // TMP 路径在命令中出现五次，用户目录较深时整条命令本身就会超过 600 字符。
     const preview = rebase.repository.previews.get(prepared.plan.operationId)
     expect(preview, '预览记录应存在').toBeTruthy()
-    expect(preview.env.GIT_SEQUENCE_EDITOR.length).toBeLessThan(600)
+    const editor = preview.env.GIT_SEQUENCE_EDITOR
+    const guard = preview.guard
+    const expected = [
+      guard.script, guard.manifest, guard.todo, path.join(work, '.git', 'rebase-merge', 'git-rebase-todo'),
+      guard.refusal, second, 'main', base,
+    ]
+    const escapeQuote = value => value.replaceAll("'", "'\\''")
+    expect(editor).toBe("sh '" + expected.map(escapeQuote).join("' '") + "' #")
+    // 保留命令自身的长度上限，剔除测试机的临时目录前缀。旧实现内联了约 5 万字符。
+    const portable = editor.replaceAll(escapeQuote(os.tmpdir()), '<TEMP>')
+    expect(portable.length).toBeLessThan(600)
+    expect(editor).not.toContain('deeply-nested-directory-name')
     const executed = await rebase.executeRebase({ base, order }, prepared.plan.operationId)
     expect(executed.ok, executed.reason).toBe(true)
     expect(executed.outcome).toBe('rebased')

@@ -1,5 +1,7 @@
 # 工作台改版交付与验收记录
 
+> 历史记录。现行规范见[文档导航](../README.md)，本文保留当时的方案和验收背景。
+
 对应交接稿：[ui-redesign-handoff.md](ui-redesign-handoff.md)（设计基线 GitGlass 0.6.7 / `48bc4ec`）。
 本文记录这一轮实现的范围、验收证据与复现方式，便于评审时对照。
 
@@ -9,16 +11,16 @@ P0（首屏动线：选文件 → 看差异 → 暂存 → 提交）与 P1（账
 
 | 位置 | 改动 |
 | --- | --- |
-| [应用工作区布局](../src/main.jsx) | 顶栏拆成三组（品牌 / 视图切换 / 动作），中央单文件标题，右栏固定「当前文件 + 创建提交」两段，账本摘要改取最新用户操作 |
-| [工作台组件](../src/workbench-ui.jsx) | `FileRow` 主标签改成 basename + 冲突目录尾段、状态符号固定在行尾；`BatchStageToolbar` 压到两行；`FileInspector` / `CommitInspector` 重做成右栏两段；`PathBreadcrumb`、`DiffContent` 标题去重 |
-| [文件展示名](../src/file-labels.js) | 新增纯函数：`basename` / `pathSegments` / `labelFiles`（同名文件补最短可区分父目录尾段）/ `stageSelectionKey(area, path)` |
-| [Diff 展示](../src/diff-presentation.js) | `presentDiff(diff, { dropFileHeaderFor })`：工作区单文件且标题与 patch 文件头指向同一路径时才去掉重复头；重命名与多文件结果保留 |
-| [账本展示规则](../src/workbench-ledger.js) | 新增 `ledgerGlanceRecord(records, filter)`：优先范围内最近一条用户操作，没有用户操作才回退最近的系统读取 |
-| [样式](../src/styles.css) | 0.7 语义变量（画布 / 左栏 / 分隔 / 文字 / 选中 / 增删行）、48px 应用栏、36px 折叠账本、56px Diff 标题条、28px 文件行、右栏两段细线、统一滚动条 |
+| [应用工作区布局](../../src/main.jsx) | 顶栏拆成三组（品牌 / 视图切换 / 动作），中央单文件标题，右栏固定「当前文件 + 创建提交」两段，账本摘要改取最新用户操作 |
+| [工作台组件](../../src/workbench-ui.jsx) | `FileRow` 主标签改成 basename + 冲突目录尾段、状态符号固定在行尾；`BatchStageToolbar` 压到两行；`FileInspector` / `CommitInspector` 重做成右栏两段；`PathBreadcrumb`、`DiffContent` 标题去重 |
+| [文件展示名](../../src/file-labels.js) | 新增纯函数：`basename` / `pathSegments` / `labelFiles`（同名文件补最短可区分父目录尾段）/ `stageSelectionKey(area, path)` |
+| [Diff 展示](../../src/diff-presentation.js) | `presentDiff(diff, { dropFileHeaderFor })`：工作区单文件且标题与 patch 文件头指向同一路径时才去掉重复头；重命名与多文件结果保留 |
+| [账本展示规则](../../src/workbench-ledger.js) | 新增 `ledgerGlanceRecord(records, filter)`：优先范围内最近一条用户操作，没有用户操作才回退最近的系统读取 |
+| [样式](../../src/styles.css) | 0.7 语义变量（画布 / 左栏 / 分隔 / 文字 / 选中 / 增删行）、48px 应用栏、36px 折叠账本、56px Diff 标题条、28px 文件行、右栏两段细线、统一滚动条 |
 
 沿用未改动的部分：Git 命令与 IPC 接口、`计划 → 执行` 的安全校验、命令记录格式、
-[面板尺寸模型](../src/panel-resize.js)（左 224 / 190–420、右 296 / 240–420、中央 ≥440，拖动 / 键盘 /
-双击复位 / 持久化）、[历史审查](../src/use-history-review.js) 的查询与比较流程。
+[面板尺寸模型](../../src/panel-resize.js)（左 224 / 190–420、右 296 / 240–420、中央 ≥440，拖动 / 键盘 /
+双击复位 / 持久化）、[历史审查](../../src/use-history-review.js) 的查询与比较流程。
 
 ## 设计变量落地
 
@@ -44,11 +46,11 @@ P0（首屏动线：选文件 → 看差异 → 暂存 → 提交）与 P1（账
 
 | 尺寸 | 截图 |
 | --- | --- |
-| 1440 × 900 | ![1440](assets/ui-redesign/workbench-0.7-1440.png) |
-| 1366 × 768 | ![1366](assets/ui-redesign/workbench-0.7-1366.png) |
-| 1024 × 680 | ![1024](assets/ui-redesign/workbench-0.7-1024.png) |
-| 1440 × 900「丢弃改动」计划态 | ![plan](assets/ui-redesign/workbench-0.7-1440-plan.png) |
-| 1440 命令账本展开态 | ![ledger](assets/ui-redesign/workbench-0.7-1440-ledger.png) |
+| 1440 × 900 | ![1440](../assets/ui-redesign/workbench-0.7-1440.png) |
+| 1366 × 768 | ![1366](../assets/ui-redesign/workbench-0.7-1366.png) |
+| 1024 × 680 | ![1024](../assets/ui-redesign/workbench-0.7-1024.png) |
+| 1440 × 900「丢弃改动」计划态 | ![plan](../assets/ui-redesign/workbench-0.7-1440-plan.png) |
+| 1440 命令账本展开态 | ![ledger](../assets/ui-redesign/workbench-0.7-1440-ledger.png) |
 
 ## 验收反馈修复（2026-11-24）
 
@@ -57,9 +59,9 @@ P0（首屏动线：选文件 → 看差异 → 暂存 → 提交）与 P1（账
 | 问题 | 改动 | 回归用例 |
 | --- | --- | --- |
 | 账本折叠摘要被展开面板的筛选状态带偏：切到「系统读取」再收起，暂存一个文件后底部仍显示系统读取 | `ledgerGlanceRecord(records)` 只看记录本身，不再接收筛选：有用户操作就显示最近一条，没有才回退最近的系统读取；普通操作不改变账本展开状态 | `tests/ui/workbench-structure.test.mjs`「keeps the collapsed summary on the newest user action across filter switches and background refreshes」（系统读取 → 收起 → 暂存 → refs 刷新 → 摘要仍指向暂存）；`tests/unit/workbench-ledger.test.mjs` |
-| 含空格路径的暂存预览写成 `git add -- guide for project.md`，账本实际是 `git add -- "guide for project.md"` | 新增 [命令显示模块](../electron/command-display.mjs)，主进程账本与渲染层预览共用一份 `displayGitCommand(argv)`；预览按 argv 构造 | `tests/unit/command-display.test.mjs`；`tests/ui/file-paths.test.mjs`（预览与账本逐字相同）；`tests/integration/git-path-quoting.integration.test.cjs`（真实 Git：只命中选中的文件）；真窗口探针 `stageCheck`（预览命令 === 账本 `displayCommand`） |
-| `配置.md` 的 patch 头是八进制转义，界面多出一行乱码文件头；`a/` `b/` 前缀被剥了两次 | [Diff 展示](../src/diff-presentation.js) 解析 Git 的 C 风格引号路径（八进制转 UTF-8），协议前缀只剥一层，去重按解析后的完整仓库相对路径比较；占位空白（含 Git 给含空格路径补的制表符）按协议处理 | `tests/unit/diff-presentation.test.mjs`（引号解码、只剥一次、真实 `a/` 目录、空格路径）；`tests/integration/git-path-quoting.integration.test.cjs`（真实 Git 输出） |
-| `new note.md` 与 `new  note.md` 在左栏被折叠成同一个名字 | [文件展示名](../src/file-labels.js) 不再压平空白：显示名、目录尾段、`title` 与 `aria-label` 都保留原始空白；暂存键仍是原始 `area + path` | `tests/ui/file-paths.test.mjs`（两行分别是两个路径、分别暂存命中各自路径）；`tests/unit/file-labels.test.mjs` |
+| 含空格路径的暂存预览写成 `git add -- guide for project.md`，账本实际是 `git add -- "guide for project.md"` | 新增 [命令显示模块](../../electron/command-display.mjs)，主进程账本与渲染层预览共用一份 `displayGitCommand(argv)`；预览按 argv 构造 | `tests/unit/command-display.test.mjs`；`tests/ui/file-paths.test.mjs`（预览与账本逐字相同）；`tests/integration/git-path-quoting.integration.test.cjs`（真实 Git：只命中选中的文件）；真窗口探针 `stageCheck`（预览命令 === 账本 `displayCommand`） |
+| `配置.md` 的 patch 头是八进制转义，界面多出一行乱码文件头；`a/` `b/` 前缀被剥了两次 | [Diff 展示](../../src/diff-presentation.js) 解析 Git 的 C 风格引号路径（八进制转 UTF-8），协议前缀只剥一层，去重按解析后的完整仓库相对路径比较；占位空白（含 Git 给含空格路径补的制表符）按协议处理 | `tests/unit/diff-presentation.test.mjs`（引号解码、只剥一次、真实 `a/` 目录、空格路径）；`tests/integration/git-path-quoting.integration.test.cjs`（真实 Git 输出） |
+| `new note.md` 与 `new  note.md` 在左栏被折叠成同一个名字 | [文件展示名](../../src/file-labels.js) 不再压平空白：显示名、目录尾段、`title` 与 `aria-label` 都保留原始空白；暂存键仍是原始 `area + path` | `tests/ui/file-paths.test.mjs`（两行分别是两个路径、分别暂存命中各自路径）；`tests/unit/file-labels.test.mjs` |
 | 新窗口探针用固定延时等布局、焦点和 Diff | 全部改成轮询目标状态：布局（innerWidth/innerHeight/标题 56px）、焦点回到文档、Diff 内容与选中行对应当前文件；计划取消时比较文件内容 + 暂存区 + 工作区三份快照 | `tests/ui/workbench-window.test.cjs`（`diffShowsSelectedFile`、`diffSelectedRows`、`plan.statusUnchanged`、`stageCheck`） |
 
 ## 验收结果

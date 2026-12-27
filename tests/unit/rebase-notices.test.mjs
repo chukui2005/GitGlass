@@ -4,6 +4,7 @@ import {
   operationInProgressNotice,
   rebaseNotice,
 } from '../../src/user-notices.js'
+import '../support/english-catalog.mjs'
 import { setActiveLanguage, translate } from '../../src/i18n.js'
 import rebaseService from '../../electron/interactive-rebase-service.cjs'
 

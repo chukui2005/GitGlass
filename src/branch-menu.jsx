@@ -39,7 +39,7 @@ export function BranchMenu({ branch, children, onAction }) {
       <div className="branch-popover" onClick={event => {
         if (!event.target.closest("button:enabled")) return;
         menu.current.open = false;
-        onAction();
+        if (!event.target.closest("[data-worktrees]")) onAction();
       }}>
         {children}
       </div>

@@ -7,7 +7,9 @@ const opener = fs.readFileSync(path.join(__dirname, '..', '..', 'electron', 'rep
 
 describe('Electron launch configuration', () => {
   it('removes the default application menu on Windows only', () => {
-    expect(main).toContain("const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, shell } = require('electron')")
+    // Unrelated Electron imports can change without affecting the native menu.
+    expect(main).toMatch(/const\s*\{[^}]*\bMenu\b[^}]*\}\s*=\s*require\(['"]electron['"]\)/)
+    expect(main.match(/\bMenu\.setApplicationMenu\(/g)).toHaveLength(1)
     expect(main).toContain("if (process.platform === 'win32') Menu.setApplicationMenu(null)")
   })
 

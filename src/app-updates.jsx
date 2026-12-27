@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DownloadSimple, X } from '@phosphor-icons/react';
 import { t } from './i18n.js';
 
-export function useAppUpdates() {
+export function useAppUpdates(api) {
   const [state, setState] = useState({ phase: 'loading', supported: false, automatic: true });
   const [open, setOpen] = useState(false);
   const [requestingInstall, setRequestingInstall] = useState(false);
@@ -21,7 +21,7 @@ export function useAppUpdates() {
     return () => { disposed = true; unsubscribe(); };
   }, []);
   const invoke = async (action, ...args) => {
-    try { return await window.gitglass[action](...args); }
+    try { return await api[action](...args); }
     catch {
       setState((previous) => ({ ...previous, error: '更新请求失败，请稍后重试。' }));
       return { ok: false };
@@ -53,7 +53,28 @@ function notesText(notes) {
   return /<[^>]+>/.test(notes) ? new DOMParser().parseFromString(notes, 'text/html').body.textContent : notes;
 }
 
-export function UpdateDialog({ updates, blockedReason, onInstall }) {
+function UpdateRecoveryWarning({ problem, clearRecovery }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const clear = async () => {
+    setBusy(true);
+    setFailed(!await clearRecovery());
+    setBusy(false);
+    setConfirm(false);
+  };
+  return <div className="update-recovery">
+    <p role="alert" className="update-warning">{t(problem.message)}</p>
+    {problem.canClear && (confirm ? <>
+      <p>{t('此操作会永久删除更新前单独保存的草稿，保留当前窗口和普通会话。')}</p>
+      <button type="button" disabled={busy} className="secondary-action" onClick={() => setConfirm(false)}>{t('取消')}</button>
+      <button type="button" disabled={busy} className="secondary-action" onClick={clear}>{t('确认删除更新草稿')}</button>
+    </> : <button type="button" className="secondary-action" onClick={() => setConfirm(true)}>{t('清除更新恢复记录…')}</button>)}
+    {failed && <p role="alert" className="update-error">{t('无法清除更新记录，请检查文件权限后重试。')}</p>}
+  </div>;
+}
+
+export function UpdateDialog({ updates, blockedReason, draftWarning, hasDraft, problem, clearRecovery, onInstall }) {
   const ref = useRef(null);
   const { state, installing } = updates;
   useEffect(() => {
@@ -87,13 +108,16 @@ export function UpdateDialog({ updates, blockedReason, onInstall }) {
       {state.notes && <details className="update-notes" open><summary>{t('更新说明')}</summary><pre>{notesText(state.notes)}</pre></details>}
       {state.error && <p className="update-error" role="alert">{t(state.error)}</p>}
       {blockedReason && state.phase === 'ready' && <p className="update-warning">{t(blockedReason)}</p>}
+      {problem && <UpdateRecoveryWarning problem={problem} clearRecovery={clearRecovery} />}
+      {hasDraft && state.phase === 'ready' && <p>{t('确认更新后，当前草稿会由 Windows 账户保护并临时保存在本机。原仓库恢复后将清除这份副本。')}</p>}
+      {draftWarning && state.phase === 'ready' && <p className="update-warning">{t('其他标签的草稿可能在重启后丢失。请先备份，或打开对应标签并启用受保护的草稿恢复。')}</p>}
       {state.supported && <label className="update-preference"><input type="checkbox" checked={state.automatic} disabled={installing} onChange={(event) => updates.invoke('setAutomaticUpdates', event.target.checked)} /><span>{t('自动检查并在后台下载更新')}<small>{t('下载完成后提醒；仅在你点击时重启安装。')}</small></span></label>}
     </div>
     <div className="update-footer">
       <button type="button" className="secondary-action" disabled={installing} onClick={close}>{state.phase === 'ready' ? t('稍后') : t('关闭')}</button>
       {state.supported && <button type="button" className="secondary-action" disabled={working} onClick={() => updates.invoke('checkForUpdates')}>{t('检查更新')}</button>}
       {state.supported && ['available', 'error'].includes(state.phase) && state.latestVersion && <button type="button" className="primary-action" disabled={working} onClick={() => updates.invoke('downloadUpdate')}>{t('下载更新')}</button>}
-      {(state.phase === 'ready' || installing) && <button type="button" className="primary-action" disabled={installing || Boolean(blockedReason)} onClick={onInstall}>{installing ? t('正在准备') : t('重启并更新')}</button>}
+      {(state.phase === 'ready' || installing) && <button type="button" className="primary-action" disabled={installing || Boolean(blockedReason || problem)} onClick={onInstall}>{installing ? t('正在准备') : t('重启并更新')}</button>}
     </div>
   </dialog>;
 }

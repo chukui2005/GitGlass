@@ -1,3 +1,4 @@
+import '../support/english-catalog.mjs'
 import { hasChinese, setActiveLanguage } from "../../src/i18n.js";
 import { revertReasonText } from "../../src/revert-reason.js";
 

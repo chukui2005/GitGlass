@@ -1,5 +1,7 @@
 # 改进路线（代码评审结论）
 
+> 历史记录。现行规范见[文档导航](../README.md)，本文保留当时的方案和验收背景。
+
 依据：`electron/`（1057 行）、`src/`（约 3300 行，其中 `main.jsx` 2693 行）、`tests/`（32 文件 / 168 用例）、发布链与 0.6.x 发版实践的一次完整通读。
 排序原则：先修"会挂死/会难看"的，再修"天天用得到"的，最后修"效率"。
 
@@ -155,7 +157,7 @@
 
 分割条参考 dbx `apps/desktop/src/composables/usePanelResize.ts`：`setPointerCapture` + 拖拽期间铺一层全屏 overlay（避免 hover 抖动）+ `requestAnimationFrame` 节流 + 最小宽度 240 + 宽度持久化 + `blur` 兜底收尾。视觉上 dbx 是**一条 1px 分隔线**，命中区藏在两侧留白里；GitGlass 现在是 8px 宽的灰条 + 蓝色发光，需要重做。
 
-### 包体积与性能（已测量，清单见 [size-and-performance.md](size-and-performance.md)）
+### 包体积与性能（已测量，清单见 [size-and-performance.md](../size-and-performance.md)）
 
 2026-11-18 完成了一次完整测量：**基线 → 现状** 为安装包 113.6 MB → **102.1 MB**、ZIP 151.2 MB → **135.4 MB**、解压后 384.5 MB → **310.9 MB**（−73.6 MB）。其中 309.1 MB（99.4%）是 Electron 运行时，我们的代码与资源只有 1.8 MB。启动（模拟安装版）到渲染层就绪 **724 ms**：Electron 自身引导 163 ms、更新服务 36 ms、建窗 108 ms、首屏 104 ms。
 
@@ -322,7 +324,7 @@ GitGlass 目前只有「启动 / 操作成功 / 手动 ⟳」三个刷新时机�
 
 ## P3 发布与版本
 
-1. 版本策略已改为手动：`npm run release -- <版本号>` 手写版本、写 CHANGELOG、打 tag，tag 触发构建；见 [releasing.md](releasing.md#version-policy)。
+1. 版本策略已改为手动：`npm run release -- <版本号>` 手写版本、写 CHANGELOG、打 tag，tag 触发构建；见 [releasing.md](../releasing.md#version-policy)。
 2. 清理孤儿 tag `v0.6.0-beta.1`（只有 tag、没有 Release 与产物）。
 3. Release 正文统一模板：下载项、`SHA256SUMS.txt` 校验步骤、Windows x64 / 未签名 / 需自备 Git 三条说明（对齐成熟项目做法）。
 4. 可选：增加 `sync-changelog` 类似流程，把 `CHANGELOG.md` 同步到 Release 正文，避免两套叙述。

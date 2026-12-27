@@ -1,15 +1,22 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, screen, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
-const { GitCommandService } = require('./git-command-service.cjs')
+const { RepositoryContext } = require('./repository-context.cjs')
+const { WorktreeService } = require('./worktree-service.cjs')
+const { keyOf } = require('./worktree-inventory.cjs')
+const { WorkspaceSession } = require('./workspace-session.cjs')
+const { DraftProtection } = require('./draft-protection.cjs')
+const { guardWorkspaceExit } = require('./workspace-exit.cjs')
+const { CommandLedger, GitCommandService } = require('./git-command-service.cjs')
 const { RepositoryService, isPath, resolveGitDirectory } = require('./repository-service.cjs')
 const { RepositoryWatcher } = require('./repository-watcher.cjs')
 const { OperationGate } = require('./operation-gate.cjs')
 const { UpdateStore } = require('./update-store.cjs')
+const { UpdateRecovery } = require('./update-recovery.cjs')
 const { UpdateService, pendingUpdateState } = require('./update-service.cjs')
 const { createWindowsUpdater } = require('./windows-updater.cjs')
 const { RecentRepositories, describeRecent } = require('./recent-repositories.cjs')
-const { openRepositoryPath, MAX_REPOSITORY_PATH } = require('./repository-opener.cjs')
+const { MAX_REPOSITORY_PATH } = require('./repository-opener.cjs')
 const { normalizeCloneRequest, prepareClone, executeClone } = require('./repository-cloner.cjs')
 // v0.6.11：Stash 与「合并 / 冲突」各自一个模块，主进程只做接线。
 const { StashService } = require('./stash-service.cjs')
@@ -47,6 +54,7 @@ const WATCH_SILENCE_MS = 1500
 // events still are, so reads silence only `index` instead of everything.
 const WATCH_INDEX_SILENCE_MS = 1000
 const REPOSITORY_WRITE_CHANNELS = new Set([
+  'worktree:execute',
   'git:operate',
   'hunk:apply',
   'hunk:apply-lines',
@@ -83,7 +91,8 @@ const REPOSITORY_WRITE_CHANNELS = new Set([
 ])
 
 let mainWindow
-let repoPath = null
+let workspace
+let context
 let recentRepositories = null
 let watcher = null
 // Whether fs.watch actually watches the open repository. It fails silently on
@@ -98,8 +107,6 @@ app.on('second-instance', () => {
   mainWindow.show()
   mainWindow.focus()
 })
-const commandService = new GitCommandService()
-const repository = new RepositoryService(commandService, () => repoPath)
 const operationGate = new OperationGate()
 // Update service state. Constructing it needs `require('electron-updater')` plus an
 // NsisUpdater instance (~35-48 ms measured), so it happens only after the window has
@@ -112,9 +119,9 @@ let updates
 let updatesReady = null
 let quitting = false
 let updateStore
+let updateRecovery
 let preferencesStore
 let appearanceService
-let editorService
 let languageService
 let diffReadingService
 const UPDATES_NOT_STARTED = '更新服务正在准备，请稍候。'
@@ -131,6 +138,7 @@ function stopWatching() {
 }
 
 function setWatcherStatus(active) {
+  if (!active) context?.invalidateInitialRead()
   if (watcherActive === active) return
   watcherActive = active
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('watcher:changed', { active })
@@ -141,31 +149,44 @@ function setWatcherStatus(active) {
 // never outlives the repository it points at.
 function startWatching(repositoryPath) {
   stopWatching()
-  if (!repositoryPath) return
+  if (!repositoryPath) return setWatcherStatus(false)
   const gitDirectory = resolveGitDirectory(repositoryPath)
-  if (!gitDirectory) return
+  if (!gitDirectory) return setWatcherStatus(false)
   watcher = new RepositoryWatcher({ onError: () => setWatcherStatus(false) })
   // watch() returns false when no directory could be watched at all (sync
   // failure); async handle deaths arrive through onError above.
   const started = watcher.watch(gitDirectory, ({ reason }) => {
+    context.invalidateInitialRead()
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('repo:changed', { reason })
   })
   setWatcherStatus(started)
 }
 
+const EXCLUSIVE_CHANNELS = new Set([
+  'worktree:open', 'worktree:choose-parent',
+  ...REPOSITORY_WRITE_CHANNELS, 'repo:choose', 'repo:open', 'workspace:close', 'workspace:restore', 'editor:open',
+])
+
 function handleRepository(channel, handler) {
-  ipcMain.handle(channel, (event, ...args) => {
+  ipcMain.handle(channel, (event, generation, ...args) => {
     assertMainFrame(event)
-    const silenceOwnIndexWrites = () => watcher?.notifyIgnored(WATCH_INDEX_SILENCE_MS, { reasons: ['index'] })
-    silenceOwnIndexWrites()
-    if (!REPOSITORY_WRITE_CHANNELS.has(channel)) return operationGate.run(() => handler(event, ...args)).finally(silenceOwnIndexWrites)
-    // Silent before and after: the command may take seconds (network) and the
-    // watcher must not report the files it writes as an external change.
-    watcher?.notifyIgnored(WATCH_SILENCE_MS)
-    return operationGate.run(() => handler(event, ...args)).finally(() => {
-      watcher?.notifyIgnored(WATCH_SILENCE_MS)
-      silenceOwnIndexWrites()
-    })
+    return operationGate.run(() => context.run(generation, EXCLUSIVE_CHANNELS.has(channel), async (scope) => {
+      // Retain this watcher. A late read from A must never silence events on B.
+      const currentWatcher = watcher
+      const writing = REPOSITORY_WRITE_CHANNELS.has(channel)
+      if (writing) context.invalidateInitialRead()
+      const silence = () => {
+        if (writing) currentWatcher?.notifyIgnored(WATCH_SILENCE_MS)
+        else currentWatcher?.notifyIgnored(WATCH_INDEX_SILENCE_MS, { reasons: ['index'] })
+      }
+      const tracksGit = !channel.startsWith('workspace:')
+      if (tracksGit) silence()
+      try {
+        return await handler(scope, ...args)
+      } finally {
+        if (tracksGit && currentWatcher === watcher) silence()
+      }
+    }))
   })
 }
 
@@ -211,14 +232,15 @@ handleUpdate('update:state', () => (updates ? updates.getState() : pendingUpdate
 handleUpdate('update:check', runUpdate((service) => service.check()))
 handleUpdate('update:download', runUpdate((service) => service.download()))
 handleUpdate('update:automatic', runUpdate((service, value) => service.setAutomatic(value)))
-handleUpdate('update:install', runUpdate((service, session) => service.install(session)))
-handleUpdate('update:resume', () => {
-  const resume = updateStore.value.resume
-  return resume && typeof resume.commitMessage === 'string'
-    ? { repoPath: resume.repoPath, commitMessage: resume.commitMessage.slice(0, 65536), historyMode: resume.historyMode === true }
-    : null
-})
-handleUpdate('update:resume-consumed', () => { updateStore.save({ resume: null }); return { ok: true } })
+// install() acquires the update gate itself. Pin the draft to the originating
+// workbench even if updatesReady resolved after a repository switch.
+handleUpdate('update:install', runUpdate((service, generation, session) =>
+  context.run(generation, false, () => service.install(session))))
+handleRepository('update:resume', () => updateRecovery.offer(context.generation))
+handleRepository('update:resume-consumed', (_scope, receipt) => ({
+  ok: updateRecovery.consume(context.generation, receipt),
+}))
+handleRepository('update:clear-recovery', () => ({ ok: updateRecovery.clearProblem() }))
 
 // Started only once the window has begun loading. `require('electron-updater')` plus the
 // NsisUpdater instance costs 35-48 ms, and that used to sit between app.whenReady() and
@@ -234,11 +256,8 @@ function startUpdateService() {
     supported,
     reason: supported ? '' : !app.isPackaged ? '开发模式不检查更新。请使用 Windows 安装版体验应用内更新。' : '此版本暂不支持原地更新，请安装 Windows x64 安装版以启用应用内更新。',
     gate: operationGate,
-    saveSession: (session) => {
-      if (!session || typeof session.commitMessage !== 'string' || session.commitMessage.length > 65536 || typeof session.historyMode !== 'boolean') throw new Error('无法保存当前草稿，更新未开始。')
-      updateStore.save({ resume: { repoPath, commitMessage: session.commitMessage, historyMode: session.historyMode } })
-    },
-    clearSession: () => updateStore.save({ resume: null }),
+    saveSession: (session) => updateRecovery.prepare(context.active.repository.cwd, session),
+    clearSession: () => updateRecovery.rollback(),
   })
   updates = service
   // Registered before start(): initialize() can emit a 'ready' state while restoring a
@@ -257,20 +276,62 @@ function startUpdateService() {
     })
 }
 
-async function openRepository(candidate) {
-  const result = await openRepositoryPath({
-    candidate,
-    commandService,
-    repository,
-    remember: (root) => recentRepositories?.remember(root),
-    setRepositoryPath: (root) => { repoPath = root },
-  })
-  // Every way of opening a repository (dialog, recent-repository switcher,
-  // renderer request) goes through here, so the watcher always follows the
-  // repository that is actually open. startWatching() closes the previous one.
-  if (result?.ok && result.path) startWatching(result.path)
-  return result
+const createEditor = (repository) => new EditorService({
+  store: preferencesStore,
+  repository,
+  openPath: (filePath) => shell.openPath(filePath),
+})
+
+const ledger = new CommandLedger()
+const draftProtection = new DraftProtection(safeStorage)
+function createServices(root) {
+  const commandService = new GitCommandService({ ledger, owner: root })
+  const repository = new RepositoryService(commandService, () => root)
+  const merge = new MergeService(repository)
+  return {
+    repository, commandService, merge,
+    worktrees: new WorktreeService(repository, candidate =>
+      [...workspace.tabs.keys()].some(tab => keyOf(tab) === keyOf(candidate))),
+    editorService: createEditor(repository),
+    stash: new StashService(repository, commandService),
+    cherryPick: new CherryPickService(repository, merge),
+    revert: new RevertService(repository, merge),
+    interactiveRebase: new InteractiveRebaseService(repository, merge),
+  }
 }
+
+function workspaceSnapshot(includeDrafts = false) {
+  return { ...workspace.snapshot(includeDrafts), generation: context.generation, updateProblem: updateRecovery.status }
+}
+
+handleUpdate('workspace:get', () => ({
+  ...workspaceSnapshot(true),
+  opened: watcherActive ? context.takeInitialRead() : null,
+}))
+handleRepository('workspace:view', (_scope, view) => workspace.update(view))
+handleRepository('workspace:restore', async (_scope, mode) => ({
+  ok: await workspace.setEnabled(mode), workspace: workspaceSnapshot(),
+}))
+
+async function openRepository(candidate, requireRoot = false, validateRoot = null) {
+  const result = await context.open(candidate, { requireRoot, validateRoot })
+  return result.ok ? { ...result, workspace: workspaceSnapshot() } : result
+}
+
+// Closing a tab never runs a mutating Git command. Validate a successor before
+// dropping the current tab so a missing directory cannot strand the user.
+handleRepository('workspace:close', async (_scope, root) => {
+  if (!workspace.tabs.has(root)) return { ok: false, message: '标签已关闭。' }
+  // A failed handoff must leave an unconsumed restart draft intact.
+  const beforeActivate = () => updateRecovery.acknowledge(root)
+  let result = { ok: true }
+  if (workspace.activePath === root) {
+    result = await context.closeActive([...workspace.tabs.keys()], beforeActivate)
+    if (!result.ok) return result
+  } else updateRecovery.acknowledge(root)
+  workspace.forget(root)
+  return { ...result, workspace: workspaceSnapshot() }
+})
 
 async function chooseRepository() {
   const choice = await dialog.showOpenDialog(mainWindow, { title: '打开本地 Git 仓库', properties: ['openDirectory'] })
@@ -279,7 +340,30 @@ async function chooseRepository() {
 }
 
 handleRepository('repo:choose', chooseRepository)
-handleRepository('repo:open', (_event, candidate) => openRepository(candidate))
+handleRepository('repo:open', (_scope, candidate) => openRepository(candidate, true))
+
+handleRepository('worktree:list', ({ worktrees }) => worktrees.list())
+handleRepository('worktree:open', async ({ worktrees }, root) => {
+  const result = await worktrees.resolveOpen(root)
+  if (!result.ok) return result
+  return openRepository(result.path, true, result.validateRoot)
+})
+handleRepository('worktree:choose-parent', async () => {
+  const english = languageService.snapshot().effectiveLanguage === 'en-US'
+  const choice = await dialog.showOpenDialog(mainWindow, {
+    title: english ? 'Choose a parent folder for the worktree' : '选择工作树的父目录',
+    buttonLabel: english ? 'Select folder' : '选择此文件夹',
+    properties: ['openDirectory'],
+  })
+  if (choice.canceled || !choice.filePaths[0]) return { canceled: true }
+  return { canceled: false, path: choice.filePaths[0] }
+})
+handleRepository('worktree:prepare', ({ worktrees }, input) => worktrees.prepare(input))
+handleRepository('worktree:execute', async ({ worktrees }, request) => {
+  const result = await worktrees.execute(request)
+  if (result.ok && result.removedPath) workspace.identities.delete(keyOf(result.removedPath))
+  return result
+})
 // 克隆在两种状态下都可用，所以它的三个入口不依赖当前仓库：目录选择器只回传用户
 // 选的父目录，计划和执行都由主进程校验后自己构造 argv、自己决定工作目录。
 handleRepository('repo:clone:choose-target', async () => {
@@ -291,12 +375,12 @@ handleRepository('repo:clone:choose-target', async () => {
   if (choice.canceled || !choice.filePaths[0]) return { canceled: true }
   return { canceled: false, path: choice.filePaths[0] }
 })
-handleRepository('repo:clone:prepare', (_event, input) => {
+handleRepository('repo:clone:prepare', ({ commandService }, input) => {
   const request = normalizeCloneRequest(input)
   if (!request.ok) return { ok: false, blocked: true, reason: request.reason, plan: null, target: null }
   return prepareClone({ source: request.source, parent: request.parent, name: request.name, commandService })
 })
-handleRepository('repo:clone:execute', async (_event, input) => {
+handleRepository('repo:clone:execute', async ({ commandService }, input) => {
   const request = normalizeCloneRequest(input, { allowOperationId: true })
   if (!request.ok) return { ok: false, blocked: true, reason: request.reason, plan: null, target: null, execution: null }
   const cloned = await executeClone({
@@ -324,90 +408,85 @@ handleUpdate('repo:recent:forget', (candidate) => {
   }
   return describeRecent(recentRepositories?.forget(candidate) ?? [])
 })
-handleRepository('repo:state', () => repository.state())
-handleRepository('repo:staged-overview', () => repository.stagedOverview())
+handleRepository('repo:state', ({ repository }) => repository.state())
+handleRepository('repo:staged-overview', ({ repository }) => repository.stagedOverview())
 // Cheap local read (no gate): the renderer polls this once on mount and then
 // follows the watcher:changed pushes to know whether automatic refresh lives.
 handleUpdate('watcher:state', () => ({ active: watcherActive }))
-handleRepository('repo:diff', (_event, file) => repository.diff(file))
-handleRepository('repo:ledger', () => commandService.history())
-handleRepository('repo:branches', () => repository.branches())
-handleRepository('repo:commits', () => repository.commits())
-handleRepository('history:query', (_event, filters) => repository.queryHistory(filters))
-handleRepository('history:refs', () => repository.refs())
-handleRepository('history:commit', (_event, sha) => repository.commitBySha(sha))
-handleRepository('history:detail', (_event, sha) => repository.commitDetail(sha))
-handleRepository('history:diff', (_event, sha) => repository.commitDiff(sha))
-handleRepository('history:compare', (_event, baseSha, targetSha) => repository.compareCommits(baseSha, targetSha))
-handleRepository('history:file', (_event, filePath) => repository.fileHistory(filePath))
-handleRepository('history:file-diff', (_event, sha, filePath) => repository.fileCommitDiff(sha, filePath))
-handleRepository('history:blame', (_event, sha, filePath) => repository.fileBlame(sha, filePath))
-handleRepository('branch:prepare', (_event, branch, create) => repository.prepareSwitch(branch, Boolean(create)))
-handleRepository('branch:execute', (_event, branch, create, operationId) => repository.executeSwitch(branch, Boolean(create), operationId))
-handleRepository('remote:overview', () => repository.remoteOverview())
-handleRepository('remote:branches', () => repository.remoteBranches())
+handleRepository('repo:diff', ({ repository }, file) => repository.diff(file))
+handleRepository('repo:ledger', ({ commandService }) => commandService.history())
+handleRepository('repo:branches', ({ repository }) => repository.branches())
+handleRepository('repo:commits', ({ repository }) => repository.commits())
+handleRepository('history:query', ({ repository }, filters) => repository.queryHistory(filters))
+handleRepository('history:refs', ({ repository }) => repository.refs())
+handleRepository('history:commit', ({ repository }, sha) => repository.commitBySha(sha))
+handleRepository('history:detail', ({ repository }, sha) => repository.commitDetail(sha))
+handleRepository('history:diff', ({ repository }, sha) => repository.commitDiff(sha))
+handleRepository('history:compare', ({ repository }, baseSha, targetSha) => repository.compareCommits(baseSha, targetSha))
+handleRepository('history:file', ({ repository }, filePath) => repository.fileHistory(filePath))
+handleRepository('history:file-diff', ({ repository }, sha, filePath) => repository.fileCommitDiff(sha, filePath))
+handleRepository('history:blame', ({ repository }, sha, filePath) => repository.fileBlame(sha, filePath))
+handleRepository('branch:prepare', ({ repository }, branch, create) => repository.prepareSwitch(branch, Boolean(create)))
+handleRepository('branch:execute', ({ repository }, branch, create, operationId) => repository.executeSwitch(branch, Boolean(create), operationId))
+handleRepository('remote:overview', ({ repository }) => repository.remoteSummary())
+handleRepository('remote:branches', ({ repository }) => repository.remoteBranches())
 // 远程配置、远程跟踪分支的检出/上游、首次推送：一条 prepare 一条 execute，
 // 每个 kind 只对应一条固定命令，argv 全部由主进程构造。
-handleRepository('remote:config:prepare', (_event, kind, request) => repository.prepareRemoteConfig(kind, request))
-handleRepository('remote:config:execute', (_event, kind, request, operationId) => repository.executeRemoteConfig(kind, request, operationId))
-handleRepository('remote:branch:prepare', (_event, kind, remoteBranch, localName) =>
+handleRepository('remote:config:prepare', ({ repository }, kind, request) => repository.prepareRemoteConfig(kind, request))
+handleRepository('remote:config:execute', ({ repository }, kind, request, operationId) => repository.executeRemoteConfig(kind, request, operationId))
+handleRepository('remote:branch:prepare', ({ repository }, kind, remoteBranch, localName) =>
   kind === 'set-upstream' ? repository.prepareSetUpstream(remoteBranch) : repository.prepareCheckoutRemote(remoteBranch, localName))
-handleRepository('remote:branch:execute', (_event, kind, remoteBranch, localName, operationId) =>
+handleRepository('remote:branch:execute', ({ repository }, kind, remoteBranch, localName, operationId) =>
   kind === 'set-upstream' ? repository.executeSetUpstream(remoteBranch, operationId) : repository.executeCheckoutRemote(remoteBranch, localName, operationId))
-handleRepository('remote:first-push:prepare', (_event, request) => repository.prepareFirstPush(request))
-handleRepository('remote:first-push:execute', (_event, request, operationId) => repository.executeFirstPush(request, operationId))
-handleRepository('remote:prepare', (_event, kind) => repository.prepareRemote(kind))
-handleRepository('remote:execute', (_event, kind, operationId) => repository.executeRemote(kind, operationId))
-handleRepository('safety:discard:prepare', (_event, filePath) => repository.prepareDiscard(filePath))
-handleRepository('safety:discard:execute', (_event, filePath, operationId) => repository.executeDiscard(filePath, operationId))
-handleRepository('safety:branch-delete:prepare', (_event, branch) => repository.prepareDeleteMergedBranch(branch))
-handleRepository('safety:branch-delete:execute', (_event, branch, operationId) => repository.executeDeleteMergedBranch(branch, operationId))
-handleRepository('recovery:reflog', () => repository.reflog())
-handleRepository('recovery:rescue:prepare', (_event, hash, branch) => repository.prepareRescueBranch(hash, branch))
-handleRepository('recovery:rescue:execute', (_event, hash, branch, operationId) => repository.executeRescueBranch(hash, branch, operationId))
+handleRepository('remote:first-push:prepare', ({ repository }, request) => repository.prepareFirstPush(request))
+handleRepository('remote:first-push:execute', ({ repository }, request, operationId) => repository.executeFirstPush(request, operationId))
+handleRepository('remote:prepare', ({ repository }, kind) => repository.prepareRemote(kind))
+handleRepository('remote:execute', ({ repository }, kind, operationId) => repository.executeRemote(kind, operationId))
+handleRepository('safety:discard:prepare', ({ repository }, filePath) => repository.prepareDiscard(filePath))
+handleRepository('safety:discard:execute', ({ repository }, filePath, operationId) => repository.executeDiscard(filePath, operationId))
+handleRepository('safety:branch-delete:prepare', ({ repository }, branch) => repository.prepareDeleteMergedBranch(branch))
+handleRepository('safety:branch-delete:execute', ({ repository }, branch, operationId) => repository.executeDeleteMergedBranch(branch, operationId))
+handleRepository('recovery:reflog', ({ repository }) => repository.reflog())
+handleRepository('recovery:rescue:prepare', ({ repository }, hash, branch) => repository.prepareRescueBranch(hash, branch))
+handleRepository('recovery:rescue:execute', ({ repository }, hash, branch, operationId) => repository.executeRescueBranch(hash, branch, operationId))
 // ---------------------------------------------------------------- Stash（v0.6.11 PR 1）
 // 渲染层只说「保存什么」或「应用哪一条」：argv、工作目录和 Git 选项全部由 stash 服务
 // 构造，写入时按 operationId 取回预览时记下的命令并复核仓库、分支与条目，旧计划失效。
-const stash = new StashService(repository, commandService)
-handleRepository('stash:list', () => stash.list())
-handleRepository('stash:save:prepare', (_event, request) => stash.prepareSave(request))
-handleRepository('stash:save:execute', (_event, request, operationId) => stash.executeSave(request, operationId))
-handleRepository('stash:apply:prepare', (_event, request) => stash.prepareApply(request))
-handleRepository('stash:apply:execute', (_event, request, operationId) => stash.executeApply(request, operationId))
+handleRepository('stash:list', ({ stash }) => stash.list())
+handleRepository('stash:save:prepare', ({ stash }, request) => stash.prepareSave(request))
+handleRepository('stash:save:execute', ({ stash }, request, operationId) => stash.executeSave(request, operationId))
+handleRepository('stash:apply:prepare', ({ stash }, request) => stash.prepareApply(request))
+handleRepository('stash:apply:execute', ({ stash }, request, operationId) => stash.executeApply(request, operationId))
 // ------------------------------------------------- 合并与冲突（v0.6.11 PR 2）
 // 渲染层只发「合并哪个完整引用」「哪个冲突文件」以及已预览的 operationId；argv 全部由
 // MergeService 构造。repo:conflicts 是只读入口：它把「真实索引里的未合并文件」和
 // 「MERGE_HEAD 是否让合并正在进行」分成两个事实返回，所以 stash apply 造成的冲突
 // 同样能看、能解决，但不会凭空多出「继续合并 / 中止合并」。
-const merge = new MergeService(repository)
-handleRepository('repo:conflicts', () => merge.conflicts())
-handleRepository('merge:prepare', (_event, request) => merge.prepareMerge(request))
-handleRepository('merge:execute', (_event, request, operationId) => merge.executeMerge(request, operationId))
-handleRepository('merge:continue', () => merge.continueMerge())
-handleRepository('merge:abort:prepare', () => merge.prepareAbort())
-handleRepository('merge:abort:execute', (_event, operationId) => merge.executeAbort(operationId))
-handleRepository('merge:mergetool:prepare', (_event, request) => merge.prepareMergetool(request))
-handleRepository('merge:mergetool:execute', (_event, request, operationId) => merge.executeMergetool(request, operationId))
+handleRepository('repo:conflicts', ({ merge }) => merge.conflicts())
+handleRepository('merge:prepare', ({ merge }, request) => merge.prepareMerge(request))
+handleRepository('merge:execute', ({ merge }, request, operationId) => merge.executeMerge(request, operationId))
+handleRepository('merge:continue', ({ merge }) => merge.continueMerge())
+handleRepository('merge:abort:prepare', ({ merge }) => merge.prepareAbort())
+handleRepository('merge:abort:execute', ({ merge }, operationId) => merge.executeAbort(operationId))
+handleRepository('merge:mergetool:prepare', ({ merge }, request) => merge.prepareMergetool(request))
+handleRepository('merge:mergetool:execute', ({ merge }, request, operationId) => merge.executeMergetool(request, operationId))
 // ------------------------------------------------- 遴选单个提交（cherry-pick）
 // 渲染层只传「哪一个完整提交」与已预览的 operationId；合并提交、批量与提交信息
 // 修改不在首版范围。冲突读取复用 MergeService：冲突列表仍只来自真实索引。
-const cherryPick = new CherryPickService(repository, merge)
-handleRepository('cherry-pick:prepare', (_event, request) => cherryPick.prepareCherryPick(request))
-handleRepository('cherry-pick:execute', (_event, request, operationId) => cherryPick.executeCherryPick(request, operationId))
+handleRepository('cherry-pick:prepare', ({ cherryPick }, request) => cherryPick.prepareCherryPick(request))
+handleRepository('cherry-pick:execute', ({ cherryPick }, request, operationId) => cherryPick.executeCherryPick(request, operationId))
 // 撤销单个提交：入口只传完整提交 ID 与 operationId；合并提交、批量与提交信息
 // 修改不在首版范围。冲突读取仍复用 MergeService。
-const revert = new RevertService(repository, merge)
-handleRepository('revert:prepare', (_event, request) => revert.prepareRevert(request))
-handleRepository('revert:execute', (_event, request, operationId) => revert.executeRevert(request, operationId))
+handleRepository('revert:prepare', ({ revert }, request) => revert.prepareRevert(request))
+handleRepository('revert:execute', ({ revert }, request, operationId) => revert.executeRevert(request, operationId))
 // 交互式变基（首版）：渲染层只传「保留哪个基点」与调整后的 `{ commit, action }` 顺序；
 // 范围、todo、序列编辑器与 argv 都由主进程从真实 Git 结果生成。冲突时 Git 自己的
 // rebase 状态保留在磁盘上，冲突列表仍只来自真实索引（repo:conflicts）。
-const interactiveRebase = new InteractiveRebaseService(repository, merge)
-handleRepository('rebase:prepare', (_event, request) => interactiveRebase.prepareRebase(request))
-handleRepository('rebase:execute', (_event, request, operationId) => interactiveRebase.executeRebase(request, operationId))
+handleRepository('rebase:prepare', ({ interactiveRebase }, request) => interactiveRebase.prepareRebase(request))
+handleRepository('rebase:execute', ({ interactiveRebase }, request, operationId) => interactiveRebase.executeRebase(request, operationId))
 // 按块操作只有一个入口：方向 + 界面读取时下发的块标识。渲染层不能提供
 // 命令、补丁或仓库路径；主进程重新读取真实 Diff 后自行构造补丁。
-handleRepository('hunk:apply', (_event, direction, locator) => {
+handleRepository('hunk:apply', ({ repository }, direction, locator) => {
   if (direction === 'stage') return repository.stageHunk(locator)
   if (direction === 'unstage') return repository.unstageHunk(locator)
   return Promise.resolve({ ok: false, direction: '', area: '', path: '', hunk: null, execution: null, record: null, state: null, reason: '不支持的 Diff 块操作。' })
@@ -415,9 +494,9 @@ handleRepository('hunk:apply', (_event, direction, locator) => {
 // 按行暂存 / 按行取消暂存（两条独立通道，方向不由渲染层声明）：接收文件、快照、
 // 块与块内行号，主进程重读真实 Diff 后自行构造部分补丁。取消暂存的方向基准是
 // HEAD，语义与暂存相反，因此单独注册而不是让载荷里的字段决定方向。
-handleRepository('hunk:apply-lines', (_event, locator) => repository.stageHunkLines(locator))
-handleRepository('hunk:unstage-lines', (_event, locator) => repository.unstageHunkLines(locator))
-handleRepository('git:operate', async (_event, action, payload = {}) => {
+handleRepository('hunk:apply-lines', ({ repository }, locator) => repository.stageHunkLines(locator))
+handleRepository('hunk:unstage-lines', ({ repository }, locator) => repository.unstageHunkLines(locator))
+handleRepository('git:operate', async ({ repository }, action, payload = {}) => {
   let execution
   if (action === 'stage') execution = await repository.stage(payload.path)
   else if (action === 'unstage') execution = await repository.unstage(payload.path)
@@ -440,7 +519,6 @@ if (primaryInstance) app.whenReady().then(async () => {
   // default. GitGlass ships its own UI, so remove it only there and keep the
   // native window controls intact.
   if (process.platform === 'win32') Menu.setApplicationMenu(null)
-  if (process.env.GITGLASS_REPOSITORY && fs.existsSync(process.env.GITGLASS_REPOSITORY)) repoPath = path.resolve(process.env.GITGLASS_REPOSITORY)
   recentRepositories = new RecentRepositories(path.join(app.getPath('userData'), 'recent-repos.json'))
   updateStore = new UpdateStore(path.join(app.getPath('userData'), 'updates.json'))
   preferencesStore = new PreferencesStore(path.join(app.getPath('userData'), 'preferences.json'))
@@ -475,12 +553,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   // 编辑器偏好与外观偏好、语言偏好是三组独立的 IPC。渲染层只能提交完整
   // editor 组、通过原生文件对话框选择程序，或请求打开「哪个区域 / 哪个文件 /
   // 哪一行」；它无法传入可执行路径、argv 或工作目录给打开动作。
-  editorService = new EditorService({
-    store: preferencesStore,
-    repository,
-    // 系统默认走 Electron 的真实文件关联，而不是 spawn explorer.exe。
-    openPath: (filePath) => shell.openPath(filePath),
-  })
+  const editorService = createEditor(null)
   ipcMain.handle('editor:get', (event) => {
     assertMainFrame(event)
     return editorService.read()
@@ -502,9 +575,9 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (choice.canceled || !choice.filePaths[0]) return { canceled: true }
     const selected = choice.filePaths[0]
     const checked = editorService.inspectProgram(selected)
-    return { canceled: false, path: selected, ok: checked.ok, reason: checked.ok ? '' : checked.reason }
+    return { canceled: false, path: selected, ok: checked.ok, reason: checked.ok === false ? checked.reason : '' }
   })
-  handleRepository('editor:open', (_event, request) => editorService.open(request))
+  handleRepository('editor:open', ({ editorService }, request) => editorService.open(request))
   // Language is a separate group with its own channels so a failed language
   // write can never be mistaken for an appearance or editor write (and vice versa).
   ipcMain.handle('language:get', (event) => {
@@ -532,12 +605,30 @@ if (primaryInstance) app.whenReady().then(async () => {
   // Window bounds live next to the other userData stores; `screen` is safe
   // here because the whole block runs inside app.whenReady().
   const windowState = new WindowStateStore(path.join(app.getPath('userData'), 'window-state.json'))
-  const resume = updateStore.value.resume
-  // An update restart draft names the repository it belongs to, so it wins.
-  if (!repoPath && typeof resume?.repoPath === 'string' && fs.existsSync(resume.repoPath)) repoPath = resume.repoPath
-  // Otherwise fall back to the most recent repository that still exists on disk.
-  if (!repoPath) repoPath = recentRepositories.list().find((candidate) => fs.existsSync(candidate)) ?? null
-  startWatching(repoPath)
+  workspace = await WorkspaceSession.open(path.join(app.getPath('userData'), 'workspace-session.json'), (error) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('workspace:error', error)
+  }, draftProtection)
+  updateRecovery = new UpdateRecovery(updateStore, workspace, draftProtection)
+  await updateRecovery.load()
+  context = new RepositoryContext({
+    createServices,
+    identities: workspace.identities,
+    remember: (root) => recentRepositories.remember(root),
+    onActivate: (root) => {
+      workspace.activate(root)
+      startWatching(root)
+    },
+  })
+  const explicit = process.env.GITGLASS_REPOSITORY ? path.resolve(process.env.GITGLASS_REPOSITORY) : null
+  const candidates = workspace.launchCandidates({
+    explicit, resume: workspace.pendingUpdatePath, recent: recentRepositories.list(),
+  })
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) continue
+    const opened = await context.open(candidate, { requireRoot: candidate !== explicit, remember: false, startup: true })
+    if (opened.ok) break
+  }
+  if (!context.active.repository.cwd) workspace.activePath = null
   // Windows: the 48px renderer top bar doubles as the title bar while the
   // system keeps drawing native minimize/maximize/close through the Window
   // Controls Overlay (Snap Layouts included). macOS keeps its traffic lights.
@@ -559,6 +650,11 @@ if (primaryInstance) app.whenReady().then(async () => {
   })
   mainWindow = new BrowserWindow({ ...launchBounds, minWidth: 1024, minHeight: 680, backgroundColor: windowThemeColors(launchTheme).background, icon: path.join(__dirname, '..', 'public', iconFile), ...titleBarOptions, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } })
   applyWindowAppearance(mainWindow, launchTheme)
+  const quitAfterLastWindow = guardWorkspaceExit({
+    window: mainWindow, app, dialog, ipcMain, workspace,
+    english: () => languageService.snapshot().effectiveLanguage === 'en-US',
+  })
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin') void quitAfterLastWindow() })
   trackWindowBounds(mainWindow, windowState)
   startupProbe('window-created')
   // ready-to-show 是 BrowserWindow 的事件（不是 webContents 的）；did-finish-load 更稳定，
@@ -603,7 +699,10 @@ if (primaryInstance) app.whenReady().then(async () => {
   setTimeout(startUpdateService, 10_000).unref()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) mainWindow.show() })
 })
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 app.on('will-quit', () => { quitting = true; updates?.dispose(); appearanceService?.dispose(); stopWatching() })
 
-module.exports = { commandService, repository, isPath }
+module.exports = {
+  get commandService() { return context?.active.commandService },
+  get repository() { return context?.active.repository },
+  isPath,
+}

@@ -30,8 +30,8 @@ function parseStatus(raw) {
 
 function parseBranches(raw) {
   return raw.split('\n').filter(Boolean).map((line) => {
-    const [name, head, hash] = line.split('\0')
-    return { name, current: head === '*', hash }
+    const [name, head, hash, inWorktree] = line.split('\0')
+    return { name, current: head === '*', hash, ...(head !== '*' && inWorktree === '+' ? { occupied: true } : {}) }
   })
 }
 

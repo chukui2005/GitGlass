@@ -5,6 +5,8 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowClockwise,
   CaretDown,
+  CaretLeft,
+  CaretRight,
   CheckCircle,
   CircleNotch,
   Copy,
@@ -26,6 +28,7 @@ import { riskLabel } from "./plan-risk.js";
 import { redactedLedgerSummary, formatLedgerOutput, glanceSummary, intentLabel, recordDurationLabel, recordStatusLabel, recordTypeLabel } from "./workbench-ledger.js";
 import { shortcutLabel } from "./shortcut-policy.js";
 import { getActiveLanguage, t, useI18n } from "./i18n.js";
+import { stageLimits } from "../electron/file-args.mjs";
 
 export const isDarwin = /Macintosh/.test(navigator.userAgent);
 export const iconFor = { added: "+", modified: "M", deleted: "−", renamed: "R" };
@@ -475,6 +478,8 @@ export function FileRow({
     </div>
   );
 }
+const FILE_PAGE_SIZE = 100;
+
 export function FileSection({
   title,
   files,
@@ -489,59 +494,131 @@ export function FileSection({
   emptyText,
 }) {
   // 同名文件按需补父目录尾段；分组内比较，跨分组（未暂存 / 已暂存）各自独立。
-  const labels = useMemo(() => labelFiles(files), [files]);
+  const paged = files.length > FILE_PAGE_SIZE;
+  const [filter, setFilter] = useState("");
+  const [browsing, setBrowsing] = useState(null);
+  const search = useRef(null);
+  const section = useRef(null);
+  const rows = useMemo(() => {
+    const labels = labelFiles(files);
+    return files.map((file, index) => ({ file, label: labels[index], index }));
+  }, [files]);
+  const query = paged ? filter.replace(/\\/g, "/").toLowerCase() : "";
+  const matches = useMemo(() => !query ? rows : rows.filter(({ file }) =>
+    file.path.toLowerCase().includes(query)), [query, rows]);
+  const selectedPath = files[0]?.area === selected?.area ? selected?.path : null;
+  const selectedIndex = useMemo(() => paged && selectedPath
+    ? matches.findIndex(({ file }) => file.path === selectedPath) : -1, [matches, paged, selectedPath]);
+  const last = Math.max(0, Math.ceil(matches.length / FILE_PAGE_SIZE) - 1);
+  // Follow the reviewed file on tab restore and refresh. Explicit browsing
+  // takes precedence until another file is opened or the search is cleared.
+  const manual = browsing && browsing.anchor === selectedPath;
+  const page = manual ? Math.min(browsing.page, last) : Math.floor(Math.max(0, selectedIndex) / FILE_PAGE_SIZE);
+  const start = page * FILE_PAGE_SIZE;
+  const visible = paged ? matches.slice(start, start + FILE_PAGE_SIZE) : rows;
+  useEffect(() => {
+    if (!paged && filter) setFilter("");
+    if (browsing && (!paged || !manual)) setBrowsing(null);
+    else if (manual && browsing.page > last) setBrowsing({ anchor: selectedPath, page: last });
+  }, [browsing, filter, last, manual, paged, selectedPath]);
+  useEffect(() => {
+    if (selectedIndex >= 0 && !manual) {
+      section.current?.querySelector(".file-row.selected")?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [selectedIndex, selectedPath, manual]);
+
+  function changeFilter(value) {
+    setFilter(value);
+    setBrowsing(value ? { anchor: selectedPath, page: 0 } : null);
+    section.current?.scrollIntoView?.({ block: "start" });
+  }
+  function turnPage(offset) {
+    if (page + offset < 0 || page + offset > last) return;
+    setBrowsing({ anchor: selectedPath, page: page + offset });
+    section.current?.scrollIntoView?.({ block: "start" });
+  }
   return (
-    <section className="file-section">
+    <section className="file-section" ref={section}>
       <div className="section-label">
         <span>{title}</span>
         <b>{files.length}</b>
       </div>
-      {toolbar}
-      {files.length ? files.map((file, index) => (
+      {paged && (
+        <div className="file-paging" onKeyDown={event => {
+          if (event.isComposing || (event.key !== "PageDown" && event.key !== "PageUp")) return;
+          event.preventDefault();
+          turnPage(event.key === "PageDown" ? 1 : -1);
+        }}>
+          <div className="file-query">
+            <MagnifyingGlass size={14} />
+            <input ref={search} type="search" autoComplete="off" spellCheck={false} value={filter}
+              aria-label={t("按路径筛选{section}", { section: title })} placeholder={t("按路径筛选")}
+              onChange={event => changeFilter(event.target.value)} />
+            {filter && <button className="icon-button" type="button" aria-label={t("清除路径筛选")}
+              onClick={() => { changeFilter(""); search.current?.focus(); }}><X size={13} /></button>}
+          </div>
+          <div className="file-pages">
+            <button className="icon-button" type="button" aria-label={t("{section}上一页", { section: title })}
+              aria-disabled={!page} onClick={() => turnPage(-1)}><CaretLeft size={14} /></button>
+            <span role="status">{matches.length ? start + 1 : 0}–{start + visible.length} / {matches.length}</span>
+            <button className="icon-button" type="button" aria-label={t("{section}下一页", { section: title })}
+              aria-disabled={page === last} onClick={() => turnPage(1)}><CaretRight size={14} /></button>
+          </div>
+        </div>
+      )}
+      {toolbar && toolbar(visible.map(row => row.file), paged)}
+      {visible.length ? visible.map(({ file, label, index }) => (
         <FileRow
           key={`${file.area}-${file.path}-${index}`}
           file={file}
-          label={labels[index]}
+          label={label}
           selected={
             selected?.area === file.area && selected?.path === file.path
           }
-          onSelect={onSelect}
+          onSelect={file => { setBrowsing(null); onSelect(file); }}
           onStage={onStage}
           checkable={checkable}
           checked={checkable && isChecked(file)}
           onToggleCheck={onToggleCheck}
           busy={busy}
         />
-      )) : <p className="section-empty">{emptyText || t("此区域没有文件。")}</p>}
+      )) : <p className="section-empty">{query ? t("没有匹配的文件。") : emptyText || t("此区域没有文件。")}</p>}
     </section>
   );
 }
 
 // 未暂存区的批量选择工具栏：压到两行以内。
 // 未选中时是「全选 / 暂存所选（禁用）」+ 一行可见原因；选中后第二行换成数量与清除入口。
-export function BatchStageToolbar({ total, count, loading, onSelectAll, onClear, onStageSelected }) {
+export function BatchStageToolbar({ total, checked, paged, loading, onSelectAll, onClear, onStageSelected }) {
+  const count = checked.length;
   const selected = count > 0;
-  const stageTitle = loading
+  const limit = count > stageLimits.maxPaths
+    ? t("单次最多暂存 {count} 个文件，请减少选择。", { count: stageLimits.maxPaths })
+    : checked.reduce((sum, file) => sum + file.path.length, 0) > stageLimits.maxTotalChars
+      ? t("所选路径总长度超过 {count} 个字符，请减少选择。", { count: stageLimits.maxTotalChars })
+      : "";
+  const stageTitle = limit || (loading
     ? t("正在执行其他操作…")
     : selected
       ? count === 1 ? t("将暂存所选 1 个文件") : t("将暂存所选 {count} 个文件", { count })
-      : t("先勾选要暂存的文件");
+      : t("先勾选要暂存的文件"));
   return (
     <div className="batch-toolbar">
       <div className="batch-tools-row">
         <button
           type="button"
           className="batch-tool"
+          title={paged ? t("选中本页的 {count} 个文件，保留其他页的选择", { count: total }) : undefined}
           onClick={onSelectAll}
           disabled={!total || loading}
         >
-          {t("全选")}
+          {paged ? t("选中本页") : t("全选")}
         </button>
         <button
           type="button"
           className="batch-stage"
           onClick={onStageSelected}
-          disabled={!selected || loading}
+          disabled={!selected || loading || Boolean(limit)}
           title={stageTitle}
         >
           {selected ? count === 1 ? t("暂存所选 1 个") : t("暂存所选 {count} 个", { count }) : t("暂存所选")}
@@ -565,6 +642,7 @@ export function BatchStageToolbar({ total, count, loading, onSelectAll, onClear,
         // 禁用原因用可见文字表达，不依赖 disabled 按钮无法触发的 title。
         <p className="batch-hint">{t("先勾选要暂存的文件")}</p>
       )}
+      {limit && <p className="batch-limit" role="status">{limit}</p>}
     </div>
   );
 }

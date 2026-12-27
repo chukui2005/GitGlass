@@ -6,6 +6,27 @@ const path = require('node:path')
 // itself and the refs/logs directories Git rewrites on commit, checkout, merge,
 // rebase and stash are watched.
 const WATCHED_DIRECTORIES = ['', 'refs', 'logs']
+
+// Linked worktrees keep their own HEAD, index and reflog in worktrees/<id>.
+// Only refs and packed-refs belong to the common directory. A main worktree's
+// index event must never be interpreted as the active linked tree's own change.
+function watchTargets(gitDirectory) {
+  const targets = WATCHED_DIRECTORIES.map((directory) => ({
+    target: path.join(gitDirectory, directory),
+    kind: directory || 'git',
+  }))
+  if (path.basename(path.dirname(gitDirectory)) !== 'worktrees') return targets
+  try {
+    const pointer = path.join(gitDirectory, 'commondir')
+    const stat = fs.lstatSync(pointer)
+    if (stat.size > 4096 || !stat.isFile()) return targets
+    const common = path.resolve(gitDirectory, fs.readFileSync(pointer, 'utf8').trim())
+    if (common === path.dirname(path.dirname(gitDirectory))) {
+      targets.push({ target: path.join(common, 'refs'), kind: 'refs' }, { target: common, kind: 'common' })
+    }
+  } catch { /* local HEAD/index monitoring still works */ }
+  return targets
+}
 const DEBOUNCE_MS = 800
 // A stream of writes (a 200-ref fetch, a batch of branches) must not postpone the
 // notification forever: after this long the batch is reported even if it never
@@ -53,6 +74,7 @@ function mergeReasons(current, next) {
 function classifyWatchEvent(filename, { directory = 'git' } = {}) {
   const segments = splitWatchPath(filename)
   if (!segments.length) return null
+  if (directory === 'common') return /^packed-refs(?:\.lock)?$/i.test(filename) ? 'refs' : null
   // Everything inside refs/ is a ref by definition (branch, tag, remote-tracking
   // or stash), including `.lock` files and new subdirectories.
   if (directory === 'refs' || directory === 'refs/heads') return 'refs'
@@ -210,16 +232,14 @@ class RepositoryWatcher {
         if (this.onChange) this.onChange({ reason })
       },
     })
-    for (const directory of WATCHED_DIRECTORIES) {
-      const target = directory ? path.join(gitDirectory, ...directory.split('/')) : gitDirectory
+    for (const { target, kind } of watchTargets(gitDirectory)) {
       // refs can be absent (packed refs only) and rebase/merge state comes
       // and goes while the app runs, so missing paths are expected.
       if (!this.existsSync(target)) continue
-      const kind = directory || 'git'
       try {
         // Fetch writes remote-tracking refs below refs/remotes/<remote>, which
         // a non-recursive watch on refs does not see on Windows.
-        const options = { persistent: false, recursive: directory === 'refs' }
+        const options = { persistent: false, recursive: kind === 'refs' }
         const handle = this.watchFileSystem(target, options, (_event, filename) => this.handleEvent(filename, kind))
         // fs.watch can also die asynchronously (network drive dropped, directory
         // deleted): drop the dead handle and report when the last one is gone,

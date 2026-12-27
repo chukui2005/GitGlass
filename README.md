@@ -33,7 +33,12 @@ Wondering what **Pull** does? Preview the plan before running it, then inspect t
 
 ### Everyday workspace
 
-- Stage individual hunks or entire files, select multiple files, unstage changes, and commit.
+- Open repositories in tabs. Use **Ctrl+Tab** to return to a draft, file or history view without disturbing staged changes.
+- If a tab is offline or its folder was replaced, verify the path and use **Select draft** to copy the text manually. Reconnect the original worktree and choose **Retry opening**. Closing the tab never deletes the folder.
+- Open **Manage worktrees** from the branch menu to check out another branch in a separate folder. Preview the command before creating, locking, unlocking or removing a worktree.
+- For an unavailable worktree, check the original path and Git’s reason. Reconnect the drive or verify the link in Git, then choose **Recheck**. This rereads all entries without unlocking or removing anything.
+- Stage selected lines, hunks, or entire files, select multiple files, unstage changes, and commit.
+- With more than 100 files in a group, filter by relative path and press **Page Up / Page Down** in the filter to browse. **Select page** keeps earlier selections. **Stage selected** includes checked files on all pages, up to 200 files and 8,192 path characters per operation.
 - Create, switch, and merge local branches. Preview fetch, pull, and push operations.
 - Use Git stash to set unfinished changes aside and reapply them when you return.
 
@@ -90,17 +95,22 @@ After a user action, the Command Ledger keeps the actual command, its source, wo
 
 ## Development
 
+Install Git and the Node.js version in [.node-version](.node-version). Run these commands from the repository root.
+
 ```powershell
-npm install
+npm ci
+npm run prepare:electron
 npm run dev
 ```
 
-For deeper material, see [Architecture](docs/architecture.md), [Design](docs/design.md), [QA report](docs/archive/qa-v0.4.md), [release instructions](docs/releasing.md), and [contributing](CONTRIBUTING.md).
+[Documentation](docs/README.md) · [Behavior specs](docs/README.md#功能索引) · [Contributing](CONTRIBUTING.md) · [Releasing](docs/releasing.md)
 
 <!-- section:security -->
 ## Security boundaries
 
 GitGlass runs Git locally without a GitGlass account. Fetch, pull, and push communicate with your configured remote. Check paths, remote URLs, and command output for sensitive information before sharing diagnostics.
+
+Session restore is off by default. In Settings, enable **Restore repository tabs and views at startup** to save open paths, tab order and views. To keep commit drafts too, select **Also restore protected commit drafts**. Windows protects draft text for your current account. Keep the original GitGlass profile. Copying the session file alone to a new profile can leave drafts unreadable. Paths and views stay readable in the [local session file](docs/architecture.md#startup-and-workspace-state). Turning off draft restore removes saved session drafts and keeps your current edits in the window.
 
 Please report security concerns through [GitHub Issues](https://github.com/chukui2005/GitGlass/issues).
 

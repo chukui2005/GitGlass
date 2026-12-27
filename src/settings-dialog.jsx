@@ -1,6 +1,6 @@
 // Compact application settings. The dialog only renders props; persistence,
 // editor detection and native-theme resolution stay in the hooks / main process.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowCounterClockwise, X } from "@phosphor-icons/react";
 import {
   ACCENT_OPTIONS,
@@ -31,6 +31,63 @@ function SettingsHeader({ id, title, resetLabel, onReset, disabled }) {
         {t("恢复默认")}
       </button>
     </div>
+  );
+}
+
+function WorkspaceRestoreSetting({ session }) {
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [retryMode, setRetryMode] = useState(null);
+  const { enabled, mode, error, unreadable } = session.workspace;
+  async function configure(next) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const saved = await session.configure(next);
+      setRetryMode(saved ? null : next);
+    } finally {
+      setBusy(false);
+      setConfirm(false);
+    }
+  }
+  return (
+    <fieldset className="settings-group restore-session-field" aria-labelledby="settings-restore" aria-busy={busy}>
+      <div className="settings-group-actions">
+        <h3 id="settings-restore" className="settings-subheading">{t("启动与恢复")}</h3>
+      </div>
+      <label className="restore-session">
+        <input type="checkbox" checked={enabled} disabled={busy || unreadable}
+          aria-describedby="restore-help" onChange={event => configure(event.target.checked ? "tabs" : false)} />
+        {t("启动时恢复仓库标签和视图")}
+      </label>
+      <p className="settings-hint" id="restore-help">
+        {t("在本机保存打开的目录、顺序和视图。关闭后删除本地会话，保留当前窗口内容。")}
+      </p>
+      <label className="restore-drafts">
+        <input type="checkbox" checked={mode === "protected"} disabled={busy || !enabled || unreadable}
+          aria-describedby="draft-help" onChange={event => configure(event.target.checked ? "protected" : "tabs")} />
+        {t("同时恢复受保护的提交草稿")}
+      </label>
+      <p className="settings-hint" id="draft-help">
+        {t("先开启标签恢复。草稿由当前 Windows 账户保护，路径和视图仍可读。取消勾选会移除已保存的普通草稿。")}
+      </p>
+      {error && <p role="alert" className="settings-error">{t(error)}</p>}
+      {unreadable && (
+        <div className="settings-group-actions">
+          {confirm ? (
+            <>
+              <button type="button" className="secondary-action" disabled={busy} onClick={() => setConfirm(false)}>{t("取消")}</button>
+              <button type="button" className="secondary-action" disabled={busy} onClick={() => configure(false)}>{t("确认清除保存的草稿和标签")}</button>
+            </>
+          ) : (
+            <button type="button" className="secondary-action" onClick={() => setConfirm(true)}>{t("清除无法读取的会话…")}</button>
+          )}
+        </div>
+      )}
+      {!unreadable && error && (enabled || retryMode !== null) && (
+        <button type="button" className="secondary-action" disabled={busy} onClick={() => configure(retryMode ?? mode)}>{t("重试保存")}</button>
+      )}
+    </fieldset>
   );
 }
 
@@ -70,6 +127,7 @@ function SettingsHeader({ id, title, resetLabel, onReset, disabled }) {
  * @param {() => void} props.onClose
  */
 export function SettingsDialog({
+  session,
   language,
   languageReady = true,
   onLanguageRetry,
@@ -407,6 +465,7 @@ export function SettingsDialog({
             </button>
           )}
         </fieldset>
+        {session && <WorkspaceRestoreSetting session={session} />}
         {activeError && (
           <p className="settings-error" role="alert">{t(activeError)}</p>
         )}

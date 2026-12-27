@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { countBySource, filterLedgerRecords, formatLedgerOutput, glanceSummary, groupBackgroundRecords, intentLabel, ledgerGlanceRecord, recordDurationLabel, recordStatusLabel, recordTypeLabel, reuseUnchangedRecords } from '../../src/workbench-ledger.js'
+import { countBySource, filterLedgerRecords, formatLedgerOutput, glanceSummary, groupBackgroundRecords, intentLabel, ledgerGlanceRecord, recordDurationLabel, recordStatusLabel, recordTypeLabel, refreshedRecords, reuseUnchangedRecords } from '../../src/workbench-ledger.js'
+import '../support/english-catalog.mjs'
 import { setActiveLanguage } from '../../src/i18n.js'
+
+it('retains refresh grouping only for records in the current bounded snapshot', () => {
+  const a = { id: 'A', source: 'background' }
+  const b = { id: 'B', source: 'background' }
+  const user = { id: 'U', source: 'user' }
+  const first = refreshedRecords([], [a, user], 'round-1')
+  const next = refreshedRecords(first, [b, a, user], 'round-2')
+  expect(next[1]).toBe(first[0])
+  expect(next.map(item => item.refreshCycleId)).toEqual(['round-2', 'round-1', undefined])
+  const reduced = refreshedRecords(next, [b], 'round-3')
+  expect(reduced).toEqual([next[0]])
+  expect(refreshedRecords(reduced, [a], 'round-4')[0].refreshCycleId).toBe('round-4')
+})
 
 // 用 String.fromCharCode 构造控制字符，避免测试源码里出现不可见字符。
 const RS = String.fromCharCode(30) // 0x1e 记录分隔符

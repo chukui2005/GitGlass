@@ -1,43 +1,63 @@
 # Releasing GitGlass
 
-GitGlass ships from `main` with a manual, two-command release. A human chooses the version number; the tag is what publishes.
+[Documentation](README.md) · [CI and repository settings](ci-cd.md) · [Application updates](updates.md)
+
+Merging a PR updates `main`. Pushing a `v*` tag starts publishing. The release commit goes through a PR like any other change.
 
 ## End-to-end flow
 
-1. Contributors open normal PRs against `main` and use Conventional Commits (`feat:`, `fix:`, …). The read-only `GitGlass CI / Quality (test and build)` check runs `npm ci`, `npm test`, `npm run build`, `npm run dist:win` and `npm run verify:release`.
-2. Merge the PRs you want in the release. Nothing publishes automatically — merging a normal PR never creates a tag.
-3. Release from a branch: `main` is protected, so the release commit cannot be pushed directly. On a clean branch run:
+### Prepare the release PR
 
-   ```powershell
-   git switch -c chore/release-0.6.2 origin/main
-   npm run release -- 0.6.2 --no-tag          # 稳定版
-   npm run release -- 0.6.4-beta.1 --no-tag   # 显式预发布（路线图里点名的版本）
-   npm run release -- 0.6.2 --beta --no-tag   # 日期化 beta：0.6.2-beta.20261118.1
-   npm run release -- 0.6.2 --dry-run
-   ```
+Start with a clean working tree. Choose a [version](#version-policy) higher than the one in `package.json`. Replace the example value below before running the commands.
 
-   显式版本号（`0.6.4-beta.1`）与 `--beta` 不能同时使用：前者按你写的发，后者按日期加序号，混用会静默忽略你写的序号。
+```powershell
+$version = '0.6.14'
+git fetch origin main --tags
+if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+git switch -c "chore/release-$version" origin/main
+if ($LASTEXITCODE -ne 0) { throw 'Could not create the release branch' }
+npm run release -- $version --no-tag --dry-run
+```
 
-   `--no-tag` writes `package.json`, `package-lock.json` and the `CHANGELOG.md` section, commits `chore(release): <version>`, and prints the PR and tagging steps. The helper refuses to run unless the worktree is clean, the new version is higher than `package.json`, and the tag does not exist yet.
-4. Push the branch and merge the release pull request with **Rebase and merge**:
+Review the proposed version, previous tag and changelog. For an explicit Beta, set `$version` to a value such as `0.6.14-beta.1` before creating the branch. For a dated Beta, use a plain version and add `--beta` to both release commands. Combining `--beta` with an explicit prerelease fails validation.
 
-   ```powershell
-   git push -u origin chore/release-0.6.2
-   ```
+```powershell
+npm run release -- $version --no-tag
+if ($LASTEXITCODE -ne 0) { throw 'Release preparation failed' }
+git show --stat HEAD
+git push -u origin HEAD
+```
 
-5. Tag the merged commit. Never tag a commit from before the merge: its `package.json` still holds the previous version.
+The [release helper](../scripts/release.mjs) updates `package.json`, `package-lock.json` and `CHANGELOG.md`, then commits `chore(release): <version>`. With `--no-tag`, it leaves tagging to the maintainer. Open a PR against `main`, wait for approval and the [required check](ci-cd.md#what-the-required-check-runs), then use **Rebase and merge**.
 
-   ```powershell
-   git fetch origin main
-   git show origin/main:package.json | Select-String '"version"'   # 必须等于要打的 tag
-   git tag -a v0.6.2 -m "GitGlass v0.6.2" origin/main
-   git push origin v0.6.2
-   ```
+### Tag the merged commit
 
-   The pushed tag starts `Publish Release`. This is why the flow needs no personal access token: a tag pushed by a person triggers workflows, while a tag created by the built-in `GITHUB_TOKEN` does not.
+Copy the full commit hash from the merged PR. Use the exact version in that commit, including any generated Beta suffix. Check both the commit and version before tagging. If another PR has landed since the release PR, the release commit may be behind the tip of `main`.
 
-   On an unprotected repository the branch is optional: run `npm run release -- 0.6.2` on `main`, then `git push origin main --follow-tags`. Keep the tag/version verification either way.
-6. `Publish Release` runs `npm ci`, `npm run dist:win` and `npm run verify:release` on a Windows runner. Verification checks all five non-empty assets, the tag/package version, EXE/ZIP SHA-256, and the installer's version, size and SHA-512 in `latest.yml`. It uploads them to a draft release and only then publishes it. Tags containing a prerelease suffix are published as GitHub prereleases.
+```powershell
+git fetch origin main --tags
+if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+$commit = Read-Host 'Merged release commit SHA'
+$version = Read-Host 'Released package version without v'
+if ($commit -notmatch '^[0-9a-f]{40}$') { throw 'Expected a full commit SHA' }
+git merge-base --is-ancestor $commit origin/main
+if ($LASTEXITCODE -ne 0) { throw 'Release commit missing from origin/main' }
+$package = git show "${commit}:package.json" | ConvertFrom-Json
+if ($package.version -cne $version) { throw 'Release version mismatch' }
+git show -s --format='%h %s' $commit
+```
+
+Once the subject and version match the merged release PR, push only its annotated tag. Avoid `--follow-tags` here because it can include other tags.
+
+```powershell
+git tag -a "v$version" -m "GitGlass v$version" $commit
+if ($LASTEXITCODE -ne 0) { throw 'Tag creation failed' }
+git push origin "refs/tags/v$version"
+```
+
+### Verify publication
+
+Watch [Publish Release](../.github/workflows/publish-release.yml). Its Windows job builds and verifies five non-empty assets, the tag/package version, EXE and ZIP checksums, and the installer metadata in `latest.yml`. The publishing job uploads the verified assets to a draft before making it public. Tags with a prerelease suffix produce GitHub prereleases.
 
 The published assets are:
 
@@ -55,24 +75,19 @@ The first version with an updater must be installed manually once. Previous buil
 
 ## Version policy
 
-The version lives in exactly one place: `package.json` (the script keeps `package-lock.json` in sync). GitGlass stays in `0.x` and uses the patch position as the iteration number, so ordinary releases are `0.6.2`, `0.6.3`, … `0.6.10`. There is no automatic bumping and no bot deciding the number.
+Maintainers choose the version. The release helper reads `package.json` and updates the lockfile to match.
 
-Rules:
-
-1. `0.x` is the long-lived series. `0.6 → 0.7` is reserved for a breaking change; `1.0.0` is a deliberate decision made by editing the version yourself.
-2. A release contains whatever has landed on `main` since the previous tag. Ship one feature or ten; the version moves one step either way.
-3. Never edit `package.json`, `package-lock.json` or `CHANGELOG.md` by hand in a feature PR; the release helper owns them.
-4. Tags are immutable. If a tag build fails, fix the cause through a normal PR and cut the next version — do not delete and reuse a tag that already produced artifacts. A tag with no release (for example after a failed first build) can be deleted while no assets exist.
-5. Beta builds are ordinary prereleases, in two shapes:
-   - 显式：`v0.6.4-beta.1`、`v0.6.5-beta.1` —— 路线图点名的版本，直接写进 `npm run release`；
-   - 日期化：`v<version>-beta.<YYYYMMDD>.<n>` —— 一天内多次出包时用 `--beta` 自动加序号。
-   `publish-release.yml` 把任何含 `-` 的 tag 标成 prerelease，稳定版不会把它们当成 Latest。
+1. GitGlass stays on `0.x`. Increment the patch number for ordinary releases. Reserve a minor version change such as `0.6 → 0.7` for breaking changes. Moving to `1.0.0` requires an explicit project decision.
+2. Each release includes the changes merged through its release commit. The number of features does not affect the size of the version increment.
+3. Leave version fields and `CHANGELOG.md` to the release helper in the release PR.
+4. Never reuse a tag that has produced release assets. Fix build issues through a PR and cut the next version. Only a tag with no release and no artifacts may be removed.
+5. Choose one Beta format. An explicit version such as `0.6.14-beta.1` preserves the requested number. The `--beta` flag generates `<version>-beta.<YYYYMMDD>.<n>` using the UTC date and existing tags.
 
 ## One-time administrator checklist
 
 Complete the repository settings in [CI/CD setup](ci-cd.md) before relying on this flow. In particular:
 
-- Protect `main`, require `GitGlass CI / Quality (test and build)`, and PR-only merges. With PR-only merges the release commit itself must travel through a pull request; steps 3-5 above cover that flow.
+- Protect `main`, require `GitGlass CI / Quality (test and build)`, and PR-only merges. With PR-only merges the release commit itself must travel through a pull request; see [the release PR](#prepare-the-release-pr).
 - Enable GitHub native Auto-merge if you want it per PR.
 - No release token is required. The tag is pushed from a developer machine, so `Publish Release` is triggered by a normal push event.
 - Keep Actions workflow permissions limited. The publishing workflow is read-only by default: its Windows build job has read-only access, and only the final job that creates the GitHub Release gets `contents: write`.
@@ -98,11 +113,11 @@ Unsigned Windows builds remain supported. Code signing is an optional future enh
 ## Troubleshooting
 
 - **A normal PR did not publish:** expected. Publishing only happens when a `v*` tag is pushed.
-- **`npm run release` refuses to run:** it requires clean `main`; commit or stash your work, switch to `main`, pull, then retry. It also refuses versions at or below the current `package.json` version.
+- **`npm run release` refuses to run** — Check for uncommitted files, a version at or below the current one, or an existing tag. On a release branch, include `--no-tag` even for a dry run.
 - **Tag exists but no GitHub Release:** inspect the `Publish Release` run for that tag. The workflow refuses to continue when the tag and `package.json` version differ.
-- **The tag points at the wrong commit:** `git rev-parse 'v0.6.2^{commit}'` must equal `git rev-parse origin/main`. A tag created before the release PR merged still carries the previous `package.json` version, so `Publish Release` fails the version check. Delete the tag (`git tag -d v0.6.2`, `git push origin --delete v0.6.2`) and retag the merged commit.
-- **A tag's build failed:** inspect the failed step. Tags are immutable — fix through a PR and release the next version. Re-running an old tag rebuilds the old source.
+- **The tag points at the wrong commit** — Compare the tag’s commit hash with the merged release PR. Follow the [tag policy](#version-policy) before correcting an unpublished tag.
+- **A tag’s build failed** — Inspect the failed step. Re-running the same tag builds the same source. If a source change is needed, merge a fix and release the next version.
 - **Release creation is forbidden:** verify the job-level `contents: write` permission and the repository Actions policy. Do not broaden permissions for the PR CI workflow.
 - **electron.exe is missing:** check the `prepare:electron` / `prepack:win` logs. Run `npm run prepare:electron` before packaging; do not assume `npm ci` downloaded it.
 - **The publishing job cannot find an asset:** reproduce with `npm ci` and `npm run dist:win`, then check that electron-builder emits the EXE, ZIP, blockmap and `latest.yml`, and that the checksum script writes `SHA256SUMS.txt`.
-- **Release notes look wrong:** the `CHANGELOG.md` section is generated from Conventional Commit subjects since the previous stable tag; write the section by hand before committing if you want different wording.
+- **Release notes look wrong** — The changelog uses Conventional Commit subjects since the highest version tag at or below the current package version, including prereleases. Check the fetched tags and dry-run output. GitHub generates the public release notes separately.

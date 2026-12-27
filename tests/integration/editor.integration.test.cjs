@@ -1,7 +1,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { spawnSync } = require('node:child_process')
+const { spawn: spawnProcess, spawnSync } = require('node:child_process')
 const { EventEmitter } = require('node:events')
 const { GitCommandService } = require('../../electron/git-command-service.cjs')
 const { RepositoryService } = require('../../electron/repository-service.cjs')
@@ -37,10 +37,15 @@ internal static class Program
 
 let workspace
 let controlledProgram = null
+let controlledExit = null
 let controlledSkipReason = ''
 const toolchainDirectories = []
 
-afterEach(() => {
+afterEach(async () => {
+  // A failed assertion may skip readControlledCapture. Windows holds the working
+  // directory open until the controlled editor exits, even after capture.txt exists.
+  if (controlledExit) await controlledExit
+  controlledExit = null
   if (workspace) fs.rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   workspace = null
 })
@@ -142,13 +147,19 @@ function fakeSpawn() {
   return { calls, spawnImpl }
 }
 
+function spawnControlledEditor(command, argv, options) {
+  const child = spawnProcess(command, argv, { ...options, timeout: 10_000 })
+  controlledExit = new Promise((resolve) => child.once('close', resolve))
+  return child
+}
+
 function serviceFor({ root, editor, executables = {}, spawnImpl = null, realSpawn = false }) {
   const store = { value: { editor: { ...(editor || DEFAULT_EDITOR) } }, saveEditor: (next) => { store.value.editor = next; return next } }
   const repository = new RepositoryService(new GitCommandService(), () => root)
   const spawn = spawnImpl
     ? { calls: [], spawnImpl }
     : realSpawn
-      ? { calls: [], spawnImpl: require('node:child_process').spawn }
+      ? { calls: [], spawnImpl: spawnControlledEditor }
       : fakeSpawn()
   const openPath = vi.fn(async () => '')
   const service = new EditorService({
@@ -189,19 +200,10 @@ function installControlledEditor(root, name) {
  * @returns {Promise<{ cwd: string, argv: string[] }>}
  */
 async function readControlledCapture(program) {
+  expect(await controlledExit).toBe(0)
   const capture = path.join(path.dirname(program), 'capture.txt')
-  const started = Date.now()
-  while (Date.now() - started < 10_000) {
-    if (fs.existsSync(capture)) {
-      const text = fs.readFileSync(capture, 'utf8')
-      const lines = text.split(/\r?\n/)
-      // The program writes the working directory and at least one argument, so
-      // an empty or partial read means the file is still being written.
-      if (lines.length >= 2 && lines[0]) return { cwd: lines[0], argv: lines.slice(1) }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25))
-  }
-  throw new Error(`Timed out waiting for ${capture}`)
+  const [cwd, ...argv] = fs.readFileSync(capture, 'utf8').split(/\r?\n/)
+  return { cwd, argv }
 }
 
 /**

@@ -1,7 +1,7 @@
 const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat, parseNameStatusZ } = require('./git-parsers.cjs')
 const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs')
 const { BLAME_MAX_FILE_BYTES, BLAME_MAX_LINES, BLAME_MAX_OUTPUT_BYTES, countBlameLines, parseBlameObjectInfo, parseBlamePorcelain } = require('./git-blame.cjs')
-const { NETWORK_TIMEOUT_MS } = require('./git-command-service.cjs')
+const { NETWORK_TIMEOUT_MS, redactCredentials } = require('./git-command-service.cjs')
 const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, lineSelectionReasons, lineSupportReason, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
 const { indexEntryKey, inspectIndexBytes, clearIndexStat, sameIndexEntries, onlyTargetChanged, readIndexEntries, readIndexBlob, readIndexEntryTag, indexEntryFlags, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
 // 地址策略与占位符脱敏只有一份实现：远程 URL 与克隆地址用同一条白名单和同一套拦截。
@@ -22,10 +22,11 @@ function rescueBranchName(timestamp, shortHash) {
 }
 
 // 批量暂存的安全上限：超过时不执行命令，直接返回中文原因。
-const STAGE_SELECTED_MAX_PATHS = 200
-const STAGE_SELECTED_MAX_TOTAL_CHARS = 8192
+const { fileArgs, stageLimits } = require('./file-args.mjs')
+const { maxPaths: STAGE_SELECTED_MAX_PATHS, maxTotalChars: STAGE_SELECTED_MAX_TOTAL_CHARS } = stageLimits
 // Diff review keeps a larger budget than ordinary reads (the ledger default is 64 KiB).
 const DIFF_OUTPUT_BYTES = 1024 * 1024
+const STATUS_RETRY_BYTES = 1024 * 1024
 const HISTORY_QUERY_LIMIT = 200
 const HISTORY_DEFAULT_LIMIT = 80
 const HISTORY_PRETTY = '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D'
@@ -96,9 +97,10 @@ function resolveGitDirectory(workingDirectory) {
   try {
     const stat = fs.statSync(candidate)
     if (stat.isDirectory()) return candidate
-    const match = /^gitdir:\\s*(.+)$/m.exec(fs.readFileSync(candidate, 'utf8'))
+    if (!stat.isFile() || stat.size > 16 * 1024 + 32) return null
+    const match = /^gitdir: ([^\r\n\0]+)(?:\r?\n)?$/.exec(fs.readFileSync(candidate, 'utf8'))
     if (!match) return null
-    return path.resolve(workingDirectory, match[1].trim())
+    return path.resolve(workingDirectory, match[1])
   } catch {
     // A bare repository keeps HEAD and objects directly in the folder.
     return fs.existsSync(path.join(workingDirectory, 'HEAD')) && fs.existsSync(path.join(workingDirectory, 'objects')) ? workingDirectory : null
@@ -351,18 +353,31 @@ class RepositoryService {
   plan(argv, intent, operationId) { return this.commands.plan({ argv, intent, cwd: this.cwd, operationId }) }
 
   async state(cwd = this.cwd) {
-    const [branchRecord, statusRecord] = await Promise.all([
+    // -uall 给批量暂存提供逐文件白名单。禁用可选锁，避免刷新 stat 缓存时展开稀疏索引。
+    const request = {
+      argv: ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
+      intent: 'Read working tree status', source: 'background', cwd,
+    }
+    const [branchRecord, firstRead] = await Promise.all([
       this.commands.run({ argv: ['branch', '--show-current'], intent: 'Read current branch', source: 'background', cwd }),
-      // -uall：未跟踪文件逐个列出，不折叠成目录条目；批量暂存的白名单
-      // 依赖“每个未暂存条目都是精确文件路径”。
-      // --no-optional-locks：状态读取只允许读，不能为了刷新 stat 缓存而改写索引。
-      // 否则真实 sparse index 在 index.sparse=false 时会先被这次前置 status 展开，
-      // 既破坏磁盘索引，也让后续格式判断看到错误状态。
-      this.commands.run({ argv: ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], intent: 'Read working tree status', source: 'background', cwd }),
+      this.commands.run(request),
     ])
+    // 截断可能恰好切在路径中间。只采用重读得到的独立快照，账本仍保留两次调用，
+    // 但不把大段输出存入每次刷新都要跨 IPC 传输的历史记录。
+    const retry = firstRead.ok && firstRead.outputTruncated
+      ? await this.commands.runCapturingOutput({ ...request, maxOutputBytes: STATUS_RETRY_BYTES, retainOutput: false })
+      : null
+    const record = retry?.record ?? firstRead
     const operation = this.operationInProgress(cwd)
-    if (!statusRecord.ok) return { ok: false, error: '无法读取工作区状态。请确认仓库仍可访问后刷新。', path: cwd, branch: '', files: [], operation, records: [branchRecord, statusRecord] }
-    return { ok: true, path: cwd, branch: branchRecord.stdout.trim() || 'DETACHED HEAD', files: parseStatus(statusRecord.stdout), operation, records: [branchRecord, statusRecord] }
+    const records = [branchRecord, record]
+    if (!record.ok || record.outputTruncated) {
+      const error = record.outputTruncated
+        ? '工作区状态超出可读取上限（输出被截断），请先精简改动后重试。'
+        : '无法读取工作区状态。请确认仓库仍可访问后刷新。'
+      return { ok: false, error, path: cwd, branch: '', files: [], operation, records }
+    }
+    const files = parseStatus(retry ? redactCredentials(retry.stdout) : record.stdout)
+    return { ok: true, path: cwd, branch: branchRecord.stdout.trim() || 'DETACHED HEAD', files, operation, records }
   }
 
   // Reported to the UI so an in-progress merge/rebase is explained instead of
@@ -412,14 +427,14 @@ class RepositoryService {
       lineSupport,
     }
   }
-  stage(path) { return isPath(path) ? this.run(['add', '--', path], 'Stage file', 'user') : Promise.resolve(this.invalid('Stage file', 'Invalid file path.')) }
+  stage(path) { return isPath(path) ? this.run(fileArgs(['add'], [path]), 'Stage file', 'user') : Promise.resolve(this.invalid('Stage file', 'Invalid file path.')) }
   async unstage(path) {
     if (!isPath(path)) return this.invalid('Unstage file', 'Invalid file path.')
     // A repository with no commit yet has no HEAD, so `git restore --staged`
     // fails with "could not resolve HEAD". Git is the authority for which form
     // works, so probe HEAD instead of guessing from repository state.
     const head = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD'], 'Check HEAD for unstage')
-    const argv = head.ok ? ['restore', '--staged', '--', path] : ['reset', '--', path]
+    const argv = fileArgs(head.ok ? ['restore', '--staged'] : ['reset'], [path])
     return this.run(argv, 'Unstage file', 'user')
   }
   stageAll() { return this.run(['add', '-A'], 'Stage all changes', 'user') }
@@ -435,7 +450,7 @@ class RepositoryService {
     const unstagedPaths = new Set(state.files.filter((file) => file.area === 'unstaged').map((file) => file.path))
     const offenders = normalized.paths.filter((path) => !unstagedPaths.has(path))
     if (offenders.length) return this.rejectedStage(`所选文件已不在未暂存区，请刷新后重试。（${offenders.join('、')}）`, paths)
-    return this.run(['add', '--', ...normalized.paths], 'Stage selected files', 'user')
+    return this.run(fileArgs(['add'], normalized.paths), 'Stage selected files', 'user')
   }
   rejectedStage(reason, paths) {
     return this.commands.recordRejection({ argv: ['add', '--', ...(Array.isArray(paths) ? paths : [])], intent: 'Stage selected files', source: 'user', cwd: this.cwd, stderr: reason, userMessage: reason })
@@ -924,7 +939,15 @@ class RepositoryService {
     }
   }
   commit(message) { return typeof message === 'string' && message.trim() && message.length <= 4096 ? this.run(['commit', '-m', message.trim()], 'Create commit', 'user') : Promise.resolve(this.invalid('Create commit', 'A commit message is required.')) }
-  branches() { return this.run(['branch', '--format=%(refname:short)%00%(HEAD)%00%(objectname:short)'], 'Read local branches').then((record) => ({ record, branches: record.ok ? parseBranches(record.stdout) : [] })) }
+  branches() {
+    // Ask for occupancy only. Full paths can contain newlines and belong to
+    // the on-demand, NUL-delimited worktree inventory.
+    // A same-name tag makes :short return "heads/topic". Strip only the
+    // refs/heads/ prefix so the menu and porcelain inventory agree.
+    const format = '%(refname:lstrip=2)%00%(HEAD)%00%(objectname:short)%00%(if)%(worktreepath)%(then)+%(end)'
+    return this.run(['branch', '--format=' + format], 'Read local branches')
+      .then(record => ({ record, branches: record.ok ? parseBranches(record.stdout) : [] }))
+  }
   commits() {
     // Graph layout needs children before their parents even when commit dates
     // are skewed; `--topo-order` guarantees that, unlike plain date ordering.
@@ -1059,7 +1082,7 @@ class RepositoryService {
       if (!branchResult.branches.some((branch) => branch.name === filters.branch)) return this.rejectHistoryQuery('所选分支已不存在，请刷新分支列表后重试。', filters)
     }
     if (filters.filePath) {
-      const tracked = await this.run(['ls-files', '--error-unmatch', '--', filters.filePath], 'Verify tracked history query file')
+      const tracked = await this.run(fileArgs(['ls-files', '--error-unmatch'], [filters.filePath]), 'Verify tracked history query file')
       if (!tracked.ok) return { ok: false, commits: [], reason: '只能按当前已跟踪的文件筛选历史。请重新选择文件或清除文件条件。', filters, record: tracked }
     }
     const search = filters.keyword ? historySearch(filters.keyword) : null
@@ -1070,8 +1093,8 @@ class RepositoryService {
     // metacharacter so both names and emails remain literal Git-side filters.
     if (filters.author) argv.push(`--author=${escapeGitRegexLiteral(filters.author)}`)
     if (filters.branch) argv.push(`refs/heads/${filters.branch}`)
-    if (filters.filePath) argv.push('--', filters.filePath)
-    const record = await this.commands.run({ argv, intent: 'Query commit history', source: 'background', cwd: this.cwd,
+    const scopedArgs = filters.filePath ? fileArgs(argv, [filters.filePath]) : argv
+    const record = await this.commands.run({ argv: scopedArgs, intent: 'Query commit history', source: 'background', cwd: this.cwd,
       ...(search && { filterStdout: search.filter, maxOutputBytes: 1024 * 1024 }) })
     const emptyHistory = !record.ok && /does not have any commits|ambiguous argument|unknown revision|fatal: .*(does not have any commits)/i.test(record.stderr || '')
     const rows = search && record.outputTruncated ? record.stdout.slice(0, record.stdout.lastIndexOf('\n') + 1) : record.stdout
@@ -1151,9 +1174,10 @@ class RepositoryService {
 
   async fileHistory(filePath) {
     if (!isPath(filePath)) return { ok: false, reason: '文件路径无效。', entries: [] }
-    const tracked = await this.run(['ls-files', '--error-unmatch', '--', filePath], 'Verify tracked history file')
+    const tracked = await this.run(fileArgs(['ls-files', '--error-unmatch'], [filePath]), 'Verify tracked history file')
     if (!tracked.ok) return { ok: false, reason: '只能查看已跟踪文件的历史。', entries: [], record: tracked }
-    const record = await this.run(['log', '--no-show-signature', '-50', '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%aI%x1f%D', '--', filePath], 'Read file history')
+    const argv = fileArgs(['log', '--no-show-signature', '-50', '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%aI%x1f%D'], [filePath])
+    const record = await this.run(argv, 'Read file history')
     return { ok: record.ok, path: filePath, record, entries: record.ok ? parseCommits(record.stdout) : [], reason: record.ok ? '' : '无法读取文件历史。请返回提交详情后重试；诊断信息已保留在命令账本。' }
   }
 
@@ -1163,7 +1187,8 @@ class RepositoryService {
     if (!verified.ok) return { ok: false, reason: verified.reason }
     // 不再用 ls-files 校验当前 HEAD 是否跟踪该文件：删除文件的提交里，
     // 文件已从当前工作区消失，但该提交中的 Diff 仍然真实存在。
-    const record = await this.run(['show', '--no-ext-diff', '--format=', verified.hash, '--', filePath], 'Read historical file diff', 'background', undefined, undefined, 1024 * 1024)
+    const argv = fileArgs(['show', '--no-ext-diff', '--format=', verified.hash], [filePath])
+    const record = await this.run(argv, 'Read historical file diff', 'background', undefined, undefined, 1024 * 1024)
     const binary = record.ok && /^Binary files .+ differ$/m.test(record.stdout)
     return { ok: record.ok, hash: verified.hash, path: filePath, record, diff: record.stdout, binary, truncated: record.outputTruncated, reason: record.ok ? '' : '无法读取文件历史差异。请返回文件历史后重试；诊断信息已保留在命令账本。' }
   }
@@ -1250,7 +1275,12 @@ class RepositoryService {
   }
 
   async remoteOverview() {
-    const state = await this.state()
+    // Preview and execution always re-read local state, including the complete
+    // file list for pull protection. The sidebar already has it from repo:state.
+    return this.remoteSummary(await this.state())
+  }
+
+  async remoteSummary(state = null) {
     // 一次 `git remote -v` 同时给出名称与地址：列表与「编辑地址」都用同一份读取结果。
     const details = await this.remotesDetailed()
     const remotesRecord = details.record
@@ -1331,11 +1361,11 @@ class RepositoryService {
     const matching = state.files.filter((file) => file.path === path)
     if (!matching.some((file) => file.area === 'unstaged')) return { ok: false, blocked: true, reason: '只能丢弃当前未暂存的单个文件。', plan: null, state }
     if (matching.some((file) => file.area === 'staged')) return { ok: false, blocked: true, reason: '该文件包含已暂存内容，不能直接丢弃未暂存改动。', plan: null, state }
-    const tracked = await this.run(['ls-files', '--error-unmatch', '--', path], 'Check tracked file for discard')
+    const tracked = await this.run(fileArgs(['ls-files', '--error-unmatch'], [path]), 'Check tracked file for discard')
     if (!tracked.ok) return { ok: false, blocked: true, reason: '未跟踪文件不会被 GitGlass 删除或丢弃。', plan: null, state, tracked }
-    const diff = await this.run(['diff', '--', path], 'Read discard diff summary')
+    const diff = await this.run(fileArgs(['diff'], [path]), 'Read discard diff summary')
     if (!diff.ok || !diff.stdout) return { ok: false, blocked: true, reason: '没有可丢弃的未暂存文本差异。', plan: null, state, diff }
-    return { ok: true, blocked: false, kind: 'discard', path, diff: diff.stdout, state, plan: this.plan(['restore', '--worktree', '--', path], 'Discard unstaged file changes', operationId) }
+    return { ok: true, blocked: false, kind: 'discard', path, diff: diff.stdout, state, plan: this.plan(fileArgs(['restore', '--worktree'], [path]), 'Discard unstaged file changes', operationId) }
   }
 
   async executeDiscard(path, operationId) {

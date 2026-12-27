@@ -41,6 +41,21 @@ describe('V0.5.6 real history query', () => {
     expect(commands.history().filter((record) => record.intent !== 'Fixture').every((record) => record.source === 'background')).toBe(true)
   }, 20_000)
 
+  it('uses the exact file for tracking checks and history searches with pathspec characters', async () => {
+    const { repository, cwd, commands } = await fixture()
+    const run = argv => commands.run({ argv, cwd, intent: 'Fixture', source: 'background' })
+    for (const file of ['note1.txt', 'note[1].txt']) {
+      fs.writeFileSync(path.join(cwd, file), file)
+      await run(['--literal-pathspecs', 'add', '--', file])
+      await run(['commit', '-m', 'note ' + file])
+      if (file === 'note1.txt') expect((await repository.queryHistory({ filePath: 'note[1].txt' })).ok).toBe(false)
+    }
+    for (const keyword of ['', 'note']) {
+      const result = await repository.queryHistory({ filePath: 'note[1].txt', keyword })
+      expect(result.commits.map(commit => commit.subject)).toEqual(['note note[1].txt'])
+    }
+  }, 20_000)
+
   it('searches identity, message body and SHA inside the chosen scope without duplicating commits', async () => {
     const { repository, cwd, commands } = await fixture()
     await commands.run({ argv: ['commit', '--allow-empty', '-F', '-'], input: 'Ben test\n\n' + '长'.repeat(30000) + '测试正文', cwd, source: 'background', intent: 'Fixture' })

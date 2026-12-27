@@ -33,7 +33,11 @@
 
 ### 日常工作区
 
-- 按改动块或文件暂存，批量选择文件，撤销暂存并创建提交。
+- 用标签打开多个仓库，按 **Ctrl+Tab** 回到各自的草稿、文件和历史视图，保留原有暂存区。
+- 在分支菜单打开「管理工作树」，用独立目录处理另一条分支。新建、锁定、解锁和移除工作树前，都可以先核对实际命令。[了解操作步骤](docs/design.md#并行处理同一仓库的两个任务)
+- [工作树目录不可用](docs/design.md#工作树目录不可用)时，核对原路径和 Git 原因，重新连接磁盘或在 Git 中修复关联后点击「复查」。复查不会解锁或移除工作树。
+- 按行、改动块或整个文件暂存，批量选择文件，撤销暂存并创建提交。
+- 同一区域超过 100 个文件时，按相对路径筛选，在筛选框内用 **Page Up / Page Down** 翻页。“选中本页”会保留其他页的勾选。“暂存所选”按所有勾选项执行，每次最多 200 个文件，路径总长不超过 8192 个字符。
 - 创建、切换和合并本地分支，预览获取（Fetch）、拉取（Pull）和推送（Push）操作。
 - 临时要切换任务时，用 Stash 搁置未提交的改动，回来后再应用到工作区。
 
@@ -90,17 +94,22 @@ git --version
 
 ## 开发
 
+先安装 Git 和 [.node-version](.node-version) 指定的 Node.js 版本，在仓库根目录执行以下命令。
+
 ```powershell
-npm install
+npm ci
+npm run prepare:electron
 npm run dev
 ```
 
-深入资料请参阅[架构说明](docs/architecture.md)、[设计](docs/design.md)、[QA 报告](docs/archive/qa-v0.4.md)、[发布说明](docs/releasing.md)和[贡献指南](CONTRIBUTING.md)。
+[文档导航](docs/README.md) · [功能规范](docs/README.md#功能索引) · [贡献指南](CONTRIBUTING.md) · [发布流程](docs/releasing.md)
 
 <!-- section:security -->
 ## 安全边界
 
 GitGlass 在本机调用 Git，无需注册 GitGlass 账号。获取、拉取和推送会与配置的远程仓库通信。公开分享命令账本或诊断信息前，请检查路径、远程地址和输出中是否含有敏感信息。
+
+[会话恢复](docs/design.md#重启后继续工作)默认关闭。在「设置 → 启动与恢复」开启标签恢复后，应用会在本机保存仓库路径、标签顺序和视图。要保存提交草稿，另勾选「同时恢复受保护的提交草稿」。草稿由当前 Windows 账户保护，路径和视图仍可读。请保留原来的 GitGlass 用户数据目录。只复制会话文件到新的配置目录，可能无法恢复草稿。取消勾选会删除普通会话中保存的草稿，当前窗口的编辑内容会保留。
 
 请通过 [GitHub Issues](https://github.com/chukui2005/GitGlass/issues) 报告安全问题。
 
