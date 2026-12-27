@@ -1092,18 +1092,20 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     try {
       const result = await gitglass.openRepository(item.path);
       if (!result?.ok) {
+        if (fromTab) return { ok: false, message: result?.message || GENERIC_GIT_FAILURE };
         setLedgerOpen(true);
         setLedgerFilter("background");
         setNotice({ type: "error", text: result?.message || GENERIC_GIT_FAILURE });
         await refreshLedger();
         // 路径已在磁盘上消失：给出中文原因并把它从最近列表移除，而不是静默失败。
-        if (!fromTab && (result?.missing || item.exists === false)) {
+        if (result?.missing || item.exists === false) {
           await forgetRecentRepository(item.path, { silent: true });
         }
         return;
       }
-      await applyOpenedRepository(result);
+      return await applyOpenedRepository(result);
     } catch {
+      if (fromTab) return { ok: false, message: GENERIC_GIT_FAILURE };
       setLedgerOpen(true);
       setLedgerFilter("background");
       setNotice({ type: "error", text: GENERIC_GIT_FAILURE });

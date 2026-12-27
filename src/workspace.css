@@ -112,6 +112,17 @@
 }
 .tab-confirm { width: min(420px, 80vw); }
 .tab-confirm-body { padding: 0 18px 6px; }
+.tab-recovery .tab-confirm-body p { margin: 8px 0; }
+.tab-recovery [role="alert"] { color: var(--orange-ink); }
+.tab-recovery .recovery-close { margin-right: auto; color: var(--muted); }
+.recovery-draft-label { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 6px; }
+.tab-recovery textarea {
+  display: block; width: 100%; min-height: 64px; max-height: 32vh; resize: vertical;
+  border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 9px;
+  color: var(--text); background: var(--sidebar); font: var(--font-body)/var(--line-body) var(--mono);
+}
+.tab-recovery textarea:focus { outline: 2px solid var(--ring); outline-offset: 1px; }
+.recovery-hint { color: var(--muted); font-size: var(--font-secondary); }
 @media (forced-colors: active) {
   .repository-tab-item [aria-selected="true"] { border-top: 3px solid Highlight; }
   .picker-search:focus-within { outline: 2px solid Highlight; }

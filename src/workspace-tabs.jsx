@@ -32,10 +32,15 @@ export function useRepositoryTabs({ session, current, loading, setLoading, setNo
   const lastClosed = workspace.closed[0];
   const dismiss = () => setDialog(null);
 
-  function select(path) {
+  async function select(path) {
     if (loading || !path) return;
-    dismiss();
-    if (path !== current.path || current.unavailable) openPath({ path }, { fromTab: true });
+    if (path === current.path && !current.unavailable) { dismiss(); return; }
+    if (!dialog) opener.current = document.activeElement;
+    if (dialog?.type !== "recover") dismiss();
+    const result = await openPath({ path }, { fromTab: true });
+    if (result?.ok === false) {
+      setDialog({ type: "recover", path, message: result.message });
+    } else dismiss();
   }
 
   async function closeTab(path) {
@@ -63,7 +68,8 @@ export function useRepositoryTabs({ session, current, loading, setLoading, setNo
   }
 
   return {
-    tabs, dialog, lastClosed, select, dismiss, closeTab, requestClose,
+    tabs, dialog, lastClosed, select, dismiss, closeTab, requestClose, loading,
+    recoveryDraft: dialog?.type === "recover" ? drafts.get(dialog.path) : null,
     show: () => present({ type: "list" }),
     reopen: () => select(lastClosed),
     cycle: (direction) => select(cyclePath(paths, current.path, direction)),
@@ -212,11 +218,51 @@ export function WorkspaceDialog({ title, className = "", onClose, onBack, tools,
   );
 }
 
+function RecoveryDialog({ manager }) {
+  const { dialog, loading, recoveryDraft } = manager;
+  const draft = useRef(null);
+  const retry = useRef(null);
+  useEffect(() => {
+    if (!loading) retry.current?.focus();
+  }, [loading, dialog]);
+  return (
+    <WorkspaceDialog title={t("暂时无法打开仓库")} className="tab-recovery" busy={loading} onClose={manager.dismiss}>
+      <div className="tab-confirm-body">
+        <code dir="auto">{dialog.path}</code>
+        <p role="alert">{t(dialog.message)}</p>
+        <p>{t("恢复原目录后可重试。当前仓库和工作文件不会改变。")}</p>
+        {recoveryDraft && <>
+          <div className="recovery-draft-label">
+            <label htmlFor="recovery-draft">{t("提交草稿（只读）")}</label>
+            <button type="button" className="text-action" onClick={() => {
+              draft.current.focus();
+              draft.current.select();
+            }}>{t("选中草稿")}</button>
+          </div>
+          <textarea id="recovery-draft" dir="auto" spellCheck={false} autoComplete="off"
+            ref={draft} value={recoveryDraft} readOnly rows={5} />
+          <p className="recovery-hint">{t("可手动复制草稿。草稿不会自动填入其他仓库。")}</p>
+        </>}
+      </div>
+      <div className="workspace-dialog-actions">
+        {manager.tabs.some(tab => tab.path === dialog.path) && (
+          <button className="text-action recovery-close" type="button" disabled={loading}
+            onClick={() => manager.requestClose(dialog.path)}>{t("关闭标签")}</button>
+        )}
+        <button className="secondary-button" type="button" disabled={loading} onClick={manager.dismiss}>{t("返回工作区")}</button>
+        <button className="primary-button" type="button" disabled={loading} data-initial-focus ref={retry}
+          onClick={() => manager.select(dialog.path)}>{loading ? t("正在重试…") : t("重试打开")}</button>
+      </div>
+    </WorkspaceDialog>
+  );
+}
+
 export function RepositoryPicker({ manager, onOpen, children }) {
   const [search, setSearch] = useState("");
   const list = useRef(null);
   const query = search.trim().toLowerCase();
   const matches = manager.tabs.filter(tab => [tab.path, tab.branch].some(value => value?.toLowerCase().includes(query)));
+  if (manager.dialog.type === "recover") return <RecoveryDialog manager={manager} />;
   if (manager.dialog.type === "close") {
     return (
       <WorkspaceDialog key="close" title={t("关闭有草稿的标签？")} onClose={manager.dismiss} className="tab-confirm">
