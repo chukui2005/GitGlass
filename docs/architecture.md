@@ -26,6 +26,10 @@ The Electron main process exposes a small context-isolated preload surface. The 
 
 ### CommandRecord is the audit boundary
 
+Each workbench activation owns services bound to one canonical worktree root. The [repository context](../electron/repository-context.cjs) checks the activation generation before dispatch. Writes and repository switches exclude each other. A slow read can finish with its original services, even after a switch.
+
+The window retains at most 300 records across all tabs. A tab receives only the records initiated from its root, including any retained from earlier visits. For example, a safety check started in A can run Git inside linked worktree B. The record appears in A and its `cwd` still reports B. Opening another tab does not start a separate background refresh loop.
+
 `GitCommandService` is the only module that imports `node:child_process` and invokes the user's local `git` executable. It always calls `spawn('git', argv, { shell: false })`. A shell command string is never constructed for execution; `displayCommand` exists only for presentation.
 
 Each attempt becomes an immutable `CommandRecord` before it is returned to any IPC handler:
@@ -49,7 +53,9 @@ Credentials never reach the ledger: `redactCredentials()` strips `scheme://user:
 
 ### Renderer API contract
 
-All methods below are exposed as `window.gitglass`; none expose Electron objects or a process handle.
+The [preload bridge](../electron/preload.cjs) exposes `window.gitglass.getWorkspace()` for the initial snapshot. It contains `generation`, `activePath`, `tabs`, `enabled`, `unreadable` and `error`. Call `window.gitglass.forRepository(snapshot.generation)` for repository methods, including updates that save or restore a draft. A successful activation returns a new snapshot. The renderer rebuilds its bridge and workbench from that snapshot.
+
+Window preferences, recent repositories, update status and event subscriptions remain on `window.gitglass`. The renderer receives no process handles or Electron objects.
 
 | Method | Response shape | Ledger effect |
 | --- | --- | --- |
@@ -79,15 +85,23 @@ All methods below are exposed as `window.gitglass`; none expose Electron objects
 | `executeFirstPush(request, operationId)` | `{ execution, ok, upstream, state, overview }` | one `user` record, then upstream and count re-reads |
 | `prepareRemote(kind)` | `{ ok, blocked, reason, plan, overview }` | background remote safety reads; plan is not a ledger entry |
 | `executeRemote(kind, operationId)` | `{ execution, ok, blocked, reason, plan, overview }` | repeats safety reads, then appends one user record with the planned operation ID |
-| `openRepository(path)` | `{ ok, path, state, execution }` or `{ ok: false, message }` | one `background` `rev-parse --show-toplevel` record |
+| `chooseRepository()`, `openRepository(path)` | `{ ok, path, state, execution, workspace }`, an error message or picker cancellation | Background root resolution and branch/status reads for the destination |
+| `closeRepository(root)` | `{ ok, workspace }` with successor state when applicable, or an error message | Only reads needed to activate the next tab |
+| `rememberWorkspaceView(view)` | Boolean for an active tab's commit message and history mode | None |
+| `setWorkspaceRestore(enabled)` | `{ ok, workspace }` | None |
+| `listWorktrees()` | `{ ok, trees, branches, reason? }` | Bounded inventory reads |
+| `openWorktree(root)` | The same successful response as `openRepository` | Verifies the directory and its registration before switching |
+| `chooseWorktreeParent()` | A parent path or cancellation | None |
+| `prepareWorktree(input)` | `{ ok, plan, reason? }` | Background safety checks only |
+| `executeWorktree(request)` | `{ ok, execution, inventory?, reason? }` | Checks again, records the user action or rejection, and verifies the result after a successful command |
 | `chooseCloneTarget()` | `{ canceled: true }` or `{ canceled: false, path }` | none (a folder picker, no Git command) |
 | `prepareClone(request)` | `{ ok, blocked, reason, plan, target, existingEmpty, name, parent, source }` | none; the plan is not a ledger entry |
-| `executeClone(request)` | `{ ok, path, state, target, plan, execution }` or `{ ok: false, reason, target, execution }` | one `user` `Clone repository` record, then one `background` `rev-parse --show-toplevel` record on success |
+| `executeClone(request)` | `{ ok, path, state, target, plan, execution, workspace }` or `{ ok: false, reason, target, execution }` | One user clone record, then background resolution and status reads on success |
 | `getRecentRepositories()` | `[{ path, name, exists }]` newest first, at most five | read-only, no record |
 | `forgetRecentRepository(path)` | same list after removal | read-only, no record |
 | `onRepositoryChanged(listener)` | subscription; callback receives `{ reason: 'head' \| 'refs' \| 'index' }` | none (watcher never writes the repository) |
 
-`file` is `{ path, area: 'staged' | 'unstaged' }`. `branches` contains `{ name, current, hash }`; `commits` contains `{ hash, parents, subject, author, authoredAt }`. A plan's `argv` is the exact Git argument array (for example `['switch', 'feature/report']`); `displayCommand` includes the executable. The renderer must display a planned branch command as a proposal until `executeBranch` returns an `execution` record; it must never add a plan to the ledger.
+`file` is `{ path, area: 'staged' | 'unstaged' }`. `branches` contains `{ name, current, hash }` plus an `occupied` flag for branches checked out elsewhere; `commits` contains `{ hash, parents, subject, author, authoredAt }`. A plan's `argv` is the exact Git argument array (for example `['switch', 'feature/report']`); `displayCommand` includes the executable. The renderer must display a planned branch command as a proposal until `executeBranch` returns an `execution` record; it must never add a plan to the ledger.
 
 ### State flow
 
@@ -102,13 +116,16 @@ Renderer intent -> preload IPC -> RepositoryService -> GitCommandService
 
 Failures are data, not exceptions hidden from the UI: stderr, exitCode, stdout and cwd stay in their CommandRecord for copy and inspection.
 
-### Renderer structure (0.6.5)
+### Renderer structure
 
-`src/main.jsx` is the App shell only: workspace state (files, diff, commit message, ledger, notices), the refresh pipeline, repository switching, and the JSX that places the three panes. The domain logic lives in hooks, and the presentational pieces live in one components module:
+`App` owns the shared window state. A `Workbench` mounts for each activation and owns live repository data, pending operations and the three panes.
 
 | File | Owns |
 | --- | --- |
 | `src/main.jsx` | App shell + JSX, refresh/ledger pipeline, repository open/switch, notice banner, global shortcuts, command palette wiring |
+| `src/use-workspace-session.js` and `src/workspace-model.js` | Bind the bridge, restore per-root views and keep drafts in the window |
+| `src/workspace-tabs.jsx` | Tab strip, keyboard focus, search, close confirmation and reopening |
+| `src/worktree-dialog.jsx`, `src/worktree-form.jsx` and `src/worktree-model.js` | Inventory, typed requests, command review and confirmation |
 | `src/use-history-review.js` | history mode, filters (draft/applied), query sequence, commit selection + detail cache, compare pair, file history, Esc semantics |
 | `src/use-safety-plans.js` | discard / delete-merged-branch / reflog rescue / branch switch plans and the recovery panel |
 | `src/use-remote-overview.js` | remote overview and the fetch/push/pull plans (the plan needs the overview, so both live here) |
@@ -131,9 +148,23 @@ The ledger keeps up to 300 records in memory and re-reads all of them through `g
 
 ### Startup and workspace state
 
-`RecentRepositories` (`electron/recent-repositories.cjs`) keeps the last five opened repository roots in `userData/recent-repos.json`; only local paths are stored. Startup order is: `GITGLASS_REPOSITORY`, then an update restart draft, then the most recent path that still exists on disk. A missing, oversized or damaged list is ignored rather than blocking launch. `chooseRepository` records the resolved worktree root, not the folder the user picked.
+`RecentRepositories` (`electron/recent-repositories.cjs`) keeps the last five resolved roots in `userData/recent-repos.json`. A missing, oversized or damaged list is ignored. Startup tries `GITGLASS_REPOSITORY`, then the update resume directory. With session restore enabled, it tries the saved active root followed by the other saved tabs. Otherwise it tries recent repositories. The first successful root becomes active. Other tabs do not launch Git or install watchers.
+
+[RepositoryContext](../electron/repository-context.cjs) creates fresh services for each activation. The renderer binds calls to that generation and remounts the workbench when it changes. A switch takes the same exclusive slot as a write and validates the new root before replacing the current services. A read already in progress keeps its original directory. A later request from that view is rejected even if the user has since returned to the same path. See the [real preload tests](../tests/ui/workspace-main.test.cjs).
+
+[WorkspaceSession](../electron/workspace-session.cjs) defaults to memory only. Opting in writes version 1 of `userData/workspace-session.json` in plain text. The file stores ordered roots, the active root, commit messages and each tab's history mode. The renderer alone remembers file selection, history filters, ledger settings and closed drafts until exit. Disk writes coalesce for 350 ms and flush on switch and quit. A same-directory rename replaces the saved copy after a complete write. The bounds are 64 tabs, 65,536 UTF-16 code units per message and 2 MiB total. An unreadable file requires explicit confirmation to clear. Disabling restore deletes the file without changing the current window or recent repositories.
 
 `WindowStateStore` (`electron/window-state.cjs`) keeps the main window's last bounds in `userData/window-state.json` under the same fault-tolerance rules: a missing, oversized or damaged file falls back to defaults instead of blocking launch. `resolveLaunchBounds()` turns that state into launch options — the default size is 80% of the primary work area capped at 1400×940 and never below `minWidth`/`minHeight` (1024×680), so a 1366×768 laptop gets a window that fits. A saved position only survives when the saved rectangle still intersects some display's work area by at least 200×100 px with at least half of a 64px title strip visible; otherwise the window is centered again and the size falls back to the default. Sizes are clamped against the display the window will actually appear on, so a window saved on a now-disconnected large monitor shrinks to the primary work area. `trackWindowBounds()` records `resize`/`move` readings while skipping maximized, minimized and full-screen states (the Windows `-32000` minimized coordinates and maximized bounds must never reach the file) and writes the last normal bounds once on `close`; a failed write never blocks closing.
+
+### Linked worktrees
+
+The [worktree manager](../src/worktree-dialog.jsx) loads on demand. The regular branch query includes a boolean occupancy marker from Git's `%(worktreepath)` atom. The full paths come from [the inventory reader](../electron/worktree-inventory.cjs) using `git worktree list --porcelain -z`. Truncated, ambiguous or malformed output blocks operations. The reader checks the active root, common Git directory and both directions of each linked checkout's registration. A stale entry remains visible. Opening rechecks its identity after loading status and before activating the new services.
+
+[WorktreeService](../electron/worktree-service.cjs) takes typed creation, checkout, lock, unlock and removal requests. A preview belongs to the activation that created it. The main process holds the arguments and a snapshot for five minutes. Confirmation consumes the plan, repeats validation and compares the complete snapshot. The renderer supplies only an operation ID and, for removal, the exact branch name. The command record and subsequent verification have separate outcomes. No write is retried automatically.
+
+[Creation](../electron/worktree-creation.cjs) accepts one new child of a real parent outside existing repositories. A new branch starts at the verified commit of HEAD or a local branch. Checking out an idle local branch requires an unambiguous ref. Git receives neither a reset flag nor a force flag. A failed hook can leave a branch or directory behind. GitGlass preserves both for inspection.
+
+[Removal](../electron/worktree-removal.cjs) requires a closed, unlocked linked checkout on an attached local branch. The service checks operation markers, special index flags, files and directories, Git attributes, blob IDs and porcelain status including ignored content. The safety reads are bounded to 2 MiB per command. Their output stays out of the ledger while the owning worktree retains the command and actual working directory. A failed check blocks the operation. Only Git removes the directory. A closed tab’s draft is shown for copying before removal. The renderer retires its view, draft and recent entry only after GitGlass verifies the directory is gone and the branch still points to the same commit. External processes can still race the final check, so users should stop editing the target before confirming. The [real Git fixtures](../tests/integration/worktree-manage.integration.test.cjs) and [two-launch Electron flow](../tests/ui/worktree-window.test.cjs) cover the primary paths.
 
 ### Working tree status limits
 
@@ -160,15 +191,17 @@ A failed or truncated retry invalidates the snapshot even if the last visible pa
 
 #### Recent repositories switcher
 
-`electron/repository-opener.cjs` holds the single "resolve a folder to a worktree root" routine: `path.resolve` → `git rev-parse --show-toplevel` → set the current repository and remember the resolved root. Both the folder dialog (`repo:choose`) and the top-bar switcher (`repo:open`) go through it, so the renderer-supplied string is never trusted as a repository root, and there is exactly one `rev-parse` record shape.
+[The repository opener](../electron/repository-opener.cjs) asks Git for the top-level directory and resolves its canonical filesystem path. The folder picker may start inside a checkout. A remembered tab or recent repository must still be that root. A missing nested checkout cannot silently redirect the user to its parent. Activation follows a successful status read and any additional identity checks requested by the worktree manager.
+
+The command service clears inherited Git settings that could select a different worktree, index or object store. Trusted operations can supply an explicit temporary index. After activation it checks the identities of the root and its Git directory before running commands there. Setting `GIT_CEILING_DIRECTORIES` to the parent also bounds repository discovery if the checkout disappears during a command. See the [repository isolation tests](../tests/integration/repository-context.integration.test.cjs).
 
 `repo:recent` and `repo:recent:forget` are registered outside the operation gate: the list must be readable before any repository is open and while a long network operation is running. `forget` rejects non-strings, NUL characters and oversized paths with a Chinese error. `describeRecent()` recomputes `exists` on every call (never cached), so a repository deleted outside GitGlass is shown as missing instead of being opened. Selecting a missing entry reports the reason and removes it.
 
 #### Automatic refresh
 
-`electron/repository-watcher.cjs` watches the resolved git directory, `refs`, `refs/heads` and `logs` with `fs.watch({ persistent: false })`. Filenames are classified into three reasons: `head` (HEAD/ORIG_HEAD/MERGE_HEAD/rebase-merge/…, plus `logs/HEAD`), `refs` (everything inside `refs/` or `refs/heads/`, `packed-refs`, the `refs`/`logs` directory entries) and `index`. The classification is directory-aware because `fs.watch` reports bare names: a branch created as `refs/heads/feature` arrives as `feature`, and the `logs` directory entry only means "some reflog changed" (usually a ref), so it is reported as `refs` instead of pretending to be `head`. Per-ref reflogs below `logs/` are ignored: the matching `refs/*` event already reports the same change, so they would only double the refresh.
+[The watcher](../electron/repository-watcher.cjs) follows the active Git directory, its logs and its refs. It reads both a normal `.git` directory and the `gitdir:` pointer used by linked worktrees. For a linked checkout, a validated `commondir` adds the shared refs tree and `packed-refs`. Changes to another worktree's HEAD and index stay local to that worktree. Recursive refs watches include nested branches and remote-tracking references.
 
-Events are coalesced with a leading edge plus a trailing debounce: the first event of a quiet period is reported immediately, further events are merged (highest-priority reason wins, `head` > `refs` > `index`) and reported once the burst has been quiet for 800 ms, and a burst that never pauses is still reported every 2 s. That keeps a 200-ref fetch or a batch of branches to a handful of notifications instead of one per file: measured on Windows, 200 refs written by one `git update-ref --stdin` produce ~1200 filesystem events but two notifications, while `git commit`/`git checkout -b` report a leading `index`/`refs` within ~50 ms and a merged `head` ~800 ms later. `notifyIgnored(1500)` opens a silent window around the six channels that write the repository, so GitGlass never reports its own writes as an external change; reads open a shorter index-only window instead, because `repo:state` runs `git status`, which may rewrite `.git/index` while an external HEAD/ref change still has to be reported. The watcher follows every `openRepository()` success and is closed on repository switch, window close and quit.
+The first event fires immediately. Later events in a burst are grouped until 800 ms of quiet, with a maximum wait of 2 seconds. HEAD changes take priority over refs and index changes. Writes temporarily silence the watcher. Status reads suppress index notifications only, so an external branch or HEAD change still reaches the workbench. Switching roots, closing the window and quitting stop the old watcher.
 
 The renderer subscribes once and reads the latest `refreshAll` from a ref, then performs a silent refresh (no notice, no ledger open) on `repo:changed` and on window focus. A one-second quiet window after each refresh suppresses self-triggered loops; `head` and `refs` events bypass it because only `git status`-style reads rewrite `.git/index`, while HEAD/refs writes always come from outside the app (our own writes are already silenced in the main process). Watching can fail silently (network drives, restricted filesystems), so `RepositoryWatcher.watch()` reports `false` when no directory could be watched, dying handles report through an `onError` callback once the last one is gone, and the main process exposes the result as `watcher:state` / `watcher:changed` (`{ active }`). The renderer announces the loss once per failure streak and offers a manual "重新读取本地状态（不联网）" command in the palette only while automatic refresh is unavailable; the remote entry's title spells out that fetching goes online (issue #21).
 
