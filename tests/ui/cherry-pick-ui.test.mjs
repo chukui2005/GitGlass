@@ -13,6 +13,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { renderApp } from '../support/render-app.mjs'
+import '../support/english-catalog.mjs'
 import { I18nProvider, hasChinese, setActiveLanguage } from '../../src/i18n.js'
 import { CherryPickContext } from '../../src/cherry-pick-panel.jsx'
 import {

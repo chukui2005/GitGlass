@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { countBySource, filterLedgerRecords, formatLedgerOutput, glanceSummary, groupBackgroundRecords, intentLabel, ledgerGlanceRecord, recordDurationLabel, recordStatusLabel, recordTypeLabel, refreshedRecords, reuseUnchangedRecords } from '../../src/workbench-ledger.js'
+import '../support/english-catalog.mjs'
 import { setActiveLanguage } from '../../src/i18n.js'
 
 it('retains refresh grouping only for records in the current bounded snapshot', () => {

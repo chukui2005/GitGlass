@@ -4,6 +4,21 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   base: './',
   plugins: [react()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Separate shared libraries without pulling the on-demand dialogs
+          // or their application dependencies into the first render.
+          includeDependenciesRecursively: false,
+          groups: [
+            { name: 'react', test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/ },
+            { name: 'icons', test: /[\\/]node_modules[\\/]@phosphor-icons[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
   clearScreen: false,
   test: {
     globals: true,

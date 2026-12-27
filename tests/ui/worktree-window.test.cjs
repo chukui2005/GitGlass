@@ -9,8 +9,10 @@ it('moves between two real worktrees through the shipped bridge, commits only in
   const { main, git, directory } = repo
   const profile = path.join(directory, 'profile')
   const linked = path.join(directory, 'repair')
+  // Keep status read-only while the two diff processes have the Windows
+  // index open. A concurrent stat-cache replacement can fail with EACCES.
   const snapshot = () => Promise.all([
-    git(['rev-parse', 'HEAD']), git(['branch', '--show-current']), git(['status', '--porcelain=v1', '-z']),
+    git(['rev-parse', 'HEAD']), git(['branch', '--show-current']), git(['--no-optional-locks', 'status', '--porcelain=v1', '-z']),
     git(['diff']), git(['diff', '--cached']), fs.readFileSync(path.join(main, 'private.md'), 'utf8'),
   ])
   const launch = stage => {

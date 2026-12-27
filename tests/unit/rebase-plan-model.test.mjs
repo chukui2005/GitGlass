@@ -6,6 +6,7 @@ import {
   rebaseReasonText,
   toggleRebaseFixup,
 } from '../../src/rebase-plan-model.js'
+import '../support/english-catalog.mjs'
 import { setActiveLanguage, t } from '../../src/i18n.js'
 
 // 交互式变基计划面的纯逻辑：顺序调整只允许在已有条目之间移动，第一条不能设为

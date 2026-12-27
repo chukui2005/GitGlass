@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { renderApp } from '../support/render-app.mjs'
+import '../support/english-catalog.mjs'
 import { I18nProvider, hasChinese, setActiveLanguage } from '../../src/i18n.js'
 import { RevertContext } from '../../src/revert-panel.jsx'
 import {
