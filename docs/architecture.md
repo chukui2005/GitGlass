@@ -225,7 +225,7 @@ The Fetch action opens a plan. GitGlass runs the planned fetch only after the us
 
 ## Working tree and index
 
-The status panel keeps the complete list from Git. Each area with more than 100 files renders one page, filters by repository-relative path and computes duplicate labels across the whole area. Checking a page adds its visible paths to the selection. Refresh drops entries that left the unstaged area. Only the reviewed file persists across tab switches. [Batch limits](../electron/file-args.mjs) apply to the entire selection and the main process revalidates every path. For filenames containing Git pathspec syntax, staging, unstaging and discard use `--literal-pathspecs` so a filename cannot match a second file on another page.
+The status panel keeps the complete list from Git. Each area with more than 100 files renders one page, filters by repository-relative path and computes duplicate labels across the whole area. Checking a page adds its visible paths to the selection. Refresh drops entries that left the unstaged area. Only the reviewed file persists across tab switches. [Batch limits](../electron/file-args.mjs) apply to the entire selection and the main process revalidates every path. For filenames containing Git pathspec syntax, staging, unstaging, discard, file history and single-file commit diffs use `--literal-pathspecs` so a filename cannot match a second file on another page.
 
 ### Diff hunk boundary (0.6.9)
 
