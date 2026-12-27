@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.2-beta.1](https://github.com/chukui2005/GitGlass/compare/v0.7.1...v0.7.2-beta.1) (2026-12-27)
+
+### Features
+
+* edit conflict blocks and resume paused operations from the ledger ([03e1bf2](https://github.com/chukui2005/GitGlass/commit/03e1bf2b60189b1f823dfdff3d13bc6ae520a43a))
+* compare branch tips and guard conflict writes and recovery plans ([2166df3](https://github.com/chukui2005/GitGlass/commit/2166df330caac21994788f95dc647cfed01882df))
+* refine workbench focus, compact layouts and history search (#116) ([b6cfcb6](https://github.com/chukui2005/GitGlass/commit/b6cfcb65a0be87c59e44cb165b4dfcf34159e552))
+
 ## [0.7.1](https://github.com/chukui2005/GitGlass/compare/v0.7.0...v0.7.1) (2026-12-27)
 
 ### Features
