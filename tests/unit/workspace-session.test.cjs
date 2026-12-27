@@ -25,6 +25,16 @@ afterEach(() => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
+it('sends only lightweight tab metadata when a different repository is activated', () => {
+  session.activate(first)
+  session.update(draft)
+  session.activate(second)
+  expect(session.snapshot(false).tabs).toEqual([
+    { path: first, historyMode: true }, { path: second, historyMode: false },
+  ])
+  expect(session.snapshot().tabs[0].commitMessage).toBe(draft.commitMessage)
+})
+
 it('keeps ordinary drafts only in memory until restoration is enabled', () => {
   expect(session.update(draft)).toBe(false)
   session.activate(first)

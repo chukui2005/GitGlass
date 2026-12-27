@@ -272,6 +272,16 @@ export function reuseUnchangedRecords(previous, next) {
 }
 
 
+// Retain grouping only for records still in the bounded main-process ledger.
+// A separate, ever-growing id map would outlive evicted records.
+export function refreshedRecords(previous, next, cycle) {
+  const cycles = new Map(previous.map(record => [record.id, record.refreshCycleId]))
+  return reuseUnchangedRecords(previous, next.map(record => {
+    const id = cycles.get(record.id) || (record.source === 'background' && cycle)
+    return id ? { ...record, refreshCycleId: id } : record
+  }))
+}
+
 // 只输出固定词表与数值。命令参数、意图、仓库路径、输出和异常文本均可能含私人数据。
 const shareableVerbs = new Set([
   'add', 'apply', 'branch', 'checkout', 'cherry-pick', 'clone', 'commit', 'diff',

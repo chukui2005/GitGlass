@@ -44,6 +44,35 @@ afterEach(() => {
   fs.rmSync(sandbox, { recursive: true, force: true })
 })
 
+it('hands the validated startup read to one mount and expires it on a change or switch', async () => {
+  const opened = await context.open(first, { startup: true })
+  expect(context.takeInitialRead()).toBe(opened.state)
+  expect(context.takeInitialRead()).toBeNull()
+  await context.open(first, { startup: true })
+  context.invalidateInitialRead()
+  expect(context.takeInitialRead()).toBeNull()
+  await context.open(first, { startup: true })
+  await context.open(second)
+  expect(context.takeInitialRead()).toBeNull()
+  await context.open(first, { startup: true })
+  fs.renameSync(path.join(first, '.git'), path.join(first, 'moved-admin'))
+  expect(context.takeInitialRead()).toBeNull()
+})
+
+it('avoids a second status for the sidebar but still validates a remote action with fresh Git state', async () => {
+  await context.open(first)
+  const { repository, commandService } = context.active
+  const statusCount = () => commandService.history().filter(record => record.intent === 'Read working tree status').length
+  expect(statusCount()).toBe(1)
+  expect(await repository.remoteSummary()).toMatchObject({ ok: true, state: null, remotes: [] })
+  expect(statusCount()).toBe(1)
+  fs.writeFileSync(path.join(first, 'later.txt'), 'new')
+  const plan = await repository.prepareRemote('pull')
+  expect(statusCount()).toBe(2)
+  expect(plan.blocked).toBe(true)
+  expect(plan.overview.state.files.some(file => file.path === 'later.txt')).toBe(true)
+})
+
 it('isolates the selected worktree and index from the launching process while allowing an explicit scratch index', async () => {
   const gitDir = path.join(first, '.git')
   vi.stubEnv('GIT_DIR', gitDir)

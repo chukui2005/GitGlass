@@ -148,6 +148,8 @@ The ledger keeps up to 300 records in memory and re-reads all of them through `g
 
 ### Startup and workspace state
 
+The startup renderer can consume the root validation result once. A watcher event, failed watcher, write, switch, expired three-second window or changed directory identity invalidates that hand-off. Opening another tab transfers the selected directory's validated state and lightweight tab metadata. The renderer releases the opening file array after mount. It keeps refresh group IDs only on records that remain in the bounded ledger. The remote sidebar uses the branch from the same refresh without another status scan. Explicit remote actions still read a complete, independent state.
+
 `RecentRepositories` (`electron/recent-repositories.cjs`) keeps the last five resolved roots in `userData/recent-repos.json`. A missing, oversized or damaged list is ignored. Startup tries `GITGLASS_REPOSITORY`, then the update resume directory. With session restore enabled, it tries the saved active root followed by the other saved tabs. Otherwise it tries recent repositories. The first successful root becomes active. Other tabs do not launch Git or install watchers.
 
 [RepositoryContext](../electron/repository-context.cjs) creates fresh services for each activation. The renderer binds calls to that generation and remounts the workbench when it changes. A switch takes the same exclusive slot as a write and validates the new root before replacing the current services. A read already in progress keeps its original directory. A later request from that view is rejected even if the user has since returned to the same path. See the [real preload tests](../tests/ui/workspace-main.test.cjs).

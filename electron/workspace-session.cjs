@@ -91,13 +91,15 @@ class WorkspaceSession {
     return true
   }
 
-  snapshot() {
+  snapshot(includeDrafts = true) {
     return {
       enabled: this.enabled,
       unreadable: this.unreadable,
       error: this.error,
       activePath: this.activePath,
-      tabs: [...this.tabs].map(([root, view]) => ({ path: root, ...view })),
+      tabs: [...this.tabs].map(([root, view]) => includeDrafts
+        ? { path: root, ...view }
+        : { path: root, historyMode: view.historyMode }),
     }
   }
 

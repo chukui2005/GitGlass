@@ -1229,7 +1229,12 @@ class RepositoryService {
   }
 
   async remoteOverview() {
-    const state = await this.state()
+    // Preview and execution always re-read local state, including the complete
+    // file list for pull protection. The sidebar already has it from repo:state.
+    return this.remoteSummary(await this.state())
+  }
+
+  async remoteSummary(state = null) {
     // 一次 `git remote -v` 同时给出名称与地址：列表与「编辑地址」都用同一份读取结果。
     const details = await this.remotesDetailed()
     const remotesRecord = details.record

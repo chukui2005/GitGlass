@@ -25,6 +25,14 @@ export function useWorkspaceSession(api) {
   }, [api, attempt])
 
   const generation = workspace?.generation
+  // The workbench captures its initial read on mount. Keep the long-lived
+  // session free of file arrays once the hand-off completes.
+  useEffect(() => {
+    if (workspace?.opened) {
+      setWorkspace(current => current?.generation === generation ? { ...current, opened: null } : current)
+    }
+  }, [generation, workspace?.opened])
+
   const gitglass = useMemo(() => generation != null && api.forRepository
     ? { ...api, ...api.forRepository(generation) }
     : api, [api, generation])

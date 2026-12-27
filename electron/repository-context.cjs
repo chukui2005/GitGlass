@@ -35,6 +35,7 @@ class RepositoryContext {
     this.active = createServices(null)
     this.generation = 0
     this.exclusive = false
+    this.initialRead = null
   }
 
   async run(generation, exclusive, handler) {
@@ -51,17 +52,32 @@ class RepositoryContext {
   }
 
   activate(scope) {
+    this.invalidateInitialRead()
     this.active = scope
     this.generation++
     this.onActivate(scope.repository.cwd)
   }
 
+  // Only the first renderer mount can reuse the startup validation. A read
+  // used by a write preflight or by any later refresh always runs Git.
+  invalidateInitialRead() {
+    clearTimeout(this.initialRead?.expiry)
+    this.initialRead = null
+  }
+
+  takeInitialRead() {
+    const pending = this.initialRead
+    this.invalidateInitialRead()
+    if (!pending || this.active !== pending.scope || !pending.scope.commandService.worktree.isCurrent()) return null
+    return pending.state
+  }
+
   // Called inside an exclusive IPC (or during launch before the window exists).
   // Validate with fresh services before replacing the current ones. A failed
   // status read must not retarget further writes or move the watcher.
-  async open(candidate, { requireRoot = false, remember = true, validateRoot = null, beforeActivate = null } = {}) {
+  async open(candidate, { requireRoot = false, remember = true, validateRoot = null, beforeActivate = null, startup = false } = {}) {
     let next
-    return openRepositoryPath({
+    const result = await openRepositoryPath({
       candidate,
       requireRoot,
       validateRoot,
@@ -78,6 +94,12 @@ class RepositoryContext {
         this.activate(next)
       },
     })
+    if (startup && result.ok && this.active === next) {
+      const expiry = setTimeout(() => this.invalidateInitialRead(), 3000)
+      expiry.unref?.()
+      this.initialRead = { scope: next, state: result.state, expiry }
+    }
+    return result
   }
 
   clear() {
