@@ -49,6 +49,9 @@ export function summarizeRun({ totalMs, marks, peakMemoryKb }) {
   // 主指标：优先 ready-to-show（首帧可显示），没等到就退到 did-finish-load。
   const readyMark = READY_MARKS.find((name) => name in byMark) ?? null
   const readyAt = readyMark === null ? null : byMark[readyMark]
+  // 老版本在建窗前等待更新服务。延迟初始化后，更新可能晚于首帧，甚至没有打点。
+  const createdAt = byMark['window-created']
+  const windowStart = byMark['updates-ready'] < createdAt ? byMark['updates-ready'] : byMark.whenReady
   const memory = marks.find((mark) => READY_MARKS.includes(mark.mark) && mark.memory)?.memory ?? null
   return {
     totalMs,
@@ -56,7 +59,7 @@ export function summarizeRun({ totalMs, marks, peakMemoryKb }) {
     bootstrapMs: readyAt === null ? null : totalMs - readyAt,
     phases: Object.fromEntries(PHASE_MARKS.filter((name) => name in byMark).map((name) => [name, byMark[name]])),
     updaterMs: 'updates-ready' in byMark && 'whenReady' in byMark ? byMark['updates-ready'] - byMark['whenReady'] : null,
-    windowMs: 'window-created' in byMark && 'updates-ready' in byMark ? byMark['window-created'] - byMark['updates-ready'] : null,
+    windowMs: createdAt >= windowStart ? createdAt - windowStart : null,
     paintMs: readyAt !== null && 'window-created' in byMark ? readyAt - byMark['window-created'] : null,
     memory,
     peakMemoryKb,
@@ -189,8 +192,8 @@ function printReport(report) {
   push('== 中位数 ==')
   push(`  进程启动 → 渲染层就绪（${med.readyMark ?? '未观测到'}）：${med.totalMs} ms`)
   push(`  其中 Electron 引导（main.cjs 之前）：${med.bootstrapMs} ms`)
-  push(`  其中更新服务初始化（app.whenReady → updates.initialize 完成）：${med.updaterMs ?? '—'} ms`)
-  push(`  其中建窗（updates-ready → new BrowserWindow）：${med.windowMs ?? '—'} ms`)
+  push(`  更新服务就绪（相对 app.whenReady，可与建窗和首屏重叠）：${med.updaterMs ?? '—'} ms`)
+  push(`  建窗（从 app.whenReady 起，旧版扣除建窗前等待更新服务的时间）：${med.windowMs ?? '—'} ms`)
   push(`  其中首屏（window-created → 渲染层就绪）：${med.paintMs ?? '—'} ms`)
   const observed = Object.entries(med.phases)
   if (observed.length > 0) push(`  阶段时间戳（相对 main.cjs 载入）：${observed.map(([name, ms]) => `${name}=${ms}ms`).join('，')}`)

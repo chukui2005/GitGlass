@@ -134,6 +134,19 @@ describe('startup report', () => {
     expect(summary.peakMemoryKb).toBe(200_000)
   })
 
+  it.each([null, 498, 618])('measures window creation independently of deferred updates at %s ms', (updatesAt) => {
+    const marks = [
+      { mark: 'whenReady', ms: 308 },
+      { mark: 'window-created', ms: 380 },
+      { mark: 'ready-to-show', ms: 556 },
+    ]
+    if (updatesAt !== null) marks.push({ mark: 'updates-ready', ms: updatesAt })
+    const summary = summarizeRun({ totalMs: 688, marks })
+    expect(summary.windowMs).toBe(72)
+    expect(summary.updaterMs).toBe(updatesAt === null ? null : updatesAt - 308)
+    expect(summary.paintMs).toBe(176)
+  })
+
   it('keeps the probe inert unless GITGLASS_STARTUP_PROBE names a file', () => {
     const noop = createStartupProbe(null)
     expect(noop('whenReady')).toBeUndefined()
