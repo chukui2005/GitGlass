@@ -40,24 +40,38 @@ Wondering what **Pull** does? Preview the plan before running it, then inspect t
 - Stage selected lines, hunks, or entire files, select multiple files, unstage changes, and commit.
 - With more than 100 files in a group, filter by relative path and press **Page Up / Page Down** in the filter to browse. **Select page** keeps earlier selections. **Stage selected** includes checked files on all pages, up to 200 files and 8,192 path characters per operation.
 - Create, switch, and merge local branches. Preview fetch, pull, and push operations.
+- Resolve text conflicts in a three-pane editor. Keep either side or both, edit each block and preview the full file. Writing the result and staging it are separate steps.
 - Use Git stash to set unfinished changes aside and reapply them when you return.
 
 ### History and review
 
 - Filter commit history by keyword, author, branch, or file. Follow the history of a single file.
 - Compare two commits and inspect change statistics, file lists, and line-by-line diffs.
+- Compare local or remote-tracking branches. Swap the direction to see which commits are unique to each side and how the files would change.
 
 ### Safety and recovery
 
+- Resume a stopped cherry-pick or rebase in the workspace. Review the commit, affected paths and exact Git command before continuing, skipping or aborting.
 - Review the diff and type the filename before discarding unstaged changes to a tracked file.
 - Create a rescue branch from an earlier position in the Git reflog.
 - GitGlass leaves force pushes, remote branch deletion, and `git reset --hard` out of the GUI.
+
+<details>
+<summary>See a manual edit in the three-pane conflict editor</summary>
+
+![Resolving the second conflict during a rebase. The two sides set font size to 14 and 13. The edited result uses 17.](docs/assets/readme/conflict-editor-en-us.png)
+
+If neither value fits, type a new one in the middle pane. Choose **Preview result** to review the whole file, then write it and stage it separately.
+
+</details>
 
 <!-- section:download -->
 
 ## Download and install
 
 The [latest stable release](https://github.com/chukui2005/GitGlass/releases/latest) includes a Windows x64 installer and a portable ZIP.
+
+To try branch comparison, the three-pane conflict editor and cherry-pick or rebase recovery, download [0.7.2-beta.1](https://github.com/chukui2005/GitGlass/releases/tag/v0.7.2-beta.1). Stable installs stay on the stable channel.
 
 Git must be on your PATH. Windows builds are unsigned, so SmartScreen may show an “Unknown publisher” warning.
 
@@ -89,7 +103,9 @@ If Git is missing, GitGlass will prompt you to install Git. GitGlass does not bu
 
 ![GitGlass Command Ledger showing a successful git add operation](docs/assets/readme/command-ledger.png)
 
-After a user action, the Command Ledger keeps the actual command, its source, working directory, result, and exit status available for review. Technical output stays collapsed unless you need it.
+Press **Ctrl+J** to review a Git command, its source, working directory and exit status. The ledger identifies local file writes and requests rejected before execution. It leaves conflict editor text out of the record.
+
+If a cherry-pick or rebase stops, expand the entry to return to the current conflict or pending operation. GitGlass refreshes the workspace and asks you to review and confirm any action before it runs.
 
 <!-- section:development -->
 
