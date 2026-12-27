@@ -13,7 +13,8 @@
 | 临时切换任务或处理冲突 | [搁置与恢复](design.md#临时切换任务) · [区分两种冲突](design.md#处理冲突) |
 | 排查 Git 操作失败 | [查看命令账本](design.md#查看命令账本) · [命令执行与诊断](architecture.md#commandrecord-is-the-audit-boundary) |
 | 本地启动并修改代码 | [开发环境](../README.zh-CN.md#开发) · [架构](architecture.md) · [工作台交互](design.md) · [工程规范](conventions.md) |
-| 检查安装包与启动速度 | [性能测量](size-and-performance.md) · [更新验证](updates.md#validation) · [0.7.0 候选包验收](archive/qa-0.7.0.md#windows-候选包) |
+| 检查安装包与启动速度 | [性能测量](size-and-performance.md) · [更新验证](updates.md#validation) · [0.7.0 线上升级](archive/qa-0.7.0.md#正式发布与跨版本升级) · [0.7.1 候选包验收](archive/qa-0.7.1.md#windows-候选包) |
+| 复测大仓库、失效目录与草稿恢复 | [两版实测](size-and-performance.md#多仓库与大改动列表) · [场景与代码对照](archive/qa-0.7.1.md#openspec-对照) · [退出保存](archive/qa-0.7.1.md#退出保存回归) |
 | 维护仓库或发布版本 | [CI 与权限](ci-cd.md) · [发布流程](releasing.md) |
 
 ## 功能索引
@@ -33,7 +34,7 @@
 | [合并与恢复](../openspec/specs/merge-recovery/spec.md) | [冲突处理](architecture.md#merge-and-conflict-boundary-0611-pr-2) | [merge-service](../electron/merge-service.cjs) · [repository-service](../electron/repository-service.cjs) | [合并](../tests/integration/merge.integration.test.cjs) · [救援分支](../tests/integration/safety-recovery.integration.test.cjs) |
 | [遴选、撤销与交互式变基](../openspec/specs/history-operations/spec.md) | [提交操作](architecture.md#commit-operations) | [cherry-pick-service](../electron/cherry-pick-service.cjs) · [revert-service](../electron/revert-service.cjs) · [interactive-rebase-service](../electron/interactive-rebase-service.cjs) | [遴选](../tests/integration/cherry-pick.integration.test.cjs) · [撤销](../tests/integration/revert.integration.test.cjs) · [变基](../tests/integration/interactive-rebase.integration.test.cjs) |
 | [应用设置](../openspec/specs/preferences/spec.md) | [桌面偏好](architecture.md#desktop-preferences) | [preferences-store](../electron/preferences-store.cjs) · [editor-service](../electron/editor-service.cjs) | [配置](../tests/unit/preferences-store.test.cjs) · [编辑器](../tests/integration/editor.integration.test.cjs) |
-| [应用更新](../openspec/specs/application-updates/spec.md) | [更新服务](updates.md#main-process-boundaries) | [update-service](../electron/update-service.cjs) | [更新与安装](../tests/unit/update-service.test.cjs) |
+| [应用更新](../openspec/specs/application-updates/spec.md) | [更新服务](updates.md#main-process-boundaries) | [update-service](../electron/update-service.cjs) · [update-recovery](../electron/update-recovery.cjs) | [更新与安装](../tests/unit/update-service.test.cjs) · [重启草稿](../tests/unit/update-recovery.test.cjs) |
 
 ## OpenSpec
 

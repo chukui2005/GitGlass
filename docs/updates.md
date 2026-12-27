@@ -27,7 +27,7 @@ Errors distinguish incomplete releases, unavailable release feeds, invalid respo
 
 ## Restoring a workspace after an update
 
-When you choose **Restart and update**, GitGlass saves the active repository path, view and directory identity. Beginning with 0.7.1, [UpdateRecovery](../electron/update-recovery.cjs) protects the current nonempty draft with the local Windows account before writing it to `updates.json`. The path and view stay readable. This one-time save does not enable [session restore](design.md#重启后继续工作). Drafts in other tabs survive only if those tabs are open and protected draft restore is enabled. Back up other work before restarting. The ZIP build uses manual updates.
+When you choose **Restart and update**, GitGlass saves the active repository path, view and directory identity. Beginning with 0.7.1, [UpdateRecovery](../electron/update-recovery.cjs) protects the current nonempty draft with the local Windows account before writing it to `updates.json`. The path and view stay readable. Keep the original GitGlass profile and Windows account. Copying only `updates.json` may leave the draft unreadable. This one-time save does not enable [session restore](design.md#重启后继续工作). Drafts in other tabs survive only if those tabs are open and protected draft restore is enabled. Back up other work before restarting. The ZIP build uses manual updates.
 
 GitGlass checks the worktree root and Git administration directory before and after the Windows call. It awaits the ordinary session save in the selected mode. If Git is busy, the record cannot be saved, or the worktree changes, the app stays open. Resolve the issue and click again. Installer failure rolls back only that attempt's restart record.
 
