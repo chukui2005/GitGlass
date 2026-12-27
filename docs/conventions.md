@@ -101,7 +101,7 @@ npm run test:coverage   # vitest run --coverage：四个百分数都要过阈值
 - **不要用 `eslint-disable` 大面积压规则。** 确需 disable 时只覆盖最小范围，并在同一行写 `-- 理由`（例：`// eslint-disable-next-line no-control-regex -- 这里就是要匹配控制字符`）。
 - **不要用 `// @ts-ignore`。** 只有第三方类型边界确实无法标注时才用，且同一行写理由；优先补 JSDoc `@param` / `@returns` / `@typedef`。
 - `tsc` 的 `include` 覆盖**主进程 + 已经有单测的纯逻辑模块 + `src/use-*.js` 的领域 hook**。`src/main.jsx` 与 `src/workbench-ui.jsx` 暂不纳入：JSX 类型化要先补 `@types/react` / `@types/react-dom`（见 [improvement-plan.md](archive/improvement-plan.md)）。
-- 覆盖率 `include` 是 `src/**/*.{js,jsx}` + `electron/**/*.cjs`；`exclude` 只剩 `electron/main.cjs`、`electron/preload.cjs` —— 这两个只在 Electron 子进程里运行，v8 的进程内覆盖率看不到，实际覆盖由 `tests/ui/` 的真实启动探针负责。`src/main.jsx` 在 0.6.5 拆成 hook + 展示组件后已纳入统计（由 `tests/ui/*.test.mjs` 的真渲染用例覆盖）。**新增 exclude 必须在覆盖率配置旁写明理由。**
+- 覆盖率 `include` 是 `src/**/*.{js,jsx}` + `electron/**/*.{cjs,mjs}`，包含预览与执行共用的命令参数和显示模块。仅排除在 Electron 子进程中执行的 `electron/main.cjs` 和 `electron/preload.cjs`，由 `tests/ui/` 的真实启动探针验证。`src/main.jsx` 由 `tests/ui/*.test.mjs` 的渲染用例覆盖。**新增 exclude 必须在覆盖率配置旁写明理由。**
 - 普通 `npm test` / `npm run build` 不带覆盖率、不生成 `coverage/`；`coverage/` 已在 `.gitignore` 里。
 - 实际覆盖率见最新 CI 的测试报告，阈值以 [Vite 配置](../vite.config.mjs) 为准。
 
