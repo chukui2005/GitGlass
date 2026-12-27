@@ -7,6 +7,7 @@ export function workspaceFromSnapshot(snapshot) {
     paths: tabs.map(tab => tab.path),
     generation: snapshot?.generation ?? 0,
     enabled: snapshot?.enabled === true,
+    mode: snapshot?.mode ?? (snapshot?.enabled ? 'protected' : 'off'),
     unreadable: snapshot?.unreadable === true,
     error: snapshot?.error || '',
     views: new Map(tabs.map(tab => [tab.path, { historyMode: tab.historyMode, commitMessage: tab.commitMessage }])),

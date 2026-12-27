@@ -69,6 +69,66 @@ it('restores two independent drafts across real window restarts and deletes the 
   }
 }, 180_000)
 
+it('preserves the last keystroke, verifies saved identities across restarts and clears only explicitly selected data', async () => {
+  buildApplication()
+  const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-privacy-')))
+  const profile = path.join(sandbox, 'profile')
+  const file = path.join(profile, 'workspace-session.json')
+  const roots = ['customer', 'billing'].map(name => path.join(sandbox, name, 'api'))
+  const original = path.join(sandbox, 'original')
+  const replacement = path.join(sandbox, 'other')
+  const init = async cwd => {
+    fs.mkdirSync(cwd, { recursive: true })
+    expect((await new GitCommandService().run({
+      cwd, argv: ['init', '-b', 'main'], source: 'background', intent: 'Create privacy fixture',
+    })).ok).toBe(true)
+    fs.writeFileSync(path.join(cwd, 'note.txt'), cwd)
+  }
+  const launch = stage => {
+    expect(runProbe('workspace-window.cjs', '[WORKSPACE-WINDOW] ', {
+      attempts: 1, env: { GITGLASS_WORKSPACE_SANDBOX: sandbox, GITGLASS_WORKSPACE_STAGE: stage },
+    })).toBe(stage)
+  }
+  try {
+    fs.mkdirSync(profile)
+    for (const root of roots) await init(root)
+    fs.writeFileSync(path.join(profile, 'recent-repos.json'), JSON.stringify({ paths: roots }))
+    fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({
+      language: { locale: 'en-US' }, appearance: { theme: 'dark', accent: 'teal' },
+    }))
+    fs.writeFileSync(file, JSON.stringify({
+      version: 1, activePath: roots[0],
+      tabs: roots.map((root, i) => ({ path: root, historyMode: false, commitMessage: i ? 'B draft' : 'old' })),
+    }))
+    launch('privacy-now')
+    const raw = fs.readFileSync(file, 'utf8')
+    expect(raw).not.toMatch(/commitMessage|immediate exit|末次编辑|B draft/)
+    const saved = JSON.parse(raw)
+    expect(saved).toMatchObject({ version: 2, mode: 'protected', drafts: expect.any(String) })
+    expect(saved.tabs[0].identity).toBeTruthy()
+    fs.renameSync(roots[0], original)
+    await init(roots[0])
+    launch('privacy-replaced')
+    expect(fs.existsSync(path.join(roots[0], '.git', 'index'))).toBe(false)
+    fs.renameSync(roots[0], replacement)
+    fs.renameSync(original, roots[0])
+    launch('privacy-tabs')
+    const onlyTabs = JSON.parse(fs.readFileSync(file, 'utf8'))
+    expect(onlyTabs.mode).toBe('tabs')
+    expect(onlyTabs).not.toHaveProperty('drafts')
+    expect(onlyTabs.tabs[0].historyMode).toBe(true)
+    launch('privacy-restore')
+    const damaged = Buffer.from(saved.drafts, 'base64')
+    damaged[Math.floor(damaged.length / 2)] ^= 1
+    fs.writeFileSync(file, JSON.stringify({ ...saved, drafts: damaged.toString('base64') }))
+    launch('privacy-damaged')
+    expect(fs.existsSync(file)).toBe(false)
+    expect(fs.readdirSync(profile).filter(name => name.startsWith('workspace-session.json'))).toEqual([])
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
+  }
+}, 180_000)
+
 it('can copy an offline draft and reconnect the original checkout without giving its replacement any state', async () => {
   buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-reconnect-')))

@@ -112,7 +112,7 @@ npm run dev
 
 GitGlass runs Git locally without a GitGlass account. Fetch, pull, and push communicate with your configured remote. Check paths, remote URLs, and command output for sensitive information before sharing diagnostics.
 
-Session restore is off by default. Enable it in Settings to keep open repository paths, commit drafts and view modes across restarts. The [local session file](docs/architecture.md#startup-and-workspace-state) is plain text. Turning the option off deletes this copy and keeps the current window open.
+Session restore is off by default. In Settings, enable **Restore repository tabs and views at startup** to save open paths, tab order and views. To keep commit drafts too, select **Also restore protected commit drafts**. Windows protects draft text for your current account. Paths and views stay readable in the [local session file](docs/architecture.md#startup-and-workspace-state). Turning off draft restore removes saved session drafts and keeps your current edits in the window.
 
 Please report security concerns through [GitHub Issues](https://github.com/chukui2005/GitGlass/issues).
 

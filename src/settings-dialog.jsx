@@ -24,27 +24,37 @@ import { t } from "./i18n.js";
 function WorkspaceRestoreSetting({ session }) {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const { enabled, error, unreadable } = session.workspace;
+  const [retryMode, setRetryMode] = useState(null);
+  const { enabled, mode, error, unreadable } = session.workspace;
   async function configure(next) {
     if (busy) return;
     setBusy(true);
     try {
-      await session.configure(next);
+      const saved = await session.configure(next);
+      setRetryMode(saved ? null : next);
     } finally {
       setBusy(false);
       setConfirm(false);
     }
   }
   return (
-    <fieldset className="settings-group" aria-busy={busy}>
+    <fieldset className="settings-group restore-session-field" aria-busy={busy}>
       <legend>{t("启动与恢复")}</legend>
       <label className="restore-session">
         <input type="checkbox" checked={enabled} disabled={busy || unreadable}
-          aria-describedby="restore-help" onChange={event => configure(event.target.checked)} />
-        {t("启动时恢复仓库标签和提交草稿")}
+          aria-describedby="restore-help" onChange={event => configure(event.target.checked ? "tabs" : false)} />
+        {t("启动时恢复仓库标签和视图")}
       </label>
       <p className="settings-hint" id="restore-help">
-        {t("在本机应用数据目录以明文保存打开的路径、草稿和视图。关闭后会清除这份会话，保留当前窗口内容。")}
+        {t("在本机保存打开的目录、顺序和视图。关闭后删除本地会话，保留当前窗口内容。")}
+      </p>
+      <label className="restore-drafts">
+        <input type="checkbox" checked={mode === "protected"} disabled={busy || !enabled || unreadable}
+          aria-describedby="draft-help" onChange={event => configure(event.target.checked ? "protected" : "tabs")} />
+        {t("同时恢复受保护的提交草稿")}
+      </label>
+      <p className="settings-hint" id="draft-help">
+        {t("先开启标签恢复。草稿由当前 Windows 账户保护，路径和视图仍可读。取消勾选会移除已保存的普通草稿。")}
       </p>
       {error && <p role="alert" className="settings-error">{t(error)}</p>}
       {unreadable && (
@@ -59,8 +69,8 @@ function WorkspaceRestoreSetting({ session }) {
           )}
         </div>
       )}
-      {enabled && error && (
-        <button type="button" className="secondary-action" disabled={busy} onClick={() => configure(true)}>{t("重试保存")}</button>
+      {!unreadable && error && (enabled || retryMode !== null) && (
+        <button type="button" className="secondary-action" disabled={busy} onClick={() => configure(retryMode ?? mode)}>{t("重试保存")}</button>
       )}
     </fieldset>
   );
