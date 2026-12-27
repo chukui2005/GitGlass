@@ -3,7 +3,7 @@
 // Scenario A: history → base → plan → fixup → confirm → real rewrite → verified
 //             order, messages and file contents.
 // Scenario B: reorder → conflict → real rebase state survives a window restart →
-//             abort (terminal command, exactly as the UI names it) restores HEAD.
+//             review all three recovery plans, then abort externally to restore HEAD.
 // The preload runs the production InteractiveRebaseService, so every click goes
 // through the same code the main process registers behind rebase:prepare/execute.
 // Every checkpoint below re-reads the repository with an independent Git call.
@@ -298,6 +298,26 @@ async function runScenarioA(repo) {
   }
 }
 
+async function inspectRecovery(js) {
+  return waitUntil(() => js(`(() => {
+    const root = document.querySelector('.operation-recovery')
+    if (!root?.querySelector('[data-action="abort"]:not(:disabled)')) return false
+    return {
+      commit: root.querySelector('code')?.title,
+      hint: root.querySelector('.conflict-hint')?.textContent.trim(),
+      actions: [...root.querySelectorAll('button')].map(item => [item.getAttribute('aria-label'), item.disabled]),
+    }
+  })()`), '变基恢复操作')
+}
+
+async function previewRecovery(js, action) {
+  await clickWhenEnabled(js, '.operation-recovery [data-action="' + action + '"]', '预览恢复操作 ' + action)
+  const command = await waitUntil(() => js(`document.querySelector('.recovery-command code')?.textContent`), '恢复命令')
+  await clickTextWhenEnabled(js, '取消', '.recovery-dialog')
+  await waitUntil(() => js(`!document.querySelector('.recovery-dialog')`), '取消恢复操作')
+  return command
+}
+
 async function runScenarioB(repo) {
   const fixture = buildConflictingRepository(repo)
   let window = createWindow(repo)
@@ -316,13 +336,13 @@ async function runScenarioB(repo) {
   }, '顺序交换后的计划')
   await clickTextWhenEnabled(js, '确认改写')
 
-  // ---- 冲突：冲突面板来自真实索引，横幅给出准确命令。
+  // 核对真实索引、冲突来源及当前可用的操作。
   await waitUntil(() => js(`Boolean(document.querySelector(${JSON.stringify(labelSelector('选择冲突文件 shared.txt'))}))`), '冲突面板列出 shared.txt')
+  const recovery = await inspectRecovery(js)
   const banner = await waitUntil(
     () => js(`(() => { const text = document.querySelector('.app-notice')?.textContent || ''; return text.includes('变基') ? text.trim() : '' })()`),
     '停在变基状态的通知',
   )
-  const conflictHint = await js(`document.querySelector('.conflict-hint')?.textContent.trim() || ''`)
   const continueMergeButton = await js(`Boolean(document.querySelector(${JSON.stringify(labelSelector('继续合并（创建合并提交）'))}))`)
   const conflictState = {
     unmerged: git(repo, ['diff', '--name-only', '--diff-filter=U']).trim().split(/\r?\n/).filter(Boolean),
@@ -339,6 +359,7 @@ async function runScenarioB(repo) {
   const restarted = await restart(window, repo, { expectBranch: '' })
   window = restarted.window
   js = restarted.js
+  const restartRecovery = await inspectRecovery(js)
   const restartBanner = await waitUntil(
     () => js(`(() => { const text = document.querySelector('.app-notice')?.textContent || ''; return text.includes('变基') ? text.trim() : '' })()`),
     '重启后的变基状态横幅',
@@ -351,7 +372,14 @@ async function runScenarioB(repo) {
     '重启后的冲突列表',
   )
 
-  // ---- 中止：界面给出的准确命令把 HEAD 与文件恢复回来。
+  const skipCommand = await previewRecovery(js, 'skip')
+  const abortCommand = await previewRecovery(js, 'abort')
+  const unresolved = git(repo, ['diff', '--name-only', '--diff-filter=U']).trim()
+  git(repo, ['checkout', '--theirs', '--', 'shared.txt'])
+  await clickWhenEnabled(js, '.conflict-resolve', '标记变基冲突已处理')
+  const continueCommand = await previewRecovery(js, 'continue')
+  const stoppedCommit = git(repo, ['rev-parse', 'REBASE_HEAD']).trim()
+
   // 窗口外用真实 Git 命令中止；真实应用会由 .git 的 fs.watch 事件触发刷新，
   // 探针没有 watcher，因此投递同一个事件。
   git(repo, ['rebase', '--abort'])
@@ -367,7 +395,9 @@ async function runScenarioB(repo) {
   return {
     fixture,
     banner,
-    conflictHint,
+    recovery,
+    restartRecovery,
+    previews: { skipCommand, abortCommand, continueCommand, unresolved, stoppedCommit },
     continueMergeButton,
     conflictState,
     restartBanner,

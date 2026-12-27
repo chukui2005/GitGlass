@@ -84,9 +84,10 @@ const OPERATION_LABELS = {
 
 export function operationInProgressNotice(kind) {
   if (!kind) return null;
-  // 合并可以在 GitGlass 里完成或中止（冲突面板），所以这里不再把用户支到终端；
-  // rebase / cherry-pick / revert 仍然只能在终端处理。首版不做安全的继续/中止，
-  // 因此把三种真实恢复方式都写清楚，重启后横幅仍然可见。
+  // 保留未提供操作面板时的命令指引。复合状态不能猜测某一种恢复命令。
+  if (kind === "ambiguous") {
+    return { type: "error", text: "检测到多个操作标记。请在终端运行 git status 核对现场，暂不执行恢复操作。" };
+  }
   if (kind === "merge") {
     return { type: "error", text: "仓库正在进行合并；请在冲突面板解决冲突后继续或中止。" };
   }

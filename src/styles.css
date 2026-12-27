@@ -228,6 +228,7 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 
 /* 文件分组用细线和辅助字色区分，文件名与选中行保持主文字层级。 */
 .status-panel .panel-heading{margin-bottom:10px}
+.history-branch-heading{flex-wrap:wrap;gap:4px}
 .status-panel{padding:14px 12px}
 .status-panel .file-section{margin-bottom:10px}
 .status-panel .file-section+.file-section{padding-top:8px;border-top:1px solid var(--line)}
@@ -338,6 +339,9 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .ledger-facts dd code{font-size:var(--font-secondary)}
 .ledger-refresh-summary{height:28px;padding:0 8px}
 .ledger-note{padding:6px 14px 2px}
+.ledger-guidance{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:var(--font-secondary);margin:7px 0}
+.ledger-guidance span{color:var(--muted)}
+.ledger-guidance .secondary-action{height:26px;font-size:inherit}
 .ledger-refresh-records{gap:1px}
 .tech-details{margin-top:6px}
 .output-grid{gap:6px;margin-top:6px}
@@ -580,7 +584,15 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .merge-entry{display:grid;gap:2px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);min-width:0}
 .merge-action{width:100%}
 .conflict-panel{display:grid;gap:2px;margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line);min-width:0}
+.operation-recovery{padding:3px 0 10px;min-width:0}
+.recovery-step{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+.recovery-step :is(code,span){font-size:var(--font-secondary);color:var(--muted)}
+.recovery-step code{font-family:var(--mono);user-select:text}
+.recovery-step span{margin-inline-start:auto;font-variant-numeric:tabular-nums}
+.operation-recovery .conflict-actions{flex-wrap:wrap}
 .conflict-row{display:grid;grid-template-columns:minmax(0,1fr) 26px 26px;align-items:center;gap:2px;min-width:0;margin:1px -4px;border-radius:var(--radius-sm)}
+.conflict-row:has(.conflict-edit) .conflict-select{grid-column:1/-1}
+.conflict-edit.text-action{display:inline-flex;align-items:center;gap:5px;justify-self:start;padding:0 5px;height:26px}
 .conflict-row:hover{background:var(--active)}
 .conflict-row.selected{background:var(--blue-soft);box-shadow:inset 2px 0 var(--blue)}
 .conflict-select{display:flex;align-items:center;gap:6px;min-width:0;height:28px;padding:0 5px;border-radius:var(--radius-sm);background:transparent;color:var(--text);font-size:var(--font-secondary);text-align:left}
@@ -595,6 +607,7 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .conflict-actions .secondary-action,.conflict-actions .text-action{height:28px;min-height:0;padding:0 8px;font-size:var(--font-secondary)}
 .conflict-hint{margin:3px 0 0;color:var(--muted);font-size:var(--font-aux);line-height:var(--line-aux)}
 .conflict-entry{color:var(--orange-ink)}
+.conflict-path{margin:6px 0;font:600 var(--font-body)/1.5 var(--mono);overflow-wrap:anywhere}
 .settings-trigger{flex:none;min-width:28px}
 .settings-dialog{width:min(600px,calc(100vw - 40px));max-height:calc(100vh - 32px);padding:0;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface);color:var(--text);box-shadow:var(--shadow-modal);overflow:hidden}
 .settings-dialog[open]{display:flex;flex-direction:column}

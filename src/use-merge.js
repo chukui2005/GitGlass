@@ -33,6 +33,7 @@ const EMPTY_CONFLICTS = Object.freeze({
   mergeInProgress: false,
   mergeHead: "",
   operation: null,
+  recovery: null,
   truncated: false,
   availability: { continue: false, abort: false, mergetool: false },
   reason: "",
@@ -120,7 +121,7 @@ export function useMerge({
       }
       const files = Array.isArray(view.files) ? view.files : [];
       // 冲突视图不再有任何内容时，上一条短句也一起清掉，避免它留给下一次冲突。
-      if (!files.length && view.mergeInProgress !== true) setConflictMessage(null);
+      if (!files.length && view.mergeInProgress !== true && !view.recovery) setConflictMessage(null);
       setConflicts({
         status: view.ok === false ? "error" : "ready",
         repoPath: requestedRepo,
@@ -129,6 +130,7 @@ export function useMerge({
         mergeInProgress: view.mergeInProgress === true,
         mergeHead: asText(view.mergeHead),
         operation: view.operation || null,
+        recovery: view.recovery || null,
         truncated: view.truncated === true,
         availability: {
           continue: view.availability?.continue === true,
@@ -160,7 +162,7 @@ export function useMerge({
    * @param {{ type: string, text: string }} notice
    */
   function reportConflict(notice) {
-    const panelVisible = conflicts.mergeInProgress === true || conflicts.files.length > 0;
+    const panelVisible = conflicts.mergeInProgress === true || conflicts.files.length > 0 || conflicts.recovery;
     if (panelVisible) setConflictMessage(notice);
     else setNotice(notice);
   }
@@ -396,6 +398,7 @@ export function useMerge({
     confirmMergetool,
     selectConflict,
     resolveConflict,
+    reportConflict,
     continueMerge,
     cancelMergeContexts,
   };

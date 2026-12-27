@@ -1,7 +1,7 @@
 // 工作台的展示组件：只接收 props，不做 IPC 调用，所以从 main.jsx 抽出来单独成文件。
 // 结构与类名由真渲染测试（tests/ui/*.test.mjs）、Electron 探针（tests/support/*.cjs）和
 // 样式契约（tests/ui/style-contracts.test.cjs）按 DOM 断言——改结构时同步更新这三处。
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowClockwise,
   CaretDown,
@@ -25,7 +25,7 @@ import { CommitGraph } from "./history-graph.jsx";
 import { presentDiff } from "./diff-presentation.js";
 import { basename, breadcrumbSegments, labelFiles, stageSelectionKey } from "./file-labels.js";
 import { riskLabel } from "./plan-risk.js";
-import { redactedLedgerSummary, formatLedgerOutput, glanceSummary, intentLabel, recordDurationLabel, recordStatusLabel, recordTypeLabel } from "./workbench-ledger.js";
+import { redactedLedgerSummary, formatLedgerOutput, glanceSummary, intentLabel, recordDurationLabel, recordStatusLabel, recordTypeLabel, recoveryCommand, recoveryGuide } from "./workbench-ledger.js";
 import { shortcutLabel } from "./shortcut-policy.js";
 import { getActiveLanguage, t, useI18n } from "./i18n.js";
 import { stageLimits } from "../electron/file-args.mjs";
@@ -648,10 +648,26 @@ export function BatchStageToolbar({ total, checked, paged, loading, onSelectAll,
 }
 
 // 一条命令记录：展开态由组件自己的 state 管，详情只在展开时才挂进 DOM。
+// Opening a modal only affects the review buttons. Keep that flag out of
+// the memoized list and its records, even if a record is expanded.
+const RecoveryDisabled = createContext(false);
+
+function LedgerGuidance({ guide, review }) {
+  const disabled = useContext(RecoveryDisabled);
+  const { t: translate } = useI18n();
+  return (
+    <div className="ledger-guidance">
+      <span>{translate(guide.text)}</span>
+      <button type="button" className="secondary-action" disabled={disabled}
+        onClick={() => review(guide.navigate)}>{translate(guide.label)}</button>
+    </div>
+  );
+}
+
 // 这里用 memo 守住「列表级重渲染」——账本上限 300 条，而 App 会因为自动刷新、
 // 提示条、命令面板等无关状态频繁重渲染；记录对象身份由 reuseUnchangedRecords 保证稳定，
 // 所以没变的那一条不会被重新渲染（展开一条也只影响它自己）。
-export const LedgerEntry = memo(function LedgerEntry({ record }) {
+export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }) {
   useI18n();
   const [expanded, setExpanded] = useState(record.source === "user");
   const [copyStatus, setCopyStatus] = useState("");
@@ -660,8 +676,11 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
   // displayNote 是应用生成的说明，必须随界面语言翻译；真实 Git 命令、路径和
   // 原始诊断仍使用 displayCommand/command/stderr 原样显示。
   const note = record.displayNote ? t(record.displayNote) : "";
-  const transactionNote = Boolean(note);
-  const command = note || record.displayCommand || record.command || t("等待执行结果");
+  const local = record.intent === "Write conflict result";
+  const command = record.rejected ? t("本地校验拒绝，未执行 Git 命令")
+    : note || record.displayCommand || record.command || t("等待执行结果");
+  const commandLabel = record.rejected ? "本地校验" : local ? "本地文件操作" : note ? "索引事务说明" : "实际执行命令";
+  const guide = expanded ? recoveryGuide(record, recovery) : null;
   const failure = record.ok === false;
   const warning = !failure && Boolean(record.stderr);
   const duration = recordDurationLabel(record);
@@ -740,7 +759,7 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
             {/* 按块操作的 argv 里没有文件名：目标文件与块范围随记录单独下发，只在这里展示。 */}
             {record.target && (
               <div>
-                <dt>{t("目标文件")}</dt>
+                <dt>{t(recoveryCommand(record) ? "目标提交" : "目标文件")}</dt>
                 <dd>
                   <code>{record.target}</code>
                 </dd>
@@ -771,13 +790,14 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
               </dd>
             </div>
           </dl>
+          {guide && <LedgerGuidance guide={guide} review={recovery.review} />}
           <div className="command-copy">
-            <span>{transactionNote ? t("索引事务说明") : t("实际执行命令")}</span>
+            <span>{t(commandLabel)}</span>
             <code>{command}</code>
-            <button type="button" onClick={() => copy("command")} aria-label={transactionNote ? t("复制事务说明") : t("复制完整命令")}>
+            {!local && !record.rejected && <button type="button" onClick={() => copy("command")} aria-label={note ? t("复制事务说明") : t("复制完整命令")}>
               <Copy size={13} />
               {copyStatus === "command" ? t("已复制") : t("复制")}
-            </button>
+            </button>}
             <button type="button" onClick={() => copy("summary")} aria-label={t("复制脱敏摘要")}
               title={t("只复制命令类型、来源、状态、退出码和耗时，不含参数、路径和输出。")}>
               {copyStatus === "summary" ? t("已复制") : t("复制脱敏摘要")}
@@ -790,7 +810,7 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
               {record.stderr && (
                 <Output
                   title={t("诊断信息")}
-                  body={record.stderr}
+                  body={local || record.rejected ? t(record.stderr) : record.stderr}
                   danger={failure}
                   warning={warning}
                 />
@@ -799,6 +819,9 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
           )}
           <details className="tech-details">
             <summary>{t("技术详情")}</summary>
+            {record.operationId && (
+              <div className="tech-row"><span>{t("操作标识")}</span><code>{record.operationId}</code></div>
+            )}
             <div className="tech-row">
               <span>argv</span>
               <code>{JSON.stringify(record.argv || [])}</code>
@@ -809,12 +832,13 @@ export const LedgerEntry = memo(function LedgerEntry({ record }) {
                 {record.exitCode ?? "—"}
               </b>
             </div>
-            <div className="tech-row">
+            {!local && !record.rejected && <div className="tech-row">
               <span>{t("原始输出")}</span>
               <code>
-                {t("“命令结果”已把记录分隔符与控制字符转换为可读文本；命令记录中仍保留原始 stdout，用于审计和复制真实命令。")}
+                {record.outputRetained === false ? t("为保护文件内容，仅保留命令和结果状态。")
+                  : t("“命令结果”已把记录分隔符与控制字符转换为可读文本；命令记录中仍保留原始 stdout，用于审计和复制真实命令。")}
               </code>
-            </div>
+            </div>}
           </details>
         </div>
       )}
@@ -1337,6 +1361,7 @@ export function NoRepositoryGuide({ loading, onOpen, onClone }) {
 // 右栏「创建提交」区：标题、已暂存数量、说明、紧凑的批量操作、提交按钮与必要的状态提示。
 // 「提交 N 个文件」直接来自已暂存数量；禁用原因用可见文字说明，不靠 hover 才出现的 title。
 export function CommitInspector({
+  paused = false,
   staged,
   unstaged,
   message,
@@ -1351,8 +1376,8 @@ export function CommitInspector({
   onToggleOverview,
   onOpenStagedFile,
 }) {
-  const ready = staged.length > 0 && Boolean(message.trim());
-  const commitHint = !staged.length
+  const ready = !paused && staged.length > 0 && Boolean(message.trim());
+  const commitHint = paused ? t("请先处理当前 Git 操作或未合并文件。") : !staged.length
     ? t("先暂存要提交的文件")
     : !message.trim()
       ? t("填写提交说明后即可提交")
@@ -1375,7 +1400,7 @@ export function CommitInspector({
         placeholder={t("说明此次改动…")}
         maxLength={4096}
       />
-      {(unstaged.length > 1 || staged.length > 0) && (
+      {!paused && (unstaged.length > 1 || staged.length > 0) && (
         <div className="commit-batch">
           {unstaged.length > 1 && (
             <button type="button" className="text-action" disabled={loading} onClick={() => onOperate("stageAll")}>
@@ -2156,9 +2181,18 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
  * @param {object[]} props.groups
  * @param {string} props.shortcut
  */
+export function CommandLedger({ recoveryDisabled = false, ...props }) {
+  return (
+    <RecoveryDisabled.Provider value={recoveryDisabled}>
+      <LedgerPanel {...props} />
+    </RecoveryDisabled.Provider>
+  );
+}
+
 // 账本整块 memo：`groups` / `counts` 在 main.jsx 里已经 useMemo，回调也改成稳定引用，
 // 于是自动刷新、提示条、命令面板这类无关状态变化不会再重渲染整列记录。
-export const CommandLedger = memo(function CommandLedger({
+const LedgerPanel = memo(function LedgerPanel({
+  recovery = null,
   open,
   onToggle,
   onOpen,
@@ -2257,7 +2291,7 @@ export const CommandLedger = memo(function CommandLedger({
         {open && (
           <>
             <p className="ledger-note">
-              {t("用户操作与系统读取均会记录实际执行的 Git 命令；系统读取仅用于同步界面状态，不修改仓库。")}
+              {t("账本记录实际 Git 命令、本地文件写入和未执行的校验拒绝。后台读取用于同步状态。")}
             </p>
             <div className="ledger-list">
               {groups.length ? (
@@ -2268,6 +2302,7 @@ export const CommandLedger = memo(function CommandLedger({
                     <LedgerEntry
                       key={group.record.id || index}
                       record={group.record}
+                      recovery={group.record.source === "user" ? recovery : null}
                     />
                   ),
                 )

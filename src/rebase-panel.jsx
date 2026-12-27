@@ -7,7 +7,7 @@ import { rebaseReasonText } from "./rebase-plan-model.js";
 // 界面只做四件事：
 //   1. 说清基点、当前分支、原 HEAD、将改写的提交与改写后保留的提交；
 //   2. 展示**主进程校验过的**调整后顺序与每条 fixup 的目标；
-//   3. 说明风险（提交 ID 会变、冲突时停在变基状态、首版只能去终端继续或中止）；
+//   3. 说明风险（提交 ID 会变、冲突时停在变基状态、复杂步骤需终端处理）；
 //   4. 让用户在明确点击「确认改写」后才执行。预览被阻止时只显示主进程给出的原因
 //      和「重新预览」，不提供任何绕过检查的入口。
 //
@@ -168,7 +168,7 @@ export function RebaseContext({ task, loading, preparing, onMove, onToggleFixup,
             {t("改写会替换这些提交的 ID；原 HEAD 仍可通过 git reflog 找回。")}
           </p>
           <p className="inspector-copy">
-            {t("如果发生冲突，Git 会停在变基状态并保留真实冲突文件；首版不提供在应用内继续或中止，请在终端运行 git rebase --continue 或 git rebase --abort。")}
+            {t("变基遇到冲突时，Git 会暂停。请在工作区核对正在重放的提交，解决并暂存冲突。需要额外交互的步骤请在终端处理。")}
           </p>
           {noop && (
             <p className="inspector-hint" role="status">

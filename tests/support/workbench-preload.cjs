@@ -152,12 +152,16 @@ function applyHunkLocator(direction, locator) {
 // RepositoryService。这样真实窗口验收走的仍是「临时索引校验 + index.lock 内
 // 原子替换」的同一条路径，方向由调用的方法决定。
 let lineStagingRepository = null
-async function applyHunkLinesLocator(locator, direction = 'stage') {
+function fixtureRepository() {
   if (!lineStagingRepository) {
     const { GitCommandService } = require('../../electron/git-command-service.cjs')
     const { RepositoryService } = require('../../electron/repository-service.cjs')
     lineStagingRepository = new RepositoryService(new GitCommandService(), () => repository)
   }
+  return lineStagingRepository
+}
+async function applyHunkLinesLocator(locator, direction = 'stage') {
+  const lineStagingRepository = fixtureRepository()
   const result = direction === 'unstage'
     ? await lineStagingRepository.unstageHunkLines(locator)
     : await lineStagingRepository.stageHunkLines(locator)
@@ -291,6 +295,10 @@ contextBridge.exposeInMainWorld('gitglass', {
   installUpdate: async () => ({ ok: false }),
 
   getState: async () => repositoryState(),
+  getConflicts: async () => {
+    const { MergeService } = require('../../electron/merge-service.cjs')
+    return new MergeService(fixtureRepository()).conflicts()
+  },
   // Diff 阅读偏好：探针窗口里的唯一写入方是设置对话框，没有推送通道。
   getDiffReading: async () => ({ ok: true, diffReading: readDiffReading() }),
   setDiffReading: async (diffReading) => {

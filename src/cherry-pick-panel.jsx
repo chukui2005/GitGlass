@@ -82,12 +82,12 @@ export function CherryPickContext({ task, loading, onPrepare, onConfirm, onCance
             {t("将在当前分支创建一个新提交，源提交与源分支保持不变。")}
           </p>
           <p className="inspector-copy">
-            {t("如果目标内容与当前分支冲突，Git 会停在遴选状态并保留真实冲突文件；首版需要在终端继续或放弃。")}
+            {t("遴选遇到冲突时，Git 会暂停。请在工作区解决并暂存文件，再预览继续、跳过或中止操作。")}
           </p>
           {preview.alreadyInHistory && (
             <p className="inspector-hint" role="status">
               <WarningCircle size={15} aria-hidden="true" />
-              {t("该提交已在当前分支历史中；执行后可能没有可应用的变更，Git 会停在遴选状态，需要 git cherry-pick --skip。")}
+              {t("当前分支已包含此提交。若没有可应用的改动，Git 会暂停。核对后可在工作区跳过（git cherry-pick --skip）。")}
             </p>
           )}
           <div className="planned-command">

@@ -1,0 +1,84 @@
+/* Keep actions reachable while scrolling long lines or an entire file. */
+.workspace-dialog.conflict-editor {
+  width: min(1290px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  overflow: hidden;
+}
+.conflict-editor[open] { display: flex; flex-direction: column; }
+.conflict-editor > * { min-width: 0; flex-shrink: 0; }
+.conflict-editor .workspace-dialog-heading { border-bottom: 1px solid var(--line); }
+.conflict-editor .workspace-dialog-heading h2 { white-space: nowrap; }
+.merge-target {
+  flex: 1; min-width: 0; text-overflow: ellipsis; overflow: hidden;
+  white-space: nowrap; font-size: var(--font-secondary); color: var(--muted);
+}
+.merge-edit, .merge-body { display: flex; flex-direction: column; flex-shrink: 1; min-height: 0; }
+.merge-navigation, .merge-version header, .merge-version footer {
+  display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+}
+.merge-navigation {
+  padding: 9px 15px; border-bottom: 1px solid var(--line); color: var(--muted);
+  font-size: var(--font-secondary); font-variant-numeric: tabular-nums;
+}
+.merge-navigation select {
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+  height: 28px; padding-inline: 6px; max-width: 45%; color: var(--text); background: var(--surface);
+}
+.merge-navigation span { margin-inline-start: auto; }
+.merge-navigation progress { width: 106px; height: 8px; accent-color: var(--green); }
+.merge-body { overflow: auto; }
+.conflict-editor pre, .merge-result textarea {
+  font: var(--diff-font-size)/var(--line-diff) var(--mono); text-align: left;
+  tab-size: var(--diff-tab-size); white-space: pre; color: var(--text); user-select: text;
+  margin: 0; padding: 10px 16px; overflow: auto; overscroll-behavior: contain;
+}
+:root[data-diff-wrap="true"] .conflict-editor :is(pre, textarea) {
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.conflict-editor .merge-context {
+  background: var(--sunken); color: var(--muted); flex-shrink: 0;
+  padding-block: 6px; max-height: 84px;
+}
+.merge-columns {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.14fr) minmax(0, 1fr);
+  height: clamp(210px, 36vh, 420px); flex-shrink: 0;
+  border-block: 1px solid var(--line);
+}
+.merge-version { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.merge-version header {
+  justify-content: space-between; height: 36px; padding: 0 15px;
+  color: var(--muted); font-size: var(--font-secondary);
+}
+.merge-version header strong { font-size: var(--font-body); color: var(--text); font-weight: 600; }
+.merge-version[data-picked="true"] header { background: var(--green-wash); }
+.merge-version[data-picked="true"] header strong { color: var(--green-ink); }
+.merge-result { border-inline: 1px solid var(--line-strong); }
+.merge-result header { background: var(--blue-soft); }
+.merge-result header strong { color: var(--blue); }
+.conflict-editor .merge-result textarea {
+  width: 100%; height: 100%; min-height: 0; border-radius: 0; border: none;
+  background: var(--surface); resize: none; box-shadow: inset 0 0 0 1px var(--line);
+}
+.merge-result textarea::placeholder { color: var(--muted); }
+.conflict-editor :is(textarea, pre):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.merge-version footer { padding: 8px 12px; border-top: 1px solid var(--line); }
+.merge-version:first-child footer { justify-content: flex-end; }
+.merge-result footer { justify-content: center; gap: 5px; flex-wrap: wrap; }
+.merge-version footer button { gap: 4px; font-size: var(--font-secondary); min-height: 28px; padding-inline: 8px; white-space: nowrap; }
+.merge-version footer button[aria-pressed="true"] {
+  background: var(--blue-soft); color: var(--blue); border-color: currentColor;
+}
+.merge-empty, .merge-loading, .merge-problem { padding: 14px 18px; color: var(--muted); }
+.merge-ancestor { padding: 6px 16px; border-top: 1px solid var(--line); flex-shrink: 0; }
+.merge-ancestor summary { cursor: pointer; width: fit-content; font-size: var(--font-secondary); color: var(--muted); }
+.merge-ancestor pre { max-height: 105px; padding-left: 0; }
+.conflict-editor .merge-preview {
+  flex-shrink: 1; min-height: 100px; height: min(56vh, 620px); padding: 14px 20px; background: var(--code);
+}
+.merge-problem { color: var(--red-ink); background: var(--red-soft); overflow-wrap: anywhere; max-height: 110px; overflow: auto; }
+.merge-problem p + p { margin-top: 4px; color: var(--text); }
+.conflict-editor .workspace-dialog-actions p { margin-right: auto; font-size: var(--font-secondary); color: var(--muted); }
+.conflict-editor .workspace-dialog-actions p[role="alert"] { color: var(--orange-ink); }
+@media (forced-colors: active) {
+  .merge-version footer button[aria-pressed="true"] { outline: 2px solid Highlight; text-decoration: underline; }
+}
