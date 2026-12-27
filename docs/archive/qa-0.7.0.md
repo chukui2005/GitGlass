@@ -87,4 +87,18 @@
 
 用[启动脚本](../../scripts/report-startup.mjs)各启动三次，便携包和临时添加安装标记的解包应用从启动到窗口就绪的中位数分别为 643 ms 和 634 ms。数据来自本地预验收构建。安装程序和主程序均未签名。
 
-**验证边界**　未在用户系统安装程序或执行线上升级。自定义安装目录、NSIS 跨版本替换和自动重启仍需在隔离的 Windows 虚拟机和测试发布源中按[升级验收步骤](../updates.md#validation)验证。外部程序仍可能在最终检查和 Git 操作之间写入文件，移除前应停止编辑目标目录。
+**本地验证边界**　本地预验收没有在用户系统安装程序或执行线上升级。外部程序仍可能在最终检查和 Git 操作之间写入文件，移除前应停止编辑目标目录。
+
+## 正式发布与跨版本升级
+
+2026-12-27，[PR #118](https://github.com/chukui2005/GitGlass/pull/118) 通过 [PR 检查](https://github.com/chukui2005/GitGlass/actions/runs/52082645147)后合并。[主分支检查](https://github.com/chukui2005/GitGlass/actions/runs/52084784808)通过 1,473 项测试，行覆盖率 87.30%。版本标签 `v0.7.0` 对应提交 `25988074483ea691fd23c5471dd4dcdb0be55d21`。[发布工作流](https://github.com/chukui2005/GitGlass/actions/runs/52084818286)生成[正式版五个文件](https://github.com/chukui2005/GitGlass/releases/tag/v0.7.0)。
+
+在独立 Windows Server 2022 虚拟机中，用正式版 0.6.14 的 NSIS 安装程序安装到路径含空格的自定义目录。先用[隔离更新源](https://github.com/chukui2005/GitGlass/actions/runs/52083912117)预验收，再使用[线上正式更新源](https://github.com/chukui2005/GitGlass/actions/runs/52085169380)复测。两次都验证了以下行为。
+
+- ZIP 版不原地更新。安装版后台下载时不弹窗，校验通过后显示更新提示。
+- Git 操作未结束或提交草稿不符合保存条件时不启动安装器。正常退出不安装，下次启动能恢复缓存。
+- 点击重启更新后，0.7.0 从相同目录自动启动。仓库和草稿恢复，HEAD、索引和工作区文件逐字节一致。
+
+重新下载正式版文件后，逐个对照 GitHub 公布的长度和 SHA-256，再核对 `SHA256SUMS.txt`、`latest.yml` 的 SHA-512 和分块总长度。安装程序为 107,245,664 字节，SHA-256 为 `4d8b0a7d47b57ffc28a034344d80578cf7b1322762ee1f41ea23add7b76b6440`。正式包未签名。
+
+**后续发现**　0.7.0 的路径操作可能把文件名当作 Git 路径模式。例如，选择 `note[1].js` 时也可能暂存 `note1.js`。在 0.7.0 中请避开这类文件的暂存、取消暂存和丢弃操作。0.7.1 候选版按字面路径处理这些名称。
