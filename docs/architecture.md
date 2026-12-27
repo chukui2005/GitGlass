@@ -371,7 +371,9 @@ Merging is the first flow whose *result* is often a state GitGlass must then kee
 
 ### History query validation
 
-`history:query(filters)` accepts only `{ keyword, author, branch, filePath }`; unknown keys, non-strings, NUL/control characters and overlong text are rejected in the main process and recorded as a background local validation rejection. `branch` is rechecked against `git branch --format=…`; `filePath` must be a repository-relative safe path and pass `git ls-files --error-unmatch -- <path>`. Only then does `RepositoryService` construct fixed-structure `git log -200 --date=iso-strict --regexp-ignore-case …`; keyword-only queries add `--fixed-strings`, while queries containing an author use Git's regex matcher with both author and keyword safely escaped as literals. It never accepts renderer-supplied argv or a command string, never uses `--all`, and never exposes remote branch or rewrite operations.
+`history:query(filters)` accepts only `{ keyword, author, branch, filePath }`. The main process rejects unknown keys, non-string fields, control characters and overlong text, and records a background validation failure. It verifies the local branch and checks the tracked relative path with `ls-files --error-unmatch`. Both that check and the scoped log use `fileArgs` to treat brackets and other pathspec characters literally. Git applies the branch, file and escaped author conditions together.
+
+The default view reads 80 commits. Filtered queries show up to 200 matches in topological order. For keyword searches, the main process decodes NUL-delimited summaries and message bodies incrementally, matching the subject, body, author, email or SHA prefix before counting results. Only matching summaries reach the bounded command output. The keyword and commit bodies stay out of the command arguments and the bodies stay out of the ledger.
 
 ### Refs and bounded history graph boundary (0.6.10 PR 3)
 

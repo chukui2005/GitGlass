@@ -11,6 +11,8 @@
 .workspace-load-error { display: grid; place-content: center; height: 100vh; }
 .restore-session, .restore-drafts { display: flex; align-items: center; gap: 8px; font-size: var(--font-body); }
 .restore-drafts { margin-top: 10px; }
+.restore-session-field .settings-hint { margin-left: 23px; }
+.restore-session-field .settings-hint + .settings-group-actions { margin-top: 8px; flex-wrap: wrap; }
 .restore-drafts:has(input:disabled) { color: var(--muted); }
 .restore-session input, .restore-drafts input { margin: 0; width: 15px; height: 15px; accent-color: var(--blue); }
 .restore-session input:focus-visible, .restore-drafts input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

@@ -107,7 +107,7 @@ export function CloneRepositoryDialog({
             />
             <button type="button" className="secondary-action" onClick={onChooseTarget} disabled={busy}>
               <FolderOpen size={14} aria-hidden="true" />
-              {t("选择目录…")}
+              {t("选择目录")}
             </button>
           </span>
         </div>
@@ -157,7 +157,7 @@ export function CloneRepositoryDialog({
         {ready ? (
           <button type="button" className="primary-action" onClick={onConfirm} disabled={busy}>
             <CloudArrowDown size={15} aria-hidden="true" />
-            {running ? t("正在克隆…") : t("开始克隆")}
+            {running ? t("正在克隆") : t("开始克隆")}
           </button>
         ) : (
           <button type="button" className="primary-action" onClick={onPrepare} disabled={!canPrepare}>

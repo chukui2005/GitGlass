@@ -267,7 +267,7 @@ class GitCommandService {
   async runCapturingOutput(request) { return this.execute(request) }
 
   /** @returns {Promise<{ record: object, stdout: string }>} */
-  async execute({ argv, intent, source, cwd, operationId = null, redactOutput = null, maxOutputBytes = null, timeoutMs = null, input = null, target = '', hunk = '', env = null, retainOutput = true, discoverRoot = false }) {
+  async execute({ argv, intent, source, cwd, operationId = null, redactOutput = null, maxOutputBytes = null, timeoutMs = null, input = null, target = '', hunk = '', env = null, retainOutput = true, discoverRoot = false, filterStdout = null }) {
     if (!discoverRoot && this.worktree && cwd === this.worktree.root && !this.worktree.isCurrent()) {
       const reason = '仓库目录已移动或被替换，请重新打开仓库。'
       return { record: this.recordRejection({ argv, cwd, intent, source, stderr: reason, userMessage: reason }), stdout: '' }
@@ -356,7 +356,18 @@ class GitCommandService {
         outputBytes += accepted.length
         if (buffer.length > remaining) record.outputTruncated = true
       }
-      child.stdout?.on('data', (data) => collect('stdout', data))
+      // A streaming history search emits only matching summary rows. Apply the
+      // normal byte limit and credential redaction to those rows, never the bodies.
+      child.stdout?.on('data', (data) => {
+        if (settled) return
+        try {
+          const output = filterStdout ? filterStdout(data) : data
+          if (output.length) collect('stdout', output)
+        } catch (error) {
+          child.kill()
+          settle(-1, error.message)
+        }
+      })
       child.stderr?.on('data', (data) => collect('stderr', data))
       child.on('error', (error) => settle(-1, error.message))
       child.on('close', (code) => settle(code ?? -1))

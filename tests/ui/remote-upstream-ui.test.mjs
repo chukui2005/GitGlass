@@ -112,6 +112,10 @@ describe('remote configuration in the workbench (rendered)', () => {
 
     expect(within(sidebar()).getByText('origin')).toBeInTheDocument()
     expect(within(sidebar()).getByText('git@example.test:team/repo.git')).toBeInTheDocument()
+    const actions = within(sidebar())
+    expect(actions.getByRole('button', { name: '编辑远程 origin 的地址' })).toHaveTextContent(/^编辑地址$/)
+    expect(actions.getByRole('button', { name: '检出远程分支 origin/feature/report' })).toHaveTextContent(/^检出$/)
+    expect(actions.getByRole('button', { name: '把 origin/main 设为当前分支上游' })).toHaveTextContent(/^设为上游$/)
 
     await user.click(within(sidebar()).getByRole('button', { name: '添加远程仓库' }))
     const panel = within(contextPanel())
@@ -234,7 +238,7 @@ describe('remote-tracked branches in the workbench (rendered)', () => {
 describe('first push with upstream in the workbench (rendered)', () => {
   it('previews the local branch, the push target and the target ref before pushing', async () => {
     const { user, stub } = await renderRemote()
-    await user.click(within(sidebar()).getByRole('button', { name: '首次推送并设置上游…' }))
+    await user.click(within(sidebar()).getByRole('button', { name: '首次推送并设置上游' }))
     await waitFor(() => {
       expect(stub.prepareFirstPush).toHaveBeenCalledWith({})
     })
@@ -274,7 +278,7 @@ describe('first push with upstream in the workbench (rendered)', () => {
         pushUrls: ['ssh://push-one.example.test/team/repo.git', 'ssh://push-two.example.test/team/repo.git'],
       })),
     })
-    await user.click(within(sidebar()).getByRole('button', { name: '首次推送并设置上游…' }))
+    await user.click(within(sidebar()).getByRole('button', { name: '首次推送并设置上游' }))
     const panel = within(contextPanel())
     expect(await panel.findByRole('alert')).toHaveTextContent(reason)
     // 预览阶段就把两个地址列出来，并且没有确认入口。
@@ -290,7 +294,7 @@ describe('first push with upstream in the workbench (rendered)', () => {
     const { user } = await renderRemote({
       executeFirstPush: vi.fn(async () => ({ ok: false, blocked: true, execution: null, reason })),
     })
-    await user.click(within(sidebar()).getByRole('button', { name: '首次推送并设置上游…' }))
+    await user.click(within(sidebar()).getByRole('button', { name: '首次推送并设置上游' }))
     const panel = within(contextPanel())
     await user.click(await panel.findByRole('button', { name: '确认首次推送并设置上游' }))
 
@@ -302,7 +306,7 @@ describe('first push with upstream in the workbench (rendered)', () => {
     const { user } = await renderRemote({
       executeFirstPush: vi.fn(async () => ({ ok: false, execution: { ok: false }, reason: 'Git 拒绝了这次推送，请查看命令账本中的真实命令与错误输出。' })),
     })
-    await user.click(within(sidebar()).getByRole('button', { name: '首次推送并设置上游…' }))
+    await user.click(within(sidebar()).getByRole('button', { name: '首次推送并设置上游' }))
     const panel = within(contextPanel())
     await user.click(await panel.findByRole('button', { name: '确认首次推送并设置上游' }))
 

@@ -489,7 +489,7 @@ describe('workbench structure (rendered)', () => {
 
     await user.click(within(container.querySelector('header.topbar')).getByRole('button', { name: '命令面板' }))
     expect(screen.queryByRole('option', { name: '重新读取本地状态（不联网）' })).toBeNull()
-    // 两个入口的 title 区分（#21 ③）：「获取…」写明联网与先生成计划。
+    // 两个入口的 title 区分（#21 ③）：「获取」写明联网与先生成计划。
     expect(within(container.querySelector('header.topbar')).getByRole('button', { name: '获取远程更新（先查看计划）' }))
       .toHaveAttribute('title', '获取远程更新（先查看计划，不会立即执行）')
   })
@@ -507,7 +507,7 @@ describe('workbench structure (rendered)', () => {
     expect(within(sections[1]).getByRole('heading', { name: '创建提交' })).toBeInTheDocument()
     // 暂存区为空：当前文件的「暂存文件」才是唯一的实心动作。
     expect(within(sections[0]).getByRole('button', { name: '暂存文件' })).toHaveClass('primary-action')
-    expect(within(sections[0]).getByRole('button', { name: '丢弃改动…' })).toHaveClass('text-action')
+    expect(within(sections[0]).getByRole('button', { name: '丢弃改动' })).toHaveClass('text-action')
     // 可暂存的当前文件给出命令预览。
     expect(sections[0].querySelector('.command-preview')).toHaveTextContent('暂存命令预览')
     expect(sections[0].querySelector('.command-preview')).toHaveTextContent('git add -- src/main.jsx')

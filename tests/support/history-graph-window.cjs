@@ -176,11 +176,11 @@ app.whenReady().then(async () => {
 
     // Click the in-page tag: detail must come from the existing commit detail read.
     await js(`document.querySelector('[data-ref-name="refs/tags/release"]').click()`)
-    await waitUntil(() => js(`document.querySelector('.ref-feedback')?.textContent.includes('已从标签') && document.querySelector('.inspector-heading h2')?.textContent === 'feat: feature work'`), '标签定位当前列表提交')
+    await waitUntil(() => js(`document.querySelector('.ref-feedback')?.textContent.includes('已从标签') && document.querySelector('.commit-inspector h2')?.textContent === 'feat: feature work'`), '标签定位当前列表提交')
 
     // Click the outside tag: full-id read, selection and explicit feedback.
     await js(`document.querySelector('[data-ref-name="refs/tags/outside"]').click()`)
-    await waitUntil(() => js(`document.querySelector('.ref-feedback')?.textContent.includes('已按完整 ID') && document.querySelector('.inspector-heading h2')?.textContent === 'feat: archived outside'`), '标签按完整 ID 定位列表外提交')
+    await waitUntil(() => js(`document.querySelector('.ref-feedback')?.textContent.includes('已按完整 ID') && document.querySelector('.commit-inspector h2')?.textContent === 'feat: archived outside'`), '标签按完整 ID 定位列表外提交')
     const outsideView = await js(`(() => ({
       feedback: document.querySelector('.ref-feedback')?.textContent || '',
       note: document.querySelector('.history-selection-note')?.textContent || '',
@@ -195,7 +195,7 @@ app.whenReady().then(async () => {
 
     // Select the merge row and inspect every parent edge it drew.
     await js(`[...document.querySelectorAll('.commit-select')].find((button) => button.getAttribute('aria-label') === '查看提交 merge: feature into main').click()`)
-    await waitUntil(() => js(`document.querySelector('.inspector-heading h2')?.textContent === 'merge: feature into main'`), '合并提交详情')
+    await waitUntil(() => js(`document.querySelector('.commit-inspector h2')?.textContent === 'merge: feature into main'`), '合并提交详情')
     const graph = await js(`(() => {
       const row = [...document.querySelectorAll('.commit-select')].find((button) => button.getAttribute('aria-label') === '查看提交 merge: feature into main')
       return {

@@ -46,13 +46,34 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: widths[0], height: 820, useContentSize: true, paintWhenInitiallyHidden: true })
   try {
     await win.loadFile(fixture)
+    const client = win.webContents.debugger
+    client.attach()
+    await client.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+    const move = (x, y) => client.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    const visible = () => win.webContents.executeJavaScript(`[...document.querySelectorAll('.compare-pin')]
+      .filter(pin => getComputedStyle(pin).opacity === '1' && getComputedStyle(pin).pointerEvents !== 'none')
+      .map(pin => pin.closest('.history-row').dataset.row)`)
     for (const width of widths) {
       win.setContentSize(width, 820)
       // 让媒体查询与布局稳定下来，再读取计算值。
       await delay(120)
       await win.webContents.executeJavaScript('document.body.offsetHeight')
       const data = await win.webContents.executeJavaScript(measure)
-      results.push({ width, ...data })
+      await move(0, 0)
+      const idle = await visible()
+      const plain = data.rows[1]
+      await move(plain.pin.left + 5, plain.pin.top + 5)
+      const hover = await visible()
+      await move(0, 0)
+      await win.webContents.executeJavaScript("document.querySelector('[data-row=plain] .commit-select').focus()")
+      for (const type of ['rawKeyDown', 'keyUp']) {
+        await client.sendCommand('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+      }
+      const tabbed = await win.webContents.executeJavaScript("document.activeElement.matches('[data-row=plain] .compare-pin')")
+      const keyboard = await visible()
+      const focused = await win.webContents.executeJavaScript(measure)
+      await win.webContents.executeJavaScript('document.activeElement.blur()')
+      results.push({ width, ...data, idle, hover, keyboard, tabbed, focusedWidth: focused.rows[1].title.width })
     }
     console.log('[LAYOUT] ' + JSON.stringify(results))
   } catch (error) {

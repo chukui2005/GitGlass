@@ -139,7 +139,7 @@ describe('clone repository entries (rendered)', () => {
 
   it('fills the target position from the system picker', async () => {
     const { user, dialog, stub } = await openCloneDialog()
-    await user.click(within(dialog).getByRole('button', { name: '选择目录…' }))
+    await user.click(within(dialog).getByRole('button', { name: '选择目录' }))
     await waitFor(() => {
       expect(stub.chooseCloneTarget).toHaveBeenCalledTimes(1)
     })

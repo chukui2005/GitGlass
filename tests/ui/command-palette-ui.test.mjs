@@ -126,7 +126,7 @@ describe('CommandPalette keyboard navigation in the real workbench (rendered)', 
     const historySearch = within(palette).getByRole('option', { name: /聚焦历史搜索/ })
     expect(historySearch).toBeDisabled()
     expect(historySearch).toHaveTextContent('仅在历史审查中可用。')
-    const stash = within(palette).getByRole('option', { name: /保存 Stash…/ })
+    const stash = within(palette).getByRole('option', { name: /保存 Stash/ })
     expect(stash).toBeDisabled()
     expect(stash).toHaveTextContent('请先打开仓库。')
 
@@ -148,7 +148,7 @@ describe('CommandPalette keyboard navigation in the real workbench (rendered)', 
     await user.keyboard('{ArrowDown}')
     expectActive('克隆仓库')
     await user.keyboard('{ArrowDown}')
-    expectActive('前往工作区') // 跳过「保存 Stash…」
+    expectActive('前往工作区') // 跳过「保存 Stash」
     await user.keyboard('{ArrowDown}')
     expectActive('展开命令账本') // 跳过「前往历史审查」
     await user.keyboard('{ArrowDown}')

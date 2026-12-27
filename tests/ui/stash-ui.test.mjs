@@ -141,7 +141,7 @@ describe('stash list (rendered)', () => {
 describe('stash save (rendered)', () => {
   it('previews the repository, the message and the included changes before running anything', async () => {
     const { user, stub } = await renderWorkbench({ prepareStashSave: vi.fn(async () => SAVE_PLAN) })
-    await user.click(await screen.findByRole('button', { name: '保存 Stash…' }))
+    await user.click(await screen.findByRole('button', { name: '保存 Stash' }))
 
     const panel = await screen.findByRole('region', { name: '保存 Stash' })
     expect(within(panel).getByText('这一步不会执行任何命令。')).toBeInTheDocument()
@@ -164,7 +164,7 @@ describe('stash save (rendered)', () => {
 
   it('drops the reviewed plan as soon as the message or the option changes', async () => {
     const { user } = await renderWorkbench({ prepareStashSave: vi.fn(async () => SAVE_PLAN) })
-    await user.click(await screen.findByRole('button', { name: '保存 Stash…' }))
+    await user.click(await screen.findByRole('button', { name: '保存 Stash' }))
     const panel = await screen.findByRole('region', { name: '保存 Stash' })
     await user.type(within(panel).getByLabelText('Stash 说明'), '登录页草稿')
     await user.click(within(panel).getByRole('button', { name: '预览保存' }))
@@ -198,7 +198,7 @@ describe('stash save (rendered)', () => {
         }
       }),
     })
-    await user.click(await screen.findByRole('button', { name: '保存 Stash…' }))
+    await user.click(await screen.findByRole('button', { name: '保存 Stash' }))
     const panel = await screen.findByRole('region', { name: '保存 Stash' })
     await user.type(within(panel).getByLabelText('Stash 说明'), '登录页草稿')
     await user.click(within(panel).getByLabelText('包含未跟踪文件'))
@@ -224,7 +224,7 @@ describe('stash save (rendered)', () => {
         changes: { tracked: [], untracked: [], included: [] },
       })),
     })
-    await user.click(await screen.findByRole('button', { name: '保存 Stash…' }))
+    await user.click(await screen.findByRole('button', { name: '保存 Stash' }))
     const panel = await screen.findByRole('region', { name: '保存 Stash' })
     await user.type(within(panel).getByLabelText('Stash 说明'), '空改动')
     await user.click(within(panel).getByRole('button', { name: '预览保存' }))
@@ -333,7 +333,7 @@ describe('stash apply (rendered)', () => {
     await user.click(topbar.getByRole('button', { name: '命令面板' }))
     const palette = await screen.findByRole('dialog', { name: '命令面板' })
     await user.type(within(palette).getByRole('textbox', { name: '搜索命令' }), 'stash')
-    await user.click(within(palette).getByRole('option', { name: /保存 Stash…/ }))
+    await user.click(within(palette).getByRole('option', { name: /保存 Stash/ }))
     expect(await screen.findByRole('region', { name: '保存 Stash' })).toBeInTheDocument()
   })
 })

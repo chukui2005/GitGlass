@@ -72,6 +72,8 @@ describe('diff reading preferences in a real window (1024×680)', () => {
       labels: ['Font size', 'Wrap long lines', 'Tab width'],
       choices: ['No wrapping', 'Wrap long lines'],
       reset: 'Reset diff reading',
+      controlColumns: 1,
+      overflowBody: 0,
       fontLabel: 'Font size',
       tabLabel: 'Tab width',
       fontValue: '16',

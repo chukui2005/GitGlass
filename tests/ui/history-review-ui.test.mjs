@@ -132,6 +132,24 @@ describe('history review UI (rendered)', () => {
     })
   })
 
+  it('keeps advanced filters out of the default sidebar and combines them with search', async () => {
+    const { stub, user } = await renderHistory()
+    const toggle = screen.getByText('高级筛选')
+    expect(toggle.closest('details').open).toBe(false)
+    expect(screen.queryByRole('button', { name: '应用筛选' })).toBeNull()
+    await user.click(toggle)
+    await user.type(screen.getByPlaceholderText('作者名或邮箱'), 'Ada')
+    await user.type(screen.getByPlaceholderText('当前已跟踪文件'), 'src/main.jsx')
+    await user.click(toggle)
+    expect(toggle).toHaveTextContent('高级筛选2')
+    await user.type(screen.getByRole('textbox', { name: '搜索提交历史' }), 'picker{Enter}')
+    await waitFor(() => expect(stub.queryHistory).toHaveBeenCalledWith({
+      keyword: 'picker', author: 'Ada', branch: '', filePath: 'src/main.jsx',
+    }))
+    await user.click(screen.getByRole('button', { name: '重置' }))
+    await waitFor(() => expect(toggle).toHaveTextContent(/^高级筛选$/))
+  })
+
   it('offers a query form with the result count, shortcut hint and an explicit apply step', async () => {
     const { stub, user, container } = await renderHistory()
 
@@ -239,10 +257,15 @@ describe('history review UI (rendered)', () => {
 
     const stats = container.querySelector('.commit-stats')
     expect(stats).toHaveTextContent('变更文件 2')
-    expect(stats).toHaveTextContent('新增 +12')
-    expect(stats).toHaveTextContent('删除 −3')
+    expect(within(stats).getByTitle('新增 +12')).toHaveTextContent('+12')
+    expect(within(stats).getByTitle('删除 −3')).toHaveTextContent('−3')
 
     expect(screen.getByText('完整提交说明')).toBeInTheDocument()
+    expect(container.querySelector('.commit-info').open).toBe(false)
+    expect(container.querySelector('.commit-more').open).toBe(false)
+    expect(container.querySelector('.commit-inspector .inspector-copy')).toBeNull()
+    await user.click(screen.getByText('提交详情'))
+    expect(container.querySelector('.commit-info').open).toBe(true)
     expect(container.querySelector('pre.commit-message')).toHaveTextContent(
       '勾选集合改成 Set<area:path>',
     )
@@ -365,6 +388,8 @@ describe('history review UI (rendered)', () => {
       `比较方向：${PREVIOUS_COMMIT.shortHash} → ${HEAD_COMMIT.shortHash}（基准 → 对比）`,
     )
     expect(container.querySelector('.compare-panel')).toHaveTextContent('双提交比较')
+    expect(screen.getByRole('button', { name: `取消基准提交 ${PREVIOUS_COMMIT.shortHash} 并清除比较` })).toHaveTextContent('取消')
+    expect(screen.getByRole('button', { name: `取消对比提交 ${HEAD_COMMIT.shortHash}` })).toHaveTextContent('取消')
 
     await user.click(screen.getByRole('button', { name: '交换基准提交与对比提交' }))
     await waitFor(() => {

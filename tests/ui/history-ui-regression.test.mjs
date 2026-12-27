@@ -48,8 +48,8 @@ describe('workbench and history entry points (rendered)', () => {
     for (const name of ['工作区', '历史审查', '恢复', '打开仓库', '命令面板']) {
       expect(topbar.getByRole('button', { name }), name).toBeInTheDocument()
     }
-    // 「获取…」是可见文案，工具提示与可访问名称写明了它只生成计划。
-    expect(topbar.getByRole('button', { name: '获取远程更新（先查看计划）' })).toHaveTextContent('获取…')
+    // 「获取」是可见文案，工具提示与可访问名称写明了它只生成计划。
+    expect(topbar.getByRole('button', { name: '获取远程更新（先查看计划）' })).toHaveTextContent(/^获取$/)
 
     // 侧栏两个分区、底部账本都在首屏上。
     expect(screen.getByText('未暂存改动')).toBeInTheDocument()
@@ -69,7 +69,7 @@ describe('workbench and history entry points (rendered)', () => {
     await user.click(topbar.getByRole('button', { name: '获取远程更新（先查看计划）' }))
     expect(await screen.findByText('这一步不会执行任何命令。')).toBeInTheDocument()
 
-    // 计划面板给出真实命令与确认入口；点「获取…」本身绝不执行 Git 命令。
+    // 计划面板给出真实命令与确认入口；点「获取」本身绝不执行 Git 命令。
     expect(stub.prepareRemote).toHaveBeenCalledWith('fetch')
     expect(stub.executeRemote).not.toHaveBeenCalled()
     expect(screen.getByText('计划执行（尚未运行）')).toBeInTheDocument()

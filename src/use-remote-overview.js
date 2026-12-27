@@ -68,7 +68,7 @@ export function useRemoteOverview({
   /** 远程跟踪分支同样由整体刷新落地，列表永远来自 Git 的实际读取。 */
   const applyRemoteBranches = (next) => setRemoteBranches(Array.isArray(next) ? next : []);
 
-  /** 「获取…」/「推送」/「拉取」：只拿计划，右栏进入确认态，绝不直接执行。 */
+  /** 「获取」/「推送」/「拉取」：只拿计划，右栏进入确认态，绝不直接执行。 */
   async function requestRemote(kind) {
     if (!repo || loading) return;
     setLoading(true);
@@ -113,7 +113,7 @@ export function useRemoteOverview({
 
   // ---------------------------------------------------------------- 远程配置
 
-  /** 「添加远程…」/「编辑地址」：先打开表单，表单不执行任何 Git 命令。 */
+  /** 「添加远程」/「编辑地址」：先打开表单，表单不执行任何 Git 命令。 */
   function openRemoteConfig(mode, preset) {
     if (!repo || loading) return;
     setRemoteTask({

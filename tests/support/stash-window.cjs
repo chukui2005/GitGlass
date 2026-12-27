@@ -195,7 +195,7 @@ app.whenReady().then(async () => {
     }, `${label}完成`)
 
     // 1. 保存 Stash：预览 → 确认。
-    await js(`[...document.querySelectorAll('.stash-actions button')].find((node) => node.getAttribute('aria-label') === '保存 Stash…').click()`)
+    await js(`[...document.querySelectorAll('.stash-actions button')].find((node) => node.getAttribute('aria-label') === '保存 Stash').click()`)
     await waitUntil(() => js(`Boolean(document.querySelector('#stash-message'))`), '保存 Stash 预览面')
     await setInput('#stash-message', STASH_MESSAGE)
     await js(`document.querySelector('#stash-include-untracked').click()`)
@@ -227,7 +227,7 @@ app.whenReady().then(async () => {
     // 3. 应用同一条 Stash，并勾选「恢复暂存状态」比较索引。
     await clickUntil(
       '.stash-apply',
-      '应用…',
+      '应用',
       () => js(`Boolean(document.querySelector('.stash-context .planned-command code'))`),
       '应用计划命令',
     )

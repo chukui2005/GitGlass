@@ -18,11 +18,15 @@ describe('Bilingual README parity', () => {
   const english = fs.readFileSync(englishPath, 'utf8')
   const chinese = fs.readFileSync(chinesePath, 'utf8')
 
-  it('links the demo cover to a local MP4 in both languages', () => {
+  it('embeds the animated WebP and offers the original MP4 as a download', () => {
+    const preview = 'docs/assets/readme/workflow-30fps.webp'
     const video = 'docs/assets/readme/workflow.mp4'
     for (const readme of [english, chinese]) {
-      expect(readme).toContain(`(docs/assets/readme/workflow-cover.png)](${video})`)
+      expect(readme).toContain(`<img src="${preview}"`)
+      expect(readme).toContain(`/raw/refs/heads/main/${video}`)
+      expect(readme).not.toMatch(/点击封面|Click the cover/i)
     }
+    expect(fs.readFileSync(path.join(root, preview)).includes('ANMF')).toBe(true)
     expect(fs.statSync(path.join(root, video)).size).toBeGreaterThan(0)
   })
 

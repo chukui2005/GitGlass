@@ -112,8 +112,7 @@ describe('工作台布局（真实 Electron：1024 / 1280 / 1440）', () => {
     // 文案已国际化：这里守 className 与「标题只出现一次」的结构契约，
     // 可访问名称「文件差异」由 tests/ui/workbench-structure.test.mjs 真渲染断言。
     expect(source).toContain('className="main-toolbar diff-title"')
-    expect(source).toContain('<h2 className="visually-hidden">{t("文件差异")}</h2>')
-    expect((source.match(/visually-hidden/g) || []).length).toBe(1)
+    expect(source.split('<h2 className="visually-hidden">{t("文件差异")}</h2>')).toHaveLength(2)
     expect(source).not.toContain('className="diff-meta"')
     // 右栏两段共用同一个细线分隔规则，而不是各自画边框。
     expect(panels).toContain('className="inspector-flow commit-panel"')

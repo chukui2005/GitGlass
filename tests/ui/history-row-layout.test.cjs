@@ -44,6 +44,11 @@ describe('V0.5.2 commit row layout', () => {
     expect(data.map((entry) => entry.width)).toEqual([1024, 1280, 1440])
     for (const entry of data) {
       expect(entry.rows.length).toBe(2)
+      expect(entry.idle).toEqual(['selected'])
+      expect(entry.hover).toEqual(['plain'])
+      expect(entry.tabbed).toBe(true)
+      expect(entry.keyboard).toEqual(['plain'])
+      expect(entry.focusedWidth).toBe(entry.rows[1].title.width)
       for (const row of entry.rows) {
         const label = `${entry.width}px / ${row.name}`
         expect(row.display, label).toBe('grid')
