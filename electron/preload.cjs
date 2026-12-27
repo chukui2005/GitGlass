@@ -50,6 +50,8 @@ function repositoryBridge(generation) {
     getCommit: (sha) => invoke('history:commit', sha),
     getCommitDetail: (sha) => invoke('history:detail', sha),
     getCommitDiff: (sha) => invoke('history:diff', sha),
+    compareBranches: (base, target) => invoke('history:branches', base, target),
+    getBranchDiff: (id, index) => invoke('history:branch-diff', id, index),
     compareCommits: (baseSha, targetSha) => invoke('history:compare', baseSha, targetSha),
     getFileHistory: (filePath) => invoke('history:file', filePath),
     getFileHistoryDiff: (sha, filePath) => invoke('history:file-diff', sha, filePath),
@@ -88,6 +90,13 @@ function repositoryBridge(generation) {
     // 合并与冲突（v0.6.11 PR 2）：只传完整引用、仓库相对路径与已预览的 operationId。
     // repo:conflicts 只读：未合并索引与 MERGE_HEAD 是两个独立事实。
     getConflicts: () => invoke('repo:conflicts'),
+    readConflict: request => invoke('conflict:read', request),
+    prepareConflict: request => invoke('conflict:prepare', request),
+    cancelConflict: id => invoke('conflict:cancel', id),
+    writeConflict: id => invoke('conflict:execute', id),
+    prepareRecovery: input => invoke('recovery:prepare', input),
+    cancelRecovery: id => invoke('recovery:cancel', id),
+    executeRecovery: id => invoke('recovery:execute', id),
     prepareMerge: (request) => invoke('merge:prepare', request),
     executeMerge: (request, operationId) => invoke('merge:execute', request, operationId),
     continueMerge: () => invoke('merge:continue'),

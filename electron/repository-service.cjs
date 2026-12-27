@@ -2,7 +2,7 @@ const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog
 const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs')
 const { BLAME_MAX_FILE_BYTES, BLAME_MAX_LINES, BLAME_MAX_OUTPUT_BYTES, countBlameLines, parseBlameObjectInfo, parseBlamePorcelain } = require('./git-blame.cjs')
 const { NETWORK_TIMEOUT_MS, redactCredentials } = require('./git-command-service.cjs')
-const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, lineSelectionReasons, lineSupportReason, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
+const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, lineSelectionReasons, lineSupportReason, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, REASON_UNMERGED, REASON_ADDED_OR_DELETED, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
 const { indexEntryKey, inspectIndexBytes, clearIndexStat, sameIndexEntries, onlyTargetChanged, readIndexEntries, readIndexBlob, readIndexEntryTag, indexEntryFlags, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
 // 地址策略与占位符脱敏只有一份实现：远程 URL 与克隆地址用同一条白名单和同一套拦截。
 const { classifyCloneSource, redactCloneSource, redactCloneOutput } = require('./repository-cloner.cjs')
@@ -294,7 +294,12 @@ const TRUNCATED_CONFIG_VERSION = '远程配置超出可读取上限（输出被�
 const TRUNCATED_PUSH_URLS = '该远程的推送地址超出可读取上限（输出被截断），无法确认实际推送目标。请精简 push 地址后重试。'
 
 class RepositoryService {
-  constructor(commands, getRepoPath) { this.commands = commands; this.getRepoPath = getRepoPath; this.previews = new Map() }
+  constructor(commands, getRepoPath) {
+    this.commands = commands
+    this.getRepoPath = getRepoPath
+    this.previews = new Map()
+    this.conflictPaths = new Set()
+  }
   get cwd() { return this.getRepoPath() }
   run(argv, intent, source = 'background', operationId, redactOutput, maxOutputBytes, timeoutMs, extras = null) { return this.commands.run({ argv, intent, source, cwd: this.cwd, operationId, redactOutput, maxOutputBytes, timeoutMs, ...(extras || {}) }) }
   // 索引事务内的命令必须固定在事务开始时的仓库上：`this.cwd` 每次都会重新读取，
@@ -317,7 +322,19 @@ class RepositoryService {
   }
   // 按块操作的读取要拿到脱敏前的原始输出：补丁必须逐字节回到 Git，而账本记录照旧脱敏。
   async readPatch(area, filePath, intent, cwd = this.cwd) {
-    const { record, stdout } = await this.commands.runCapturingOutput({ argv: hunkDiffArgs(area, filePath), intent, source: 'background', cwd, maxOutputBytes: DIFF_OUTPUT_BYTES })
+    // The workbench automatically selects files on refresh. Preserve its live
+    // diff, but never copy the editor result into the retained command log.
+    // A restart can also reopen a stopped operation with every path staged.
+    if (this.operationInProgress(cwd)) this.conflictPaths.add(filePath)
+    const { record, stdout } = await this.commands.runCapturingOutput({
+      argv: hunkDiffArgs(area, filePath), intent, source: 'background', cwd, maxOutputBytes: DIFF_OUTPUT_BYTES,
+      retainOutput: !this.conflictPaths.has(filePath),
+      redactOutput: text => {
+        if (/^diff --(?:cc|combined) /.test(text)) this.conflictPaths.add(filePath)
+        return this.conflictPaths.has(filePath) ? '' : text
+      },
+    })
+    if (this.conflictPaths.has(filePath)) return { record: { ...record, stdout: redactCredentials(stdout) }, stdout }
     return { record, stdout }
   }
   // HEAD 的对象 ID 是「已暂存 Diff 属于哪一次提交」的一部分。读取失败（例如还没有
@@ -385,15 +402,16 @@ class RepositoryService {
   operationInProgress(cwd = this.cwd) {
     const gitDirectory = resolveGitDirectory(cwd)
     if (!gitDirectory) return null
+    let operation = null
     for (const [marker, kind] of IN_PROGRESS_MARKERS) {
       const target = path.join(gitDirectory, marker)
       if (!fs.existsSync(target)) continue
+      if (operation) return 'ambiguous'
       // `git am` 与 `git rebase --apply` 都留下 rebase-apply：只有 `git am` 会写
       // `applying`，因此恢复命令按它区分（git am --continue vs git rebase --continue）。
-      if (marker === 'rebase-apply') return fs.existsSync(path.join(target, 'applying')) ? 'am' : 'rebase'
-      return kind
+      operation = marker === 'rebase-apply' && fs.existsSync(path.join(target, 'applying')) ? 'am' : kind
     }
-    return null
+    return operation
   }
 
   // 展示 Diff 与按块操作必须读到同一份原始补丁：读取参数由 patch-hunks 固定，
@@ -437,7 +455,15 @@ class RepositoryService {
     const argv = fileArgs(head.ok ? ['restore', '--staged'] : ['reset'], [path])
     return this.run(argv, 'Unstage file', 'user')
   }
-  stageAll() { return this.run(['add', '-A'], 'Stage all changes', 'user') }
+  stageAll() { return this.wholeIndex(['add', '-A'], 'Stage all changes') }
+  async wholeIndex(argv, intent) {
+    const conflicts = await this.run(['ls-files', '-u', '-z'], 'Read unmerged index')
+    if (!conflicts.ok || conflicts.outputTruncated || conflicts.stdout || this.operationInProgress()) {
+      const reason = '请先处理当前 Git 操作或未合并文件。'
+      return this.commands.recordRejection({ argv, intent, cwd: this.cwd, source: 'user', userMessage: reason, stderr: reason })
+    }
+    return this.run(argv, intent, 'user')
+  }
   // 批量暂存：一次 git add -- 传入全部所选路径（-- 必须存在，以正确处理
   // 以连字符开头的文件名）。执行前先读取一次工作区状态，做服务端白名单校验：
   // 只允许精确匹配“当前 area === unstaged 的 path”，整批拒绝时不执行任何 Git 命令，
@@ -447,7 +473,7 @@ class RepositoryService {
     if (!normalized.ok) return this.rejectedStage(normalized.reason, normalized.requested)
     const state = await this.state()
     if (!state.ok) return this.rejectedStage('无法读取当前工作区状态，请刷新后重试。', paths)
-    const unstagedPaths = new Set(state.files.filter((file) => file.area === 'unstaged').map((file) => file.path))
+    const unstagedPaths = new Set(state.files.filter((file) => file.area === 'unstaged' && file.status !== 'conflicted').map((file) => file.path))
     const offenders = normalized.paths.filter((path) => !unstagedPaths.has(path))
     if (offenders.length) return this.rejectedStage(`所选文件已不在未暂存区，请刷新后重试。（${offenders.join('、')}）`, paths)
     return this.run(fileArgs(['add'], normalized.paths), 'Stage selected files', 'user')
@@ -472,9 +498,9 @@ class RepositoryService {
     // 服务端白名单：这个文件现在仍必须以「可整体确认范围」的状态出现在对应区域。
     const state = await this.state(cwd)
     if (!state.ok) return this.rejectedHunk({ cwd, intent, area, reason: '无法读取当前工作区状态，请刷新后重试。', path: filePath, hunk: normalized.hunk })
-    const target = state.files.find((file) => file.path === filePath && file.area === area)
+    const target = state.files.find((file) => file.path === filePath && (file.area === area || file.status === 'conflicted'))
     if (!target) return this.rejectedHunk({ cwd, intent, area, reason: stage ? '所选文件已不在未暂存区，请刷新后重试。' : '所选文件已不在已暂存区，请刷新后重试。', path: filePath, hunk: normalized.hunk })
-    if (target.status !== 'modified') return this.rejectedHunk({ cwd, intent, area, reason: '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。', path: filePath, hunk: normalized.hunk })
+    if (target.status !== 'modified') return this.rejectedHunk({ cwd, intent, area, reason: target.status === 'conflicted' ? REASON_UNMERGED : REASON_ADDED_OR_DELETED, path: filePath, hunk: normalized.hunk })
     // 已暂存 Diff 绑定到读取时的 HEAD：同树新提交也会让旧快照失效。
     const head = area === 'staged' ? await this.readHeadOid(cwd, 'Read HEAD for staged hunk') : ''
     const { record, stdout } = await this.readPatch(area, filePath, 'Read hunk patch', cwd)
@@ -550,9 +576,9 @@ class RepositoryService {
     // 与按块操作相同的白名单：文件现在仍必须是一个「范围可整体确认」的对应区域修改。
     const state = await this.state(cwd)
     if (!state.ok) return this.rejectedHunkLines({ cwd, direction, reason: '无法读取当前工作区状态，请刷新后重试。', path: filePath, hunk: normalized.hunk })
-    const target = state.files.find((file) => file.path === filePath && file.area === area)
+    const target = state.files.find((file) => file.path === filePath && (file.area === area || file.status === 'conflicted'))
     if (!target) return this.rejectedHunkLines({ cwd, direction, reason: stage ? '所选文件已不在未暂存区，请刷新后重试。' : '所选文件已不在已暂存区，请刷新后重试。', path: filePath, hunk: normalized.hunk })
-    if (target.status !== 'modified') return this.rejectedHunkLines({ cwd, direction, reason: '新增、删除或重命名的文件暂不支持按块操作。请使用整文件操作。', path: filePath, hunk: normalized.hunk })
+    if (target.status !== 'modified') return this.rejectedHunkLines({ cwd, direction, reason: target.status === 'conflicted' ? REASON_UNMERGED : REASON_ADDED_OR_DELETED, path: filePath, hunk: normalized.hunk })
     // 已暂存方向绑定生成 Diff 时的 HEAD：同树新提交也会让旧快照失效。
     let headOid = ''
     if (!stage) {
@@ -896,7 +922,7 @@ class RepositoryService {
     })
     return { ok: false, direction, area: stage ? 'unstaged' : 'staged', path: typeof path === 'string' ? path : '', hunk: hunk || null, selectedLines: 0, execution: record, record, state: null, reason }
   }
-  unstageAll() { return this.run(['reset'], 'Unstage all changes', 'user') }
+  unstageAll() { return this.wholeIndex(['reset'], 'Unstage all changes') }
   // 提交前总览的数据来源是**实际暂存区**：文件清单来自 git status，增删行数来自
   // git diff --cached --numstat。统计是可选的：二进制、截断或解析不出的记录明确标记
   // 「不可用」，界面据此显示对应状态，而不是编一个 0。
@@ -938,7 +964,15 @@ class RepositoryService {
       state,
     }
   }
-  commit(message) { return typeof message === 'string' && message.trim() && message.length <= 4096 ? this.run(['commit', '-m', message.trim()], 'Create commit', 'user') : Promise.resolve(this.invalid('Create commit', 'A commit message is required.')) }
+  commit(message) {
+    if (this.operationInProgress()) {
+      const reason = '请先处理当前 Git 操作或未合并文件。'
+      return Promise.resolve(this.commands.recordRejection({ argv: ['commit'], intent: 'Create commit', cwd: this.cwd, source: 'user', userMessage: reason, stderr: reason }))
+    }
+    return typeof message === 'string' && message.trim() && message.length <= 4096
+      ? this.run(['commit', '-m', message.trim()], 'Create commit', 'user')
+      : Promise.resolve(this.invalid('Create commit', 'A commit message is required.'))
+  }
   branches() {
     // Ask for occupancy only. Full paths can contain newlines and belong to
     // the on-demand, NUL-delimited worktree inventory.
@@ -1359,11 +1393,14 @@ class RepositoryService {
     const state = await this.state()
     if (!state.ok) return { ok: false, blocked: true, reason: state.error, plan: null, state }
     const matching = state.files.filter((file) => file.path === path)
+    if (matching.some(file => file.status === 'conflicted')) return { ok: false, blocked: true, reason: REASON_UNMERGED, plan: null, state }
     if (!matching.some((file) => file.area === 'unstaged')) return { ok: false, blocked: true, reason: '只能丢弃当前未暂存的单个文件。', plan: null, state }
     if (matching.some((file) => file.area === 'staged')) return { ok: false, blocked: true, reason: '该文件包含已暂存内容，不能直接丢弃未暂存改动。', plan: null, state }
     const tracked = await this.run(fileArgs(['ls-files', '--error-unmatch'], [path]), 'Check tracked file for discard')
     if (!tracked.ok) return { ok: false, blocked: true, reason: '未跟踪文件不会被 GitGlass 删除或丢弃。', plan: null, state, tracked }
-    const diff = await this.run(fileArgs(['diff'], [path]), 'Read discard diff summary')
+    const diff = this.conflictPaths.has(path) || state.operation
+      ? (await this.readPatch('unstaged', path, 'Read discard diff summary')).record
+      : await this.run(fileArgs(['diff'], [path]), 'Read discard diff summary')
     if (!diff.ok || !diff.stdout) return { ok: false, blocked: true, reason: '没有可丢弃的未暂存文本差异。', plan: null, state, diff }
     return { ok: true, blocked: false, kind: 'discard', path, diff: diff.stdout, state, plan: this.plan(fileArgs(['restore', '--worktree'], [path]), 'Discard unstaged file changes', operationId) }
   }

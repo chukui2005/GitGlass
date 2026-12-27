@@ -12,6 +12,12 @@ function parseStatus(raw) {
     const record = records[index]
     const xy = record.slice(0, 2)
     const filePath = record.slice(3)
+    // Porcelain uses the two columns as conflict codes here, not as two
+    // independent staged and unstaged changes. There is no stage-0 blob yet.
+    if (/^(DD|AU|UD|UA|DU|AA|UU)$/.test(xy)) {
+      files.push({ path: filePath, oldPath: null, status: 'conflicted', area: 'unstaged' })
+      continue
+    }
     if (xy === '??') {
       files.push({ path: filePath, oldPath: null, status: 'added', area: 'unstaged' })
       continue

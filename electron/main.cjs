@@ -21,6 +21,8 @@ const { normalizeCloneRequest, prepareClone, executeClone } = require('./reposit
 // v0.6.11：Stash 与「合并 / 冲突」各自一个模块，主进程只做接线。
 const { StashService } = require('./stash-service.cjs')
 const { MergeService } = require('./merge-service.cjs')
+const { ConflictService } = require('./conflict-service.cjs')
+const { BranchComparison } = require('./branch-comparison.cjs')
 // 遴选单个提交（cherry-pick）：只接受完整提交 ID 与已预览的 operationId，
 // 固定 argv 与执行前复核都在服务里。
 const { CherryPickService } = require('./cherry-pick-service.cjs')
@@ -81,6 +83,8 @@ const REPOSITORY_WRITE_CHANNELS = new Set([
   'merge:continue',
   'merge:abort:execute',
   'merge:mergetool:execute',
+  'conflict:execute',
+  'recovery:execute',
   // 遴选单个提交：cherry-pick 会写工作区、索引并创建新提交；冲突时还会留下
   // CHERRY_PICK_HEAD。
   'cherry-pick:execute',
@@ -290,6 +294,8 @@ function createServices(root) {
   const merge = new MergeService(repository)
   return {
     repository, commandService, merge,
+    conflict: new ConflictService(repository),
+    comparison: new BranchComparison(repository),
     worktrees: new WorktreeService(repository, candidate =>
       [...workspace.tabs.keys()].some(tab => keyOf(tab) === keyOf(candidate))),
     editorService: createEditor(repository),
@@ -422,6 +428,8 @@ handleRepository('history:refs', ({ repository }) => repository.refs())
 handleRepository('history:commit', ({ repository }, sha) => repository.commitBySha(sha))
 handleRepository('history:detail', ({ repository }, sha) => repository.commitDetail(sha))
 handleRepository('history:diff', ({ repository }, sha) => repository.commitDiff(sha))
+handleRepository('history:branches', ({ comparison }, base, target) => comparison.compare(base, target))
+handleRepository('history:branch-diff', ({ comparison }, id, index) => comparison.file(id, index))
 handleRepository('history:compare', ({ repository }, baseSha, targetSha) => repository.compareCommits(baseSha, targetSha))
 handleRepository('history:file', ({ repository }, filePath) => repository.fileHistory(filePath))
 handleRepository('history:file-diff', ({ repository }, sha, filePath) => repository.fileCommitDiff(sha, filePath))
@@ -463,6 +471,13 @@ handleRepository('stash:apply:execute', ({ stash }, request, operationId) => sta
 // 「MERGE_HEAD 是否让合并正在进行」分成两个事实返回，所以 stash apply 造成的冲突
 // 同样能看、能解决，但不会凭空多出「继续合并 / 中止合并」。
 handleRepository('repo:conflicts', ({ merge }) => merge.conflicts())
+handleRepository('conflict:read', ({ conflict }, input) => conflict.read(input))
+handleRepository('conflict:prepare', ({ conflict }, input) => conflict.prepare(input))
+handleRepository('conflict:cancel', ({ conflict }, id) => conflict.cancel(id))
+handleRepository('conflict:execute', ({ conflict }, id) => conflict.execute(id))
+handleRepository('recovery:prepare', ({ merge }, input) => merge.recovery.prepare(input))
+handleRepository('recovery:cancel', ({ merge }, id) => merge.recovery.cancel(id))
+handleRepository('recovery:execute', ({ merge }, id) => merge.recovery.execute(id))
 handleRepository('merge:prepare', ({ merge }, request) => merge.prepareMerge(request))
 handleRepository('merge:execute', ({ merge }, request, operationId) => merge.executeMerge(request, operationId))
 handleRepository('merge:continue', ({ merge }) => merge.continueMerge())

@@ -135,6 +135,16 @@ function safeEnvironmentOverrides(env) {
   return result
 }
 
+// A failed read must not release an index lock or a worktree while other
+// children are still using it. Preserve the original failure after they exit.
+async function waitForGitReads(reads) {
+  const results = await Promise.allSettled(reads)
+  return results.map(result => {
+    if (result.status === 'rejected') throw result.reason
+    return result.value
+  })
+}
+
 // A single budget for the window, even when many worktrees are open. The
 // initiating root is internal metadata, distinct from a command's actual cwd.
 class CommandLedger {
@@ -218,11 +228,11 @@ class GitCommandService {
    * never having run: no exit code, and the visible command line states
    * the rejection so it can never be mistaken for an executed Git command.
    */
-  recordRejection({ argv = [], intent, source, cwd, stderr = '', userMessage = '', target = '', hunk = '' }) {
+  recordRejection({ argv = [], intent, source, cwd, operationId = null, stderr = '', userMessage = '', target = '', hunk = '' }) {
     const note = '本地校验拒绝，未执行 Git 命令'
     const record = {
-      id: this.idFactory(), operationId: this.createOperationId(), intent, source,
-      argv: ['git', ...argv], displayCommand: note, command: note,
+      id: this.idFactory(), operationId: operationId || this.createOperationId(), intent, source,
+      argv: Array.isArray(argv) ? ['git', ...argv] : [], displayCommand: note, command: note,
       cwd: cwd || '', ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: this.now(),
       stdout: '', stderr: redactCredentials(stderr), userMessage, exitCode: null, ok: false,
       outputTruncated: false, timedOut: false, rejected: true,
@@ -239,11 +249,11 @@ class GitCommandService {
    * This is deliberately separate from recordRejection(), which may only claim
    * that no Git command ran.
    */
-  recordOutcome({ argv = [], intent, source = 'user', cwd, target = '', hunk = '', ok = false, exitCode = null, stdout = '', stderr = '', userMessage = '', displayCommand = '', displayNote = '' }) {
+  recordOutcome({ argv = [], intent, source = 'user', cwd, operationId = null, target = '', hunk = '', ok = false, exitCode = null, stdout = '', stderr = '', userMessage = '', displayCommand = '', displayNote = '' }) {
     const command = displayCommand || (displayNote ? '' : displayGitCommand(Array.isArray(argv) ? argv : []))
     const succeeded = ok === true
     const record = {
-      id: this.idFactory(), operationId: this.createOperationId(), intent, source,
+      id: this.idFactory(), operationId: operationId || this.createOperationId(), intent, source,
       argv: Array.isArray(argv) ? ['git', ...argv] : [], displayCommand: command, command,
       cwd: cwd || '', ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: this.now(),
       stdout: redactCredentials(stdout), stderr: redactCredentials(stderr), userMessage,
@@ -588,6 +598,7 @@ class GitCommandService {
 module.exports = {
   CommandLedger,
   GitCommandService,
+  waitForGitReads,
   displayGitCommand,
   redactCredentials,
   DEFAULT_TIMEOUT_MS,

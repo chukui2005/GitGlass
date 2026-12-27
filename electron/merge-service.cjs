@@ -10,6 +10,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { resolveGitDirectory, isRepositoryRelativePath } = require('./repository-service.cjs')
+const { OperationRecovery } = require('./operation-recovery.cjs')
 
 // 合并工具是人手动操作的窗口：给它一段专用的宽裕时限，而不是本地命令的 60 秒。
 const MERGETOOL_TIMEOUT_MS = 30 * 60_000
@@ -254,6 +255,7 @@ class MergeService {
   /** @param {any} repository */
   constructor(repository) {
     this.repository = repository
+    this.recovery = new OperationRecovery(repository)
   }
 
   get cwd() { return this.repository.cwd }
@@ -267,7 +269,7 @@ class MergeService {
   /** MERGE_HEAD 是唯一能证明「合并正在进行」的事实；stash apply 的冲突没有它。 */
   readMergeHead(cwd = this.cwd) {
     const gitDirectory = resolveGitDirectory(cwd)
-    if (!gitDirectory) return { inProgress: false, commit: '' }
+    if (!gitDirectory || this.repository.operationInProgress(cwd) === 'ambiguous') return { inProgress: false, commit: '' }
     try {
       const raw = fs.readFileSync(path.join(gitDirectory, 'MERGE_HEAD'), 'utf8')
       const commit = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)[0] || ''
@@ -309,6 +311,7 @@ class MergeService {
     const merge = this.readMergeHead(cwd)
     const operation = this.repository.operationInProgress(cwd)
     const index = await this.unmergedIndex(cwd)
+    const recovery = await this.recovery.describe(cwd, operation, index)
     const availability = mergeAvailability({ readable: index.ok, mergeInProgress: merge.inProgress, unmergedCount: index.count })
     const reason = index.ok
       ? ''
@@ -321,6 +324,7 @@ class MergeService {
       unmergedCount: index.count,
       truncated: index.truncated,
       operation,
+      recovery,
       mergeInProgress: merge.inProgress,
       mergeHead: merge.commit,
       availability,
@@ -685,9 +689,13 @@ class MergeService {
 }
 
 function operationReason(kind) {
+  if (kind === 'cherry-pick') return '遴选尚未结束。请先在工作区处理本次遴选，再进行合并。'
+  if (kind === 'rebase') return '变基尚未结束。请先在工作区处理本次变基，再进行合并。'
   if (kind === 'merge') return '仓库正在进行合并。请先在冲突面板解决冲突后继续，或中止本次合并。'
-  const label = kind === 'rebase' ? '变基' : kind === 'cherry-pick' ? '遴选提交' : kind === 'revert' ? '回滚提交' : '其他 Git'
-  return `仓库正在进行${label}操作。请先在终端完成或中止后再合并。`
+  if (kind === 'am') return '正在应用补丁。请先在终端完成或中止 git am，再进行合并。'
+  if (kind === 'revert') return '正在撤销提交。请先在终端完成或中止 git revert，再进行合并。'
+  if (kind === 'ambiguous') return '检测到多个操作标记。请在终端运行 git status 核对现场，暂不执行恢复操作。'
+  return '无法完整核实当前操作。请先在终端运行 git status，核对后再处理。'
 }
 
 module.exports = {
