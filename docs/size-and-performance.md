@@ -29,6 +29,8 @@ npm run report:startup -- --installed
 - `report:startup` 每次都用临时 `--user-data-dir` 冷启动打包后的 `GitGlass.exe`，跑完杀掉整棵进程树；它靠 `electron/startup-probe.cjs`（`GITGLASS_STARTUP_PROBE` 未设置时是空函数）记录阶段时间戳与 `app.getAppMetrics()`。
 - **对比纪律**：同一台机器、同一电源模式、连着跑；3 次运行之间 total 的波动可达 ±100 ms，**小于 150 ms 的差异不要当成结论**。要证明某次优化有效，改动前后各跑 3 次并比阶段中位数，而不是只比 total。
 
+当前版本的建窗耗时按 `whenReady` 到 `window-created` 计算。对更新服务先于窗口就绪的旧版记录，仍从 `updates-ready` 起算。更新服务就绪时间相对 `whenReady` 计算，可能与建窗、首屏渲染重叠，不应和它们相加。下文的旧版实测数据保留当时的口径。
+
 ## 2. 体积基线
 
 ### 2.1 产物

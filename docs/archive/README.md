@@ -4,6 +4,7 @@
 
 | 记录 | 适用场景 |
 | --- | --- |
+| [2026-12-27 稳定性验收](qa-2026-12-27.md) | 核对大仓库状态、长 Diff、重启恢复和本地 Windows 构建结果 |
 | [工作台改版交接稿](ui-redesign-handoff.md) · [验收记录](ui-redesign-acceptance.md) | 查找旧版界面截图、布局尺寸与当时的测试依据 |
 | [工程演进记录](engineering-history.md) | 查阅目录调整、测试拆分、工作台和 Git 操作的历史实现与验收细节 |
 | [改进路线](improvement-plan.md) | 回看早期性能、稳定性和工程质量问题的处理过程 |
