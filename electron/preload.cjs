@@ -12,7 +12,8 @@ function repositoryBridge(generation) {
   return {
     installUpdate: (session) => invoke('update:install', session),
     getUpdateResume: () => invoke('update:resume'),
-    consumeUpdateResume: () => invoke('update:resume-consumed'),
+    consumeUpdateResume: (receipt) => invoke('update:resume-consumed', receipt),
+    clearUpdateRecovery: () => invoke('update:clear-recovery'),
     rememberWorkspaceView: (view) => invoke('workspace:view', view),
     setWorkspaceRestore: (enabled) => invoke('workspace:restore', enabled),
     closeRepository: (root) => invoke('workspace:close', root),

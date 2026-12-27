@@ -10,6 +10,7 @@ export function workspaceFromSnapshot(snapshot) {
     mode: snapshot?.mode ?? (snapshot?.enabled ? 'protected' : 'off'),
     unreadable: snapshot?.unreadable === true,
     error: snapshot?.error || '',
+    updateProblem: snapshot?.updateProblem ?? null,
     views: new Map(tabs.map(tab => [tab.path, { historyMode: tab.historyMode, commitMessage: tab.commitMessage }])),
     closed: [],
     opened: snapshot?.opened?.path === snapshot?.activePath ? snapshot?.opened ?? null : null,
@@ -40,6 +41,7 @@ export function workspaceAfterChange(previous, { result, leaving, closedPath = n
   return {
     ...previous, activePath, paths, generation, views, closed, openedNotice,
     error: snapshot?.error ?? previous.error,
+    updateProblem: snapshot ? snapshot.updateProblem ?? null : previous.updateProblem,
     opened: generation === previous.generation ? previous.opened : result.state ?? null,
     startup: false,
   }

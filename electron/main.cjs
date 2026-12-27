@@ -12,6 +12,7 @@ const { RepositoryService, isPath, resolveGitDirectory } = require('./repository
 const { RepositoryWatcher } = require('./repository-watcher.cjs')
 const { OperationGate } = require('./operation-gate.cjs')
 const { UpdateStore } = require('./update-store.cjs')
+const { UpdateRecovery } = require('./update-recovery.cjs')
 const { UpdateService, pendingUpdateState } = require('./update-service.cjs')
 const { createWindowsUpdater } = require('./windows-updater.cjs')
 const { RecentRepositories, describeRecent } = require('./recent-repositories.cjs')
@@ -118,6 +119,7 @@ let updates
 let updatesReady = null
 let quitting = false
 let updateStore
+let updateRecovery
 let preferencesStore
 let appearanceService
 let languageService
@@ -233,12 +235,12 @@ handleUpdate('update:automatic', runUpdate((service, value) => service.setAutoma
 // install() acquires the update gate itself. Pin the draft to the originating
 // workbench even if updatesReady resolved after a repository switch.
 handleUpdate('update:install', runUpdate((service, generation, session) =>
-  context.run(generation, true, () => service.install(session))))
-function acknowledgeUpdate(root) {
-  return workspace.acknowledgeUpdate(root, () => updateStore.save({ resume: null }))
-}
-handleRepository('update:resume', () => workspace.activeUpdate())
-handleRepository('update:resume-consumed', () => ({ ok: acknowledgeUpdate(workspace.activePath) }))
+  context.run(generation, false, () => service.install(session))))
+handleRepository('update:resume', () => updateRecovery.offer(context.generation))
+handleRepository('update:resume-consumed', (_scope, receipt) => ({
+  ok: updateRecovery.consume(context.generation, receipt),
+}))
+handleRepository('update:clear-recovery', () => ({ ok: updateRecovery.clearProblem() }))
 
 // Started only once the window has begun loading. `require('electron-updater')` plus the
 // NsisUpdater instance costs 35-48 ms, and that used to sit between app.whenReady() and
@@ -254,15 +256,8 @@ function startUpdateService() {
     supported,
     reason: supported ? '' : !app.isPackaged ? '开发模式不检查更新。请使用 Windows 安装版体验应用内更新。' : '此版本暂不支持原地更新，请安装 Windows x64 安装版以启用应用内更新。',
     gate: operationGate,
-    saveSession: async (session) => {
-      if (!session || typeof session.commitMessage !== 'string' || session.commitMessage.length > 65536 || typeof session.historyMode !== 'boolean') throw new Error('无法保存当前草稿，更新未开始。')
-      if (workspace.enabled) {
-        workspace.update(session)
-        if (!await workspace.flush()) throw new Error('无法保存当前草稿，更新未开始。')
-      }
-      updateStore.save({ resume: { repoPath: context.active.repository.cwd, commitMessage: session.commitMessage, historyMode: session.historyMode } })
-    },
-    clearSession: () => updateStore.save({ resume: null }),
+    saveSession: (session) => updateRecovery.prepare(context.active.repository.cwd, session),
+    clearSession: () => updateRecovery.rollback(),
   })
   updates = service
   // Registered before start(): initialize() can emit a 'ready' state while restoring a
@@ -306,7 +301,7 @@ function createServices(root) {
 }
 
 function workspaceSnapshot(includeDrafts = false) {
-  return { ...workspace.snapshot(includeDrafts), generation: context.generation }
+  return { ...workspace.snapshot(includeDrafts), generation: context.generation, updateProblem: updateRecovery.status }
 }
 
 handleUpdate('workspace:get', () => ({
@@ -328,12 +323,12 @@ async function openRepository(candidate, requireRoot = false, validateRoot = nul
 handleRepository('workspace:close', async (_scope, root) => {
   if (!workspace.tabs.has(root)) return { ok: false, message: '标签已关闭。' }
   // A failed handoff must leave an unconsumed restart draft intact.
-  const beforeActivate = () => acknowledgeUpdate(root)
+  const beforeActivate = () => updateRecovery.acknowledge(root)
   let result = { ok: true }
   if (workspace.activePath === root) {
     result = await context.closeActive([...workspace.tabs.keys()], beforeActivate)
     if (!result.ok) return result
-  } else acknowledgeUpdate(root)
+  } else updateRecovery.acknowledge(root)
   workspace.forget(root)
   return { ...result, workspace: workspaceSnapshot() }
 })
@@ -613,7 +608,8 @@ if (primaryInstance) app.whenReady().then(async () => {
   workspace = await WorkspaceSession.open(path.join(app.getPath('userData'), 'workspace-session.json'), (error) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('workspace:error', error)
   }, draftProtection)
-  workspace.restoreUpdate(updateStore.value.resume)
+  updateRecovery = new UpdateRecovery(updateStore, workspace, draftProtection)
+  await updateRecovery.load()
   context = new RepositoryContext({
     createServices,
     identities: workspace.identities,
@@ -625,7 +621,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   })
   const explicit = process.env.GITGLASS_REPOSITORY ? path.resolve(process.env.GITGLASS_REPOSITORY) : null
   const candidates = workspace.launchCandidates({
-    explicit, resume: updateStore.value.resume?.repoPath, recent: recentRepositories.list(),
+    explicit, resume: workspace.pendingUpdatePath, recent: recentRepositories.list(),
   })
   for (const candidate of candidates) {
     if (!fs.existsSync(candidate)) continue

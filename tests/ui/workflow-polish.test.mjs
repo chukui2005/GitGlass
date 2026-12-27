@@ -83,9 +83,9 @@ it('keeps keyboard navigation and line identity across long diff blocks', () => 
 it('keeps an update draft with its original repo even when startup fell back to another repo', async () => {
   let path = REPOSITORY_PATH
   const user = userEvent.setup()
-  const consumeUpdateResume = vi.fn()
+  const consumeUpdateResume = vi.fn(async () => ({ ok: true }))
   renderApp({
-    getUpdateResume: async () => ({ repoPath: OTHER_REPOSITORY_PATH, commitMessage: 'original draft' }),
+    getUpdateResume: async () => ({ repoPath: OTHER_REPOSITORY_PATH, commitMessage: 'original draft', receipt: 'original' }),
     consumeUpdateResume,
     getState: async () => repositoryState({ path, files: [staged] }),
     chooseRepository: async () => {
@@ -93,10 +93,31 @@ it('keeps an update draft with its original repo even when startup fell back to 
       return { ok: true, path, state: repositoryState({ path, files: [staged] }) }
     },
   })
-  await waitFor(() => expect(consumeUpdateResume).toHaveBeenCalled())
-  expect(screen.getByLabelText('提交说明')).toHaveValue('')
+  expect(await screen.findByLabelText('提交说明')).toHaveValue('')
+  expect(consumeUpdateResume).not.toHaveBeenCalled()
   await user.click(screen.getByRole('button', { name: '打开仓库' }))
   await waitFor(() => expect(screen.getByLabelText('提交说明')).toHaveValue('original draft'))
+  await waitFor(() => expect(consumeUpdateResume).toHaveBeenCalledExactlyOnceWith('original'))
+})
+
+it('never acknowledges a late update draft that the user did not receive', async () => {
+  let resolve
+  const delayed = new Promise(done => { resolve = done })
+  const consumeUpdateResume = vi.fn(async () => ({ ok: true }))
+  const { gitglass } = renderApp({
+    getWorkspace: async () => ({
+      activePath: REPOSITORY_PATH, generation: 2, tabs: [{ path: REPOSITORY_PATH, commitMessage: '' }],
+    }),
+    getUpdateResume: async () => delayed,
+    consumeUpdateResume,
+    getState: vi.fn(getState),
+  })
+  const field = await screen.findByLabelText('提交说明')
+  fireEvent.change(field, { target: { value: 'editing while waiting' } })
+  await act(async () => resolve({ repoPath: REPOSITORY_PATH, commitMessage: 'late draft', receipt: 'stale' }))
+  await waitFor(() => expect(gitglass.getState).toHaveBeenCalled())
+  expect(field).toHaveValue('editing while waiting')
+  expect(consumeUpdateResume).not.toHaveBeenCalled()
 })
 
 it('unlocks the submit button after an IPC error without discarding text', async () => {

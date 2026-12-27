@@ -147,7 +147,7 @@ describe('application updates', () => {
     await service.check()
     const work = deferred()
     const running = gate.run(() => work.promise)
-    expect((await service.install({})).ok).toBe(false)
+    expect(await service.install({})).toEqual({ ok: false, message: 'Git 操作尚未完成，请完成后再次点击“重启并更新”。' })
     expect(saveSession).not.toHaveBeenCalled()
     work.resolve(); await running
     expect(updater.installPreparedUpdate).not.toHaveBeenCalled()
@@ -172,19 +172,21 @@ describe('application updates', () => {
   })
 
   it('does not start the installer if saving the restart draft fails', async () => {
-    const { service, updater, gate, saveSession } = setup()
+    const { service, updater, gate, saveSession, clearSession } = setup()
     await service.check()
     saveSession.mockImplementation(() => { throw new Error('ENOSPC') })
     expect((await service.install({})).ok).toBe(false)
     expect(updater.installPreparedUpdate).not.toHaveBeenCalled()
     expect(gate.locked).toBe(false)
+    expect(clearSession).not.toHaveBeenCalled()
   })
 
   it('removes a package corrupted after download and permits a fresh download', async () => {
-    const { service, updater, store } = setup()
+    const { service, updater, store, clearSession } = setup()
     await service.check()
     updater.restore.mockRejectedValueOnce(new Error('sha512 mismatch'))
     expect((await service.install({})).ok).toBe(false)
+    expect(clearSession).not.toHaveBeenCalled()
     expect(service.getState()).toMatchObject({ phase: 'error', latestVersion: null })
     expect(store.value.pending).toBeNull()
     expect(updater.discard).toHaveBeenCalledOnce()

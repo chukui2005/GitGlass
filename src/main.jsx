@@ -185,6 +185,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   // mount must not be overwritten by subsequent session updates.
   const [initial] = useState(() => ({
     view: workspace.views.get(workspace.activePath) || {},
+    draft: drafts.get(workspace.activePath) || "",
     startup: workspace.startup,
   }));
   const openingState = useRef(workspace.opened);
@@ -225,15 +226,19 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   // 总览是否展开由 App 持有：只有这样「收起后不再跟随刷新、重新展开才按需读取」才成立。
   const [stagedOverviewOpen, setStagedOverviewOpen] = useState(false);
   const message = drafts.get(repo) || "";
+  const [receivedUpdate, setReceivedUpdate] = useState(null);
+  const draftEdited = useRef(false);
   function setMessage(value) {
+    draftEdited.current = true;
     setDrafts(previous => new Map(previous).set(repo, value));
   }
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState(workspace.openedNotice ? { type: "success", text: workspace.openedNotice } : null);
   useEffect(() => {
-    if (workspace.error) setNotice({ type: "error", text: workspace.error, pinned: true, sessionError: true });
+    const problem = workspace.error || workspace.updateProblem?.message;
+    if (problem) setNotice({ type: "error", text: problem, pinned: true, sessionError: true });
     else setNotice(current => current?.sessionError ? null : current);
-  }, [workspace.error]);
+  }, [workspace.error, workspace.updateProblem]);
   // 悬停或聚焦在横幅内（含 × / 钉住按钮）时暂停自动收起，离开后重新计时。
   // 拆成两个标志，避免"鼠标离开但焦点还在横幅里"被误判成可以继续计时。
   const [noticeHovered, setNoticeHovered] = useState(false);
@@ -571,7 +576,10 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const resume = await gitglass.getUpdateResume();
+      const resume = await gitglass.getUpdateResume().catch(() => {
+        if (!cancelled) setNotice({ type: "error", text: "无法恢复更新前的草稿，原记录已保留。请重启后重试。" });
+        return null;
+      });
       if (cancelled) return;
       const initialState = openingState.current;
       openingState.current = null;
@@ -580,20 +588,33 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       });
       if (cancelled || !resume || !result?.ok) return;
       const path = resume.repoPath || result.state.path;
-      if (path) {
-        if (path === result.state.path) setHistoryMode(resume.historyMode === true);
-        setDrafts(previous => {
-          const current = previous.get(path);
-          if (current && current !== initial.view.commitMessage) return previous;
-          return new Map(previous).set(path, resume.commitMessage);
-        });
+      if (!path || path !== result.state.path || typeof resume.commitMessage !== "string") return;
+      // The normal preload already delivered the draft with the initial
+      // workspace. Older bridges may supply it only in this response.
+      if (!draftEdited.current && !initial.draft) {
+        setDrafts(previous => previous.get(path) ? previous : new Map(previous).set(path, resume.commitMessage));
+        setHistoryMode(resume.historyMode === true);
       }
-      await gitglass.consumeUpdateResume();
+      setReceivedUpdate({ ...resume, repoPath: path });
     })().catch(() => {
       if (!cancelled) setNotice({ type: "error", text: "无法恢复工作区，请重新打开仓库。" });
     });
     return () => { cancelled = true; };
   }, [gitglass, initial, setDrafts, setHistoryMode]);
+
+  // Acknowledge only after a render of the original draft in its own
+  // workbench. A late reply cannot erase a newer edit or a fallback copy.
+  useEffect(() => {
+    if (!receivedUpdate || receivedUpdate.repoPath !== repo) return;
+    setReceivedUpdate(null);
+    if (receivedUpdate.commitMessage !== message && receivedUpdate.commitMessage !== initial.draft) return;
+    const failed = () => {
+      if (!disposed.current) setNotice({ type: "error", text: "无法确认草稿恢复，更新记录已保留。请备份草稿后重启。" });
+    };
+    gitglass.consumeUpdateResume(receivedUpdate.receipt).then(result => {
+      if (result?.ok === false) failed();
+    }).catch(failed);
+  }, [receivedUpdate, gitglass, initial, message, repo]);
 
   useLayoutEffect(() => {
     if (!repo || !gitglass.rememberWorkspaceView) return;
@@ -2554,7 +2575,10 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
         <UpdateDialog
           updates={updates}
           blockedReason={loading ? "Git 操作尚未完成，请完成后再更新。" : modalOpen ? "请先完成或关闭当前操作。" : ""}
-          draftWarning={[...drafts].some(([path, draft]) => draft && path !== repo && (!workspace.enabled || !workspace.paths.includes(path)))}
+          hasDraft={Boolean(message)}
+          problem={workspace.updateProblem}
+          clearRecovery={session.clearUpdateRecovery}
+          draftWarning={[...drafts].some(([path, draft]) => draft && path !== repo && (workspace.mode !== "protected" || !workspace.paths.includes(path)))}
           onInstall={() => updates.install({ commitMessage: message, historyMode })}
         />
       )}

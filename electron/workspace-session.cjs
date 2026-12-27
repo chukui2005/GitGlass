@@ -23,6 +23,7 @@ class WorkspaceSession {
     this.identities = new Map()
     this.activePath = null
     this.pendingUpdatePath = null
+    this.pendingUpdateView = null
     this.mode = 'off'
     this.unreadable = false
     this.legacy = false
@@ -67,21 +68,23 @@ class WorkspaceSession {
       resume.commitMessage.length > MAX_DRAFT) return
     this.revision++
     this.pendingUpdatePath = resume.repoPath
-    this.tabs.set(resume.repoPath, {
+    this.pendingUpdateView = {
       commitMessage: resume.commitMessage, historyMode: resume.historyMode === true,
-    })
+    }
+    this.tabs.set(resume.repoPath, this.pendingUpdateView)
   }
 
   activeUpdate() {
     const root = this.pendingUpdatePath
     if (!root || root !== this.activePath) return null
-    return { repoPath: root, ...this.tabs.get(root) }
+    return { repoPath: root, ...this.pendingUpdateView }
   }
 
   acknowledgeUpdate(root, clear) {
     if (!root || root !== this.pendingUpdatePath) return false
     clear()
     this.pendingUpdatePath = null
+    this.pendingUpdateView = null
     return true
   }
 

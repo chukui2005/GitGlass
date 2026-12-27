@@ -201,6 +201,62 @@ it('reveals the full active tab after branch data arrives, resizing and cycling 
   }
 }, 180_000)
 
+it('restores the protected update record only to the verified Git directory and requires explicit cleanup on damage', async () => {
+  buildApplication()
+  const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gg-update-')))
+  const profile = path.join(sandbox, 'profile')
+  const original = path.join(sandbox, 'original')
+  const replacement = path.join(sandbox, 'replacement')
+  const file = path.join(profile, 'updates.json')
+  const recent = path.join(profile, 'recent-repos.json')
+  const A = path.join(sandbox, 'customer', 'api')
+  const B = path.join(sandbox, 'billing', 'api')
+  const init = async cwd => {
+    fs.mkdirSync(cwd, { recursive: true })
+    expect((await new GitCommandService().run({
+      cwd, argv: ['init', '-b', 'main'], source: 'background', intent: 'Initialize update test repository',
+    })).ok).toBe(true)
+    fs.writeFileSync(path.join(cwd, 'note.txt'), cwd)
+  }
+  const launch = stage => {
+    expect(runProbe('workspace-window.cjs', '[WORKSPACE-WINDOW] ', {
+      attempts: 1, env: { GITGLASS_WORKSPACE_SANDBOX: sandbox, GITGLASS_WORKSPACE_STAGE: stage },
+    })).toBe(stage)
+  }
+  try {
+    fs.mkdirSync(profile)
+    await init(A)
+    await init(B)
+    fs.writeFileSync(recent, JSON.stringify({ paths: [A, B] }))
+    fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({ language: { locale: 'en-US' } }))
+    fs.writeFileSync(file, JSON.stringify({ automatic: false }))
+    launch('update-prepare')
+    const raw = fs.readFileSync(file, 'utf8')
+    expect(raw).not.toMatch(/commitMessage|update draft for customer/)
+    const saved = JSON.parse(raw)
+    expect(saved.resume).toMatchObject({ version: 2, repoPath: A, identity: expect.any(String), draft: expect.any(String) })
+    fs.renameSync(A, original)
+    await init(A)
+    launch('update-replaced')
+    expect(fs.readFileSync(file, 'utf8')).toBe(raw)
+    expect(fs.existsSync(path.join(A, '.git', 'index'))).toBe(false)
+    fs.renameSync(A, replacement)
+    fs.renameSync(original, A)
+    launch('update-return')
+    expect(JSON.parse(fs.readFileSync(file)).resume).toBeNull()
+    const damaged = Buffer.from(saved.resume.draft, 'base64')
+    damaged[Math.floor(damaged.length / 2)] ^= 1
+    saved.resume.draft = damaged.toString('base64')
+    fs.writeFileSync(file, JSON.stringify(saved))
+    fs.writeFileSync(recent, JSON.stringify({ paths: [B] }))
+    launch('update-damaged')
+    expect(JSON.parse(fs.readFileSync(file))).toMatchObject({ automatic: false, resume: null })
+    expect(fs.existsSync(path.join(profile, 'workspace-session.json'))).toBe(false)
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
+  }
+}, 180_000)
+
 it('retains an offline update draft across a second restart until its own repository opens', async () => {
   buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-offline-update-')))
