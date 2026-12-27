@@ -437,8 +437,8 @@ class StashService {
     const operation = this.repository.operationInProgress()
     if (operation) return { ok: false, reason: REASON.operationInProgress, decisive: false, operation }
     const state = await this.readState()
-    if (!state?.ok) return { ok: false, reason: state?.error || REASON.stateFailed, decisive: false }
-    if (state.truncated) return { ok: false, reason: REASON.stateTruncated, decisive: true }
+    if (state?.truncated) return { ok: false, reason: REASON.stateTruncated, decisive: true }
+    if (!state?.ok) return { ok: false, reason: state?.error || REASON.stateFailed, decisive: true }
     const unmerged = await this.readUnmerged()
     if (unmerged.truncated) return { ok: false, reason: REASON.unmergedTruncated, decisive: true }
     if (!unmerged.ok) return { ok: false, reason: REASON.unmergedFailed, decisive: true }
@@ -472,8 +472,8 @@ class StashService {
     const operation = this.repository.operationInProgress()
     if (operation) return { ok: false, reason: REASON.operationInProgress, decisive: false, entries: list.entries, operation }
     const state = await this.readState()
-    if (!state?.ok) return { ok: false, reason: state?.error || REASON.stateFailed, decisive: false, entries: list.entries }
-    if (state.truncated) return { ok: false, reason: REASON.stateTruncated, decisive: true, entries: list.entries }
+    if (state?.truncated) return { ok: false, reason: REASON.stateTruncated, decisive: true, entries: list.entries }
+    if (!state?.ok) return { ok: false, reason: state?.error || REASON.stateFailed, decisive: true, entries: list.entries }
     const unmerged = await this.readUnmerged()
     if (unmerged.truncated) return { ok: false, reason: REASON.unmergedTruncated, decisive: true, entries: list.entries }
     if (!unmerged.ok) return { ok: false, reason: REASON.unmergedFailed, decisive: true, entries: list.entries }

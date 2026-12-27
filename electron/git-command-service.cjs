@@ -209,10 +209,9 @@ class GitCommandService {
    * Same execution and audit record as run(), but it also hands back the raw
    * stdout captured **before** credential redaction.
    *
-   * Only patch construction may use this: a single-hunk patch has to reach Git
-   * byte for byte, and redaction would silently rewrite a line that merely looks
-   * like a credential URL. The CommandRecord stays redacted, so neither the
-   * ledger nor IPC ever sees the unredacted text — callers must not retain it.
+   * Use for exact internal reads (e.g. patch construction) or bounded reads
+   * whose output is omitted from the ledger. Never retain raw stdout or send
+   * it over IPC. Redact it before deriving display data such as status rows.
    */
   async runCapturingOutput(request) { return this.execute(request) }
 

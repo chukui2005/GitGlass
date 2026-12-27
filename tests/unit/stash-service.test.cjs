@@ -412,7 +412,7 @@ describe('stash writes abort on a decisive read', () => {
     expect(prepared.ok).toBe(true)
 
     // 确认前的读取被截断：写入必须终止。
-    repository.state = async () => ({ ok: true, path: repository.cwd, branch: 'main', files: [], operation: null, records: [{ outputTruncated: true }] })
+    repository.state = async () => ({ ok: false, path: repository.cwd, branch: '', files: [], operation: null, records: [{ outputTruncated: true }] })
     const executed = await stash.executeSave({ message: '先预览', includeUntracked: false }, prepared.plan.operationId)
     expect(executed.ok).toBe(false)
     expect(executed.execution).toBeNull()
@@ -420,6 +420,24 @@ describe('stash writes abort on a decisive read', () => {
     // 没有运行 git stash push，但这次确认留下了「本地校验拒绝」的记录。
     expect(repository.runCalls.filter((call) => call.argv[0] === 'stash' && call.argv[1] === 'push')).toEqual([])
     expect(executed.record).toMatchObject({ rejected: true, intent: 'Save stash', exitCode: null })
+  })
+
+  it.each(['save', 'apply'])('records a rejected %s if the state retry fails after confirmation', async (action) => {
+    const save = action === 'save'
+    const repository = save ? fakeRepository() : fakeRepository({ files: [], stashList: record() })
+    const stash = new StashService(repository, repository.commands)
+    const request = save ? { message: 'demo', includeUntracked: false } : { id: ID, restoreIndex: false }
+    const preview = save ? await stash.prepareSave(request) : await stash.prepareApply(request)
+    expect(preview.ok).toBe(true)
+    repository.state = async () => ({ ok: false, files: [], error: '读取失败', records: [{ ok: false }] })
+    const result = save
+      ? await stash.executeSave(request, preview.plan.operationId)
+      : await stash.executeApply(request, preview.plan.operationId)
+    expect(result).toMatchObject({
+      blocked: true, execution: null, reason: '读取失败',
+      record: { rejected: true, intent: save ? 'Save stash' : 'Apply stash', exitCode: null },
+    })
+    expect(repository.runCalls.some(({ argv }) => argv[0] === 'stash' && argv[1] !== 'list')).toBe(false)
   })
 
   it('runs nothing and records nothing for an unknown or already-used preview', async () => {
