@@ -134,6 +134,7 @@ function stopWatching() {
 }
 
 function setWatcherStatus(active) {
+  if (!active) context?.invalidateInitialRead()
   if (watcherActive === active) return
   watcherActive = active
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('watcher:changed', { active })
@@ -151,6 +152,7 @@ function startWatching(repositoryPath) {
   // watch() returns false when no directory could be watched at all (sync
   // failure); async handle deaths arrive through onError above.
   const started = watcher.watch(gitDirectory, ({ reason }) => {
+    context.invalidateInitialRead()
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('repo:changed', { reason })
   })
   setWatcherStatus(started)
@@ -168,6 +170,7 @@ function handleRepository(channel, handler) {
       // Retain this watcher. A late read from A must never silence events on B.
       const currentWatcher = watcher
       const writing = REPOSITORY_WRITE_CHANNELS.has(channel)
+      if (writing) context.invalidateInitialRead()
       const silence = () => {
         if (writing) currentWatcher?.notifyIgnored(WATCH_SILENCE_MS)
         else currentWatcher?.notifyIgnored(WATCH_INDEX_SILENCE_MS, { reasons: ['index'] })
@@ -299,11 +302,14 @@ function createServices(root) {
   }
 }
 
-function workspaceSnapshot() {
-  return { ...workspace.snapshot(), generation: context.generation }
+function workspaceSnapshot(includeDrafts = false) {
+  return { ...workspace.snapshot(includeDrafts), generation: context.generation }
 }
 
-handleUpdate('workspace:get', workspaceSnapshot)
+handleUpdate('workspace:get', () => ({
+  ...workspaceSnapshot(true),
+  opened: watcherActive ? context.takeInitialRead() : null,
+}))
 handleRepository('workspace:view', (_scope, view) => workspace.update(view))
 handleRepository('workspace:restore', (_scope, enabled) => ({
   ok: workspace.setEnabled(enabled), workspace: workspaceSnapshot(),
@@ -428,7 +434,7 @@ handleRepository('history:file-diff', ({ repository }, sha, filePath) => reposit
 handleRepository('history:blame', ({ repository }, sha, filePath) => repository.fileBlame(sha, filePath))
 handleRepository('branch:prepare', ({ repository }, branch, create) => repository.prepareSwitch(branch, Boolean(create)))
 handleRepository('branch:execute', ({ repository }, branch, create, operationId) => repository.executeSwitch(branch, Boolean(create), operationId))
-handleRepository('remote:overview', ({ repository }) => repository.remoteOverview())
+handleRepository('remote:overview', ({ repository }) => repository.remoteSummary())
 handleRepository('remote:branches', ({ repository }) => repository.remoteBranches())
 // 远程配置、远程跟踪分支的检出/上游、首次推送：一条 prepare 一条 execute，
 // 每个 kind 只对应一条固定命令，argv 全部由主进程构造。
@@ -623,7 +629,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   })
   for (const candidate of candidates) {
     if (!fs.existsSync(candidate)) continue
-    const opened = await context.open(candidate, { requireRoot: candidate !== explicit, remember: false })
+    const opened = await context.open(candidate, { requireRoot: candidate !== explicit, remember: false, startup: true })
     if (opened.ok) break
   }
   if (!context.active.repository.cwd) workspace.activePath = null

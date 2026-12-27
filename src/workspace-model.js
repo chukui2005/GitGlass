@@ -11,7 +11,7 @@ export function workspaceFromSnapshot(snapshot) {
     error: snapshot?.error || '',
     views: new Map(tabs.map(tab => [tab.path, { historyMode: tab.historyMode, commitMessage: tab.commitMessage }])),
     closed: [],
-    opened: null,
+    opened: snapshot?.opened?.path === snapshot?.activePath ? snapshot?.opened ?? null : null,
     openedNotice: '',
     startup: true,
   }

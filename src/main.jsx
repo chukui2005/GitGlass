@@ -29,7 +29,7 @@ import {
   filterLedgerRecords,
   groupBackgroundRecords,
   ledgerGlanceRecord,
-  reuseUnchangedRecords,
+  refreshedRecords,
 } from "./workbench-ledger.js";
 import {
   binaryDiffPattern,
@@ -182,9 +182,9 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   // mount must not be overwritten by subsequent session updates.
   const [initial] = useState(() => ({
     view: workspace.views.get(workspace.activePath) || {},
-    state: workspace.opened,
     startup: workspace.startup,
   }));
+  const openingState = useRef(workspace.opened);
   const disposed = useRef(false);
   useEffect(() => {
     disposed.current = false;
@@ -202,7 +202,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   const [repo, setRepo] = useState(workspace.activePath);
   // 最近打开仓库：[{ path, name, exists }]，由主进程在每次读取时重算 exists。
   const [recentRepositories, setRecentRepositories] = useState([]);
-  const [state, setState] = useState(initial.state || { branch: "", files: [], ok: true });
+  const [state, setState] = useState(workspace.opened || { branch: "", files: [], ok: true });
   const [selected, setSelected] = useState(null);
   // 批量暂存勾选集合：Set<stageSelectionKey>，独立于右侧 Diff 选中状态；
   // 一律通过创建新的 Set 进行不可变更新。
@@ -283,7 +283,6 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       onExpire: () => setNotice((current) => (current && !current.pinned ? null : current)),
     });
   }
-  const refreshCycles = useRef(new Map());
   const paletteTriggerRef = useRef(null);
   const paletteReturnFocusRef = useRef(null);
   const settingsTriggerRef = useRef(null);
@@ -571,8 +570,10 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     (async () => {
       const resume = await gitglass.getUpdateResume();
       if (cancelled) return;
+      const initialState = openingState.current;
+      openingState.current = null;
       const result = await refreshAllRef.current?.(initial.view.selected, {
-        initialState: initial.state, selectedCommit: initial.view.commit,
+        initialState, selectedCommit: initial.view.commit,
       });
       if (cancelled || !resume || !result?.ok) return;
       const path = resume.repoPath || result.state.path;
@@ -726,21 +727,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     if (disposed.current) return;
     const next = await gitglass.getLedger();
     if (disposed.current) return;
-    setRecords((previous) =>
-      reuseUnchangedRecords(
-        previous,
-        next.map((record) => {
-          if (
-            record.source === "background" &&
-            cycle &&
-            !refreshCycles.current.has(record.id)
-          )
-            refreshCycles.current.set(record.id, cycle);
-          const refreshCycleId = refreshCycles.current.get(record.id);
-          return refreshCycleId ? { ...record, refreshCycleId } : record;
-        }),
-      ),
-    );
+    setRecords(previous => refreshedRecords(previous, next, cycle));
   }
   function clearStaleRepositoryState(failure) {
     setRepo(null);
@@ -800,7 +787,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       const match = commitResult.commits?.find((entry) => entry.hash === options.selectedCommit);
       if (match) await selectHistoryCommit(match);
     }
-    applyOverview(remoteResult);
+    applyOverview(remoteResult && { ...remoteResult, state: { branch: next.branch } });
     applyRemoteBranches(remoteBranchResult?.branches || []);
     // Stash 列表跟随每次刷新：外部保存 / 删除条目后，序号与内容都以 Git 为准。
     await stash.refresh(next.path || repo);
@@ -844,7 +831,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     const result = await gitglass.getDiff(file);
     // 读取期间用户又选了别的文件：这份结果属于旧文件，绝不能覆盖当前视图。
     if (sequence !== diffSequence.current) {
-      await refreshLedger(cycle);
+      if (!cycle) await refreshLedger();
       return;
     }
     if (!result.ok) {
@@ -873,7 +860,8 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
           }
         : null,
     );
-    await refreshLedger(cycle);
+    // A complete refresh already fetches the ledger once all reads settle.
+    if (!cycle || !result.ok) await refreshLedger(cycle);
   }
   // 在编辑器中打开当前文件。行号只在「这份 Diff 就是当前选中的区域」时随请求发出；
   // 主进程仍会重新读取 Diff 并校验快照/行范围，不可靠时自动降级为打开文件。
