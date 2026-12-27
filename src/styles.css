@@ -1,7 +1,7 @@
 /* tokens */
 /* 三档字号：面板标题 14px/600、正文 13px/1.5、说明 12px/1.45、时间与快捷键提示 11px/1.4；Diff 正文 12px/22px。
    次级文本用 --muted #586474（白底约 6.0:1，达到 AA）；--faint #8D97A6 只允许出现在禁用态与纯装饰上。 */
-/* 0.7 工作台改版的基线（交接稿 docs/ui-redesign-handoff.md）：
+/* 0.7 工作台改版的基线（交接稿 docs/archive/ui-redesign-handoff.md）：
    画布 / 右栏 / 代码正文 #FFFFFF，左栏与局部命令底 #F7F8FA，面板与组间分隔 #E1E5EB；
    主文字 #20252D，次级文字 #586474，选中与焦点 #2456B5 / 选中底 #EAF1FF；
    增删行底色 #EDF7EF / #FBEFF0，状态字用深绿 #166534、深红 #A62632、深橙 #8B4B11。 */
@@ -334,7 +334,7 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 .top-actions .secondary-button,.top-actions .secondary-action,.top-actions .sync-action{height:30px;padding:0 10px}
 
 /* ============================================================================
-   0.7 工作台改版（docs/ui-redesign-handoff.md）
+   0.7 工作台改版（docs/archive/ui-redesign-handoff.md）
    只放这一版新增或重排的规则：顶栏三组、左栏文件行、中央单文件标题、
    右栏「当前文件 / 创建提交」两段、账本摘要与统一滚动条。
    ============================================================================ */

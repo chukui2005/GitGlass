@@ -35,7 +35,7 @@ Wondering what **Pull** does? Preview the plan before running it, then inspect t
 
 ### Everyday workspace
 
-- Stage individual hunks or entire files, select multiple files, unstage changes, and commit.
+- Stage selected lines, hunks, or entire files, select multiple files, unstage changes, and commit.
 - Create, switch, and merge local branches. Preview fetch, pull, and push operations.
 - Use Git stash to set unfinished changes aside and reapply them when you return.
 
@@ -92,12 +92,15 @@ After a user action, the Command Ledger keeps the actual command, its source, wo
 
 ## Development
 
+Install Git and the Node.js version in [.node-version](.node-version). Run these commands from the repository root.
+
 ```powershell
-npm install
+npm ci
+npm run prepare:electron
 npm run dev
 ```
 
-For deeper material, see [Architecture](docs/architecture.md), [Design](docs/design.md), [QA report](docs/archive/qa-v0.4.md), [release instructions](docs/releasing.md), and [contributing](CONTRIBUTING.md).
+[Documentation](docs/README.md) · [Behavior specs](docs/README.md#功能索引) · [Contributing](CONTRIBUTING.md) · [Releasing](docs/releasing.md)
 
 <!-- section:security -->
 ## Security boundaries
