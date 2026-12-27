@@ -36,7 +36,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json-summary'],
-      include: ['src/**/*.{js,jsx}', 'electron/**/*.cjs'],
+      include: ['src/**/*.{js,jsx}', 'electron/**/*.{cjs,mjs}'],
       // Only the two Electron entry points stay excluded: they run in a spawned
       // process, so in-process v8 coverage cannot see them (the UI probes launch
       // the real app instead). The renderer entry (src/main.jsx) used to be
