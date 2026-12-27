@@ -35,6 +35,8 @@ Wondering what **Pull** does? Preview the plan before running it, then inspect t
 
 ### Everyday workspace
 
+- Open repositories in tabs. Use **Ctrl+Tab** to return to a draft, file or history view without disturbing staged changes.
+- Open **Manage worktrees** from the branch menu to check out another branch in a separate folder. Preview the command before creating, locking, unlocking or removing a worktree.
 - Stage selected lines, hunks, or entire files, select multiple files, unstage changes, and commit.
 - Create, switch, and merge local branches. Preview fetch, pull, and push operations.
 - Use Git stash to set unfinished changes aside and reapply them when you return.
@@ -106,6 +108,8 @@ npm run dev
 ## Security boundaries
 
 GitGlass runs Git locally without a GitGlass account. Fetch, pull, and push communicate with your configured remote. Check paths, remote URLs, and command output for sensitive information before sharing diagnostics.
+
+Session restore is off by default. Enable it in Settings to keep open repository paths, commit drafts and view modes across restarts. The [local session file](docs/architecture.md#startup-and-workspace-state) is plain text. Turning the option off deletes this copy and keeps the current window open.
 
 Please report security concerns through [GitHub Issues](https://github.com/chukui2005/GitGlass/issues).
 

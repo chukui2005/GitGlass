@@ -7,11 +7,13 @@
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
 | 安装或升级 GitGlass | [下载安装](../README.zh-CN.md#下载与安装) · [安装版和便携版的更新差异](updates.md) |
+| 切换多个仓库或重启后继续工作 | [仓库标签](design.md#在仓库之间切换) · [本地会话恢复](design.md#重启后继续工作) · [更新后恢复](updates.md#restoring-a-workspace-after-an-update) |
+| 保留当前改动并在另一条分支工作 | [创建和打开工作树](design.md#并行处理同一仓库的两个任务) · [锁定和移除](design.md#锁定和移除工作树) |
 | 只提交文件中的一处修改 | [第一次提交](design.md#第一次提交) · [部分暂存的边界](../openspec/specs/staging/spec.md) |
 | 临时切换任务或处理冲突 | [搁置与恢复](design.md#临时切换任务) · [区分两种冲突](design.md#处理冲突) |
 | 排查 Git 操作失败 | [查看命令账本](design.md#查看命令账本) · [命令执行与诊断](architecture.md#commandrecord-is-the-audit-boundary) |
 | 本地启动并修改代码 | [开发环境](../README.zh-CN.md#开发) · [架构](architecture.md) · [工作台交互](design.md) · [工程规范](conventions.md) |
-| 检查安装包与启动速度 | [性能测量](size-and-performance.md) · [更新验证](updates.md#validation) |
+| 检查安装包与启动速度 | [性能测量](size-and-performance.md) · [更新验证](updates.md#validation) · [0.7.0 候选包验收](archive/qa-0.7.0.md#windows-候选包) |
 | 维护仓库或发布版本 | [CI 与权限](ci-cd.md) · [发布流程](releasing.md) |
 
 ## 功能索引
@@ -21,6 +23,8 @@
 | OpenSpec 规范 | 架构说明 | 主进程入口 | 代表性测试 |
 | --- | --- | --- | --- |
 | [打开与克隆](../openspec/specs/repository-access/spec.md) | [打开与克隆](architecture.md#opening-and-refreshing-repositories) | [repository-opener](../electron/repository-opener.cjs) · [repository-cloner](../electron/repository-cloner.cjs) | [本地打开](../tests/integration/recent-repositories.integration.test.cjs) · [克隆](../tests/integration/clone-repository.integration.test.cjs) |
+| [仓库标签与会话](../openspec/specs/workspace-sessions/spec.md) | [启动与会话](architecture.md#startup-and-workspace-state) | [repository-context](../electron/repository-context.cjs) · [workspace-session](../electron/workspace-session.cjs) | [仓库隔离](../tests/integration/repository-context.integration.test.cjs) · [窗口重启](../tests/ui/workspace-main.test.cjs) |
+| [并行工作树](../openspec/specs/linked-worktrees/spec.md) | [清单与操作](architecture.md#linked-worktrees) | [worktree-service](../electron/worktree-service.cjs) · [worktree-removal](../electron/worktree-removal.cjs) | [创建](../tests/integration/worktree-create.integration.test.cjs) · [移除](../tests/integration/worktree-manage.integration.test.cjs) · [窗口联调](../tests/ui/worktree-window.test.cjs) |
 | [命令账本](../openspec/specs/command-ledger/spec.md) | [命令记录](architecture.md#commandrecord-is-the-audit-boundary) | [git-command-service](../electron/git-command-service.cjs) | [输出和超时](../tests/unit/git-command-service.test.cjs) |
 | [暂存与提交](../openspec/specs/staging/spec.md) | [行与块](architecture.md#line-staging-inside-one-hunk) | [repository-service](../electron/repository-service.cjs) · [patch-hunks](../electron/patch-hunks.cjs) | [按块](../tests/integration/hunk-stage.integration.test.cjs) · [按行](../tests/integration/line-stage.integration.test.cjs) · [撤销](../tests/integration/line-unstage.integration.test.cjs) |
 | [历史与逐行追溯](../openspec/specs/history-review/spec.md) | [历史查询](architecture.md#history-and-review) | [repository-service](../electron/repository-service.cjs) · [git-blame](../electron/git-blame.cjs) | [筛选](../tests/integration/history-query.integration.test.cjs) · [比较](../tests/integration/history-review.integration.test.cjs) · [逐行追溯](../tests/integration/blame.integration.test.cjs) |

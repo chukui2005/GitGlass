@@ -25,6 +25,12 @@ The original `v0.5.6-beta.1` release predates in-app updating and has no `latest
 
 Errors distinguish incomplete releases, unavailable release feeds, invalid response formats, certificate failures, timeouts and connectivity failures. Unknown errors use a neutral retry message rather than blaming the network. Error stacks, response bodies and token-bearing URLs are not exposed in the update panel.
 
+## Restoring a workspace after an update
+
+The update restart draft belongs to the repository active at installation. A stale request from an older tab is rejected. With [session restore](design.md#重启后继续工作) enabled, GitGlass also flushes the open tabs and their drafts before installing. A save failure leaves the app running. The update directory takes precedence over the saved active tab unless an explicit startup directory is supplied. An offline update directory remains listed with its own draft. Opening a fallback repository leaves the restart copy in `updates.json` untouched. The app clears this copy when the original tab completes restoration or the user closes that tab.
+
+With restore disabled, the updater can resume only the active draft. Back up any other drafts before restarting. Closed tabs are excluded from the saved session. The ZIP build continues to use manual updates.
+
 ## Release artifacts
 
 The tag workflow verifies and uploads the installer, ZIP, installer blockmap, `latest.yml` and `SHA256SUMS.txt` to a draft, and only publishes after all assets are uploaded. Version tags and package versions must match. Checksums derive their filenames from the package version rather than a fixed Beta number. Normal feature PRs do not publish releases.
