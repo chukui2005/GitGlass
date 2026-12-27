@@ -29,6 +29,22 @@ function executedStageAdds(commands) {
 }
 
 describe('V0.5.3 batch stage integration (real Git)', () => {
+  it('uses a complete status when the normal output budget cuts a path in half', async () => {
+    await setup()
+    const commands = new GitCommandService({ defaultMaxOutputBytes: 16 })
+    const repository = new RepositoryService(commands, () => cwd)
+    seedUnstaged({ 'a.txt': 'a\n', 'long-file-name.txt': 'b\n' })
+    const state = await repository.state()
+    expect(state.ok).toBe(true)
+    expect(state.files.map((file) => file.path)).toEqual(['a.txt', 'long-file-name.txt'])
+    expect(state.records.every((record) => !record.outputTruncated)).toBe(true)
+    const reads = commands.history().filter((record) => record.argv.includes('status'))
+    expect(reads.some((record) => record.outputTruncated)).toBe(true)
+    expect(reads[0]).toMatchObject({ outputRetained: false, stdout: '', outputTruncated: false })
+    expect((await repository.stageSelected(['long-file-name.txt'])).ok).toBe(true)
+    expect(executedStageAdds(commands)[0].argv).toEqual(['git', 'add', '--', 'long-file-name.txt'])
+  })
+
   it('stages two selected files with a single git add -- fileA fileB command', async () => {
     const { commands, repository } = await setup()
     seedUnstaged({ 'a.txt': 'edit a\n', 'b.txt': 'edit b\n', 'c.txt': 'edit c\n' })

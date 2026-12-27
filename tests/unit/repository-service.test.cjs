@@ -4,6 +4,33 @@ const { diffSnapshot, describeHunks } = require('../../electron/patch-hunks.cjs'
 function commandsFor(records) {
   return { run: async (request) => ({ ...request, id: 'record', operationId: request.operationId || 'operation', argv: ['git', ...request.argv], displayCommand: `git ${request.argv.join(' ')}`, stdout: records.shift() ?? '', stderr: '', exitCode: 0, ok: true }), plan: (request) => ({ phase: 'planned', ...request, operationId: request.operationId || 'planned-operation', argv: [...request.argv], displayCommand: `git ${request.argv.join(' ')}` }) }
 }
+describe('Working tree status limits', () => {
+  it('never falls back to a partial list when the bounded retry fails', async () => {
+    const commands = {
+      run: async ({ argv }) => argv.includes('status')
+        ? { ok: true, outputTruncated: true, stdout: ' M a.txt\0' }
+        : { ok: true, stdout: 'main\n' },
+      runCapturingOutput: async () => ({ record: { ok: false }, stdout: '' }),
+    }
+    const repo = new RepositoryService(commands, () => 'D:/repo')
+    expect(await repo.state()).toMatchObject({ ok: false, files: [], error: expect.stringContaining('无法读取') })
+  })
+
+  it('rejects incomplete lists even when the truncated output ends on a file boundary', async () => {
+    const partial = { ok: true, outputTruncated: true, stdout: ' M a.txt\0' }
+    const commands = {
+      run: async ({ argv }) => argv.includes('status') ? partial : { ok: true, stdout: 'main\n' },
+      runCapturingOutput: vi.fn(async () => ({ record: partial, stdout: partial.stdout })),
+      recordRejection: (request) => ({ ...request, rejected: true }),
+    }
+    const repo = new RepositoryService(commands, () => 'D:/repo')
+    expect(await repo.state()).toMatchObject({ ok: false, branch: '', files: [], error: expect.stringContaining('截断') })
+    expect(await repo.stageSelected(['a.txt'])).toMatchObject({ rejected: true })
+    expect(await repo.prepareSwitch('feature')).toMatchObject({ ok: false, blocked: true, plan: null })
+    expect(commands.runCapturingOutput).toHaveBeenCalledTimes(3)
+  })
+})
+
 describe('Branch workspace safety', () => {
   it('blocks a switch on a dirty worktree without constructing a switch plan', async () => {
     const repo = new RepositoryService(commandsFor(['', 'main\n', ' M changed.js\0']), () => 'D:/repo')

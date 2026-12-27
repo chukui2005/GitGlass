@@ -1,7 +1,7 @@
 const { parseStatus, parseBranches, parseCommits, parseCommitDetail, parseReflog, parseNumstat, parseNameStatusZ } = require('./git-parsers.cjs')
 const { REF_ARGV, parseRefs, buildHead, shortRefName } = require('./git-refs.cjs')
 const { BLAME_MAX_FILE_BYTES, BLAME_MAX_LINES, BLAME_MAX_OUTPUT_BYTES, countBlameLines, parseBlameObjectInfo, parseBlamePorcelain } = require('./git-blame.cjs')
-const { NETWORK_TIMEOUT_MS } = require('./git-command-service.cjs')
+const { NETWORK_TIMEOUT_MS, redactCredentials } = require('./git-command-service.cjs')
 const { hunkDiffArgs, hunkApplyArgs, hunkRange, diffSnapshot, parsePatchHunks, buildHunkPatch, buildPartialHunkPatch, expectedIndexContent, locateHunk, describeHunks, lineSelectionReasons, lineSupportReason, REASON_STALE_SNAPSHOT, REASON_TRUNCATED, MAX_SELECTED_LINES } = require('./patch-hunks.cjs')
 const { indexEntryKey, inspectIndexBytes, clearIndexStat, sameIndexEntries, onlyTargetChanged, readIndexEntries, readIndexBlob, readIndexEntryTag, indexEntryFlags, writeTemporaryIndex, removeFileQuietly, acquireIndexLock, writeCommittedIndex, releaseIndexLock } = require('./index-transaction.cjs')
 // 地址策略与占位符脱敏只有一份实现：远程 URL 与克隆地址用同一条白名单和同一套拦截。
@@ -25,6 +25,7 @@ const STAGE_SELECTED_MAX_PATHS = 200
 const STAGE_SELECTED_MAX_TOTAL_CHARS = 8192
 // Diff review keeps a larger budget than ordinary reads (the ledger default is 64 KiB).
 const DIFF_OUTPUT_BYTES = 1024 * 1024
+const STATUS_RETRY_BYTES = 1024 * 1024
 const HISTORY_QUERY_LIMIT = 200
 const HISTORY_DEFAULT_LIMIT = 80
 const HISTORY_PRETTY = '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D'
@@ -305,18 +306,31 @@ class RepositoryService {
   plan(argv, intent, operationId) { return this.commands.plan({ argv, intent, cwd: this.cwd, operationId }) }
 
   async state(cwd = this.cwd) {
-    const [branchRecord, statusRecord] = await Promise.all([
+    // -uall 给批量暂存提供逐文件白名单。禁用可选锁，避免刷新 stat 缓存时展开稀疏索引。
+    const request = {
+      argv: ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
+      intent: 'Read working tree status', source: 'background', cwd,
+    }
+    const [branchRecord, firstRead] = await Promise.all([
       this.commands.run({ argv: ['branch', '--show-current'], intent: 'Read current branch', source: 'background', cwd }),
-      // -uall：未跟踪文件逐个列出，不折叠成目录条目；批量暂存的白名单
-      // 依赖“每个未暂存条目都是精确文件路径”。
-      // --no-optional-locks：状态读取只允许读，不能为了刷新 stat 缓存而改写索引。
-      // 否则真实 sparse index 在 index.sparse=false 时会先被这次前置 status 展开，
-      // 既破坏磁盘索引，也让后续格式判断看到错误状态。
-      this.commands.run({ argv: ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], intent: 'Read working tree status', source: 'background', cwd }),
+      this.commands.run(request),
     ])
+    // 截断可能恰好切在路径中间。只采用重读得到的独立快照，账本仍保留两次调用，
+    // 但不把大段输出存入每次刷新都要跨 IPC 传输的历史记录。
+    const retry = firstRead.ok && firstRead.outputTruncated
+      ? await this.commands.runCapturingOutput({ ...request, maxOutputBytes: STATUS_RETRY_BYTES, retainOutput: false })
+      : null
+    const record = retry?.record ?? firstRead
     const operation = this.operationInProgress(cwd)
-    if (!statusRecord.ok) return { ok: false, error: '无法读取工作区状态。请确认仓库仍可访问后刷新。', path: cwd, branch: '', files: [], operation, records: [branchRecord, statusRecord] }
-    return { ok: true, path: cwd, branch: branchRecord.stdout.trim() || 'DETACHED HEAD', files: parseStatus(statusRecord.stdout), operation, records: [branchRecord, statusRecord] }
+    const records = [branchRecord, record]
+    if (!record.ok || record.outputTruncated) {
+      const error = record.outputTruncated
+        ? '工作区状态超出可读取上限（输出被截断），请先精简改动后重试。'
+        : '无法读取工作区状态。请确认仓库仍可访问后刷新。'
+      return { ok: false, error, path: cwd, branch: '', files: [], operation, records }
+    }
+    const files = parseStatus(retry ? redactCredentials(retry.stdout) : record.stdout)
+    return { ok: true, path: cwd, branch: branchRecord.stdout.trim() || 'DETACHED HEAD', files, operation, records }
   }
 
   // Reported to the UI so an in-progress merge/rebase is explained instead of

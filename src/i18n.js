@@ -953,6 +953,7 @@ const MESSAGES = {
   "撤销已执行，但无法读取新提交的文件树，结果无法确认。请刷新后检查当前分支、HEAD、工作区与冲突状态。": "The revert ran, but the new commit's tree could not be read, so the result cannot be confirmed. Refresh and check the current branch, HEAD, working tree and conflict state.",
   "撤销已执行，但新提交的实际内容与预览时的计算结果不一致，结果无法确认。请刷新后检查当前分支、HEAD、工作区与冲突状态。": "The revert ran, but the new commit's actual content does not match the preview calculation, so the result cannot be confirmed. Refresh and check the current branch, HEAD, working tree and conflict state.",
   "无法完整读取当前工作区状态，请刷新后重试。": "Unable to read the full working tree state. Refresh and try again.",
+  "工作区状态超出可读取上限（输出被截断），请先精简改动后重试。": "The working tree status exceeds the read limit. Reduce the number of changes and try again.",
   "解决并暂存全部冲突后才能继续合并。": "Resolve and stage every conflict before continuing the merge.",
   "冲突已全部解决，可以继续合并。": "All conflicts are resolved; you can continue the merge.",
   "这些冲突来自其他操作；解决并暂存后按原有流程提交。": "These conflicts came from another operation; resolve and stage them, then commit through the normal flow.",
