@@ -1130,9 +1130,10 @@ class RepositoryService {
 
   async fileHistory(filePath) {
     if (!isPath(filePath)) return { ok: false, reason: '文件路径无效。', entries: [] }
-    const tracked = await this.run(['ls-files', '--error-unmatch', '--', filePath], 'Verify tracked history file')
+    const tracked = await this.run(fileArgs(['ls-files', '--error-unmatch'], [filePath]), 'Verify tracked history file')
     if (!tracked.ok) return { ok: false, reason: '只能查看已跟踪文件的历史。', entries: [], record: tracked }
-    const record = await this.run(['log', '--no-show-signature', '-50', '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%aI%x1f%D', '--', filePath], 'Read file history')
+    const argv = fileArgs(['log', '--no-show-signature', '-50', '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%aI%x1f%D'], [filePath])
+    const record = await this.run(argv, 'Read file history')
     return { ok: record.ok, path: filePath, record, entries: record.ok ? parseCommits(record.stdout) : [], reason: record.ok ? '' : '无法读取文件历史。请返回提交详情后重试；诊断信息已保留在命令账本。' }
   }
 
@@ -1142,7 +1143,8 @@ class RepositoryService {
     if (!verified.ok) return { ok: false, reason: verified.reason }
     // 不再用 ls-files 校验当前 HEAD 是否跟踪该文件：删除文件的提交里，
     // 文件已从当前工作区消失，但该提交中的 Diff 仍然真实存在。
-    const record = await this.run(['show', '--no-ext-diff', '--format=', verified.hash, '--', filePath], 'Read historical file diff', 'background', undefined, undefined, 1024 * 1024)
+    const argv = fileArgs(['show', '--no-ext-diff', '--format=', verified.hash], [filePath])
+    const record = await this.run(argv, 'Read historical file diff', 'background', undefined, undefined, 1024 * 1024)
     const binary = record.ok && /^Binary files .+ differ$/m.test(record.stdout)
     return { ok: record.ok, hash: verified.hash, path: filePath, record, diff: record.stdout, binary, truncated: record.outputTruncated, reason: record.ok ? '' : '无法读取文件历史差异。请返回文件历史后重试；诊断信息已保留在命令账本。' }
   }
