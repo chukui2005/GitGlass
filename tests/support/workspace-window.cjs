@@ -118,6 +118,13 @@ async function exercise() {
       assert.equal((await view()).activePath, tabs[index].path)
     }
     await verifyTab(tabs.length - 1, 1440)
+    const descriptions = await js(() => [...document.querySelectorAll('.repository-tabs [role=tab]')].map(tab => ({
+      label: tab.getAttribute('aria-label'), path: tab.title.split('\n')[0],
+      draft: Boolean(tab.querySelector('.repository-tab-draft')),
+    })))
+    assert.deepEqual(descriptions, tabs.map(({ path: root }, i) => ({
+      label: 'area ' + i + ' 仓库 [dev]/api', path: root, draft: true,
+    })))
     await verifyTab(tabs.length - 1, 1024)
     await shot('end')
     await js(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true })))

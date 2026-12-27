@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowCounterClockwise, Check, FolderOpen, GitBranch, List, MagnifyingGlass, PencilSimple, Plus, X } from "@phosphor-icons/react";
-import { t } from "./i18n.js";
+import { t, useI18n } from "./i18n.js";
 import { cyclePath, tabLabels, workspacePaths } from "./workspace-model.js";
 
 export function useRepositoryTabs({ session, current, loading, setLoading, setNotice, openPath }) {
@@ -90,8 +90,39 @@ function TabStatus({ tab }) {
   );
 }
 
+const RepositoryTab = memo(function RepositoryTab({ actions, index, focusable, disabled, ...tab }) {
+  const { t } = useI18n();
+  const description = tabDescription(tab);
+  const closeLabel = t("关闭标签 {name}", { name: tab.label });
+  return (
+    <div className="repository-tab-item" data-active={tab.selected}>
+      <button
+        type="button" role="tab" disabled={disabled}
+        aria-controls="workspace-main" aria-selected={tab.selected}
+        title={description} aria-label={tab.label} aria-description={description}
+        tabIndex={focusable ? 0 : -1}
+        onKeyDown={event => actions.current.navigate(event, index)}
+        onClick={() => actions.current.select(tab.path)}
+      >
+        <strong><bdi>{tab.label}</bdi></strong>
+        <TabStatus tab={tab} />
+      </button>
+      <button
+        type="button" className="tab-close" tabIndex={-1} disabled={disabled}
+        title={closeLabel} aria-label={closeLabel}
+        onClick={() => actions.current.requestClose(tab.path)}
+      ><X size={13} /></button>
+    </div>
+  );
+});
+
 export function RepositoryTabs({ manager, disabled, onOpen, children }) {
   const list = useRef(null);
+  // Stable handlers for inactive tabs must still see the latest views and drafts.
+  const actions = useRef(null);
+  useLayoutEffect(() => {
+    actions.current = { navigate, select: manager.select, requestClose: manager.requestClose };
+  });
   const selectedIndex = manager.tabs.findIndex(tab => tab.selected);
   useLayoutEffect(() => {
     const strip = list.current;
@@ -132,26 +163,8 @@ export function RepositoryTabs({ manager, disabled, onOpen, children }) {
     <div className="repository-strip">
       <div className="repository-tabs" role="tablist" aria-label={t("仓库标签")} ref={list}>
         {manager.tabs.map((tab, index) => (
-          <div key={tab.path} className="repository-tab-item" data-active={tab.selected}>
-            <button
-              type="button" role="tab" disabled={disabled}
-              aria-controls="workspace-main" aria-selected={tab.selected}
-              title={tabDescription(tab)} aria-label={tab.label}
-              aria-description={tabDescription(tab)}
-              tabIndex={tab.selected || (selectedIndex < 0 && index === 0) ? 0 : -1}
-              onKeyDown={event => navigate(event, index)}
-              onClick={() => manager.select(tab.path)}
-            >
-              <strong><bdi>{tab.label}</bdi></strong>
-              <TabStatus tab={tab} />
-            </button>
-            <button
-              type="button" className="tab-close" tabIndex={-1} disabled={disabled}
-              title={t("关闭标签 {name}", { name: tab.label })}
-              aria-label={t("关闭标签 {name}", { name: tab.label })}
-              onClick={() => manager.requestClose(tab.path)}
-            ><X size={13} /></button>
-          </div>
+          <RepositoryTab key={tab.path} {...tab} index={index} actions={actions} disabled={disabled}
+            focusable={tab.selected || (selectedIndex < 0 && index === 0)} />
         ))}
       </div>
       <button className="icon-button tab-add" type="button" disabled={disabled} onClick={onOpen}
