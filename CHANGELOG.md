@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/chukui2005/GitGlass/compare/v0.6.14...v0.7.0) (2026-12-27)
+
+### Features
+
+* switch repository tabs and optionally restore drafts and views ([4dccd6d](https://github.com/chukui2005/GitGlass/commit/4dccd6dd0b80aecc62a870cc3196e4c1a7f52a5e))
+* preview worktree creation, locking, unlocking and safe removal ([7e37f23](https://github.com/chukui2005/GitGlass/commit/7e37f23865f5d9e1482e62013341d9780b869074))
+* isolate repository operations and command history by worktree ([6f119ec](https://github.com/chukui2005/GitGlass/commit/6f119ec0411b3e179f59ebd06ca5296ba55b0bed))
+
 ## [0.6.14](https://github.com/chukui2005/GitGlass/compare/v0.6.13...v0.6.14) (2026-12-27)
 
 ### Bug Fixes
