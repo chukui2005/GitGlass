@@ -101,8 +101,10 @@ it('preserves the last keystroke, verifies saved identities across restarts and 
       tabs: roots.map((root, i) => ({ path: root, historyMode: false, commitMessage: i ? 'B draft' : 'old' })),
     }))
     launch('privacy-now')
+    expect(fs.readFileSync(file, 'utf8')).not.toMatch(/commitMessage|app quit|退出前编辑|B draft/)
+    launch('privacy-renderer-close')
     const raw = fs.readFileSync(file, 'utf8')
-    expect(raw).not.toMatch(/commitMessage|immediate exit|末次编辑|B draft/)
+    expect(raw).not.toMatch(/commitMessage|app quit|退出前编辑|immediate exit|末次编辑|B draft/)
     const saved = JSON.parse(raw)
     expect(saved).toMatchObject({ version: 2, mode: 'protected', drafts: expect.any(String) })
     expect(saved.tabs[0].identity).toBeTruthy()
