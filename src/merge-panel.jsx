@@ -1,4 +1,4 @@
-import { CheckCircle, GitMerge, WarningCircle, Wrench } from "@phosphor-icons/react";
+import { CheckCircle, GitMerge, PencilSimple, WarningCircle, Wrench } from "@phosphor-icons/react";
 import { basename } from "./file-labels.js";
 import { t } from "./i18n.js";
 
@@ -7,7 +7,7 @@ import { t } from "./i18n.js";
 // 三处界面：
 //   1. MergeTaskContext —— 右栏的计划面（选目标引用 → 预览命令 → 确认合并）；
 //   2. ConflictPanel   —— 左栏的冲突视图，索引里一有未合并项就出现（与谁制造的冲突无关），
-//                         「继续 / 中止」只在真正存在合并状态时出现；
+//                         合并、遴选和变基由各自的 Git 标记决定恢复入口；
 //   3. MergeAbortContext / MergetoolContext —— 中止与合并工具的确认面。
 
 const KIND_LABELS = { local: "分支", remote: "远程跟踪", tag: "标签" };
@@ -231,6 +231,38 @@ function moveConflictFocus(event) {
  * 冲突视图。只要索引里有未合并项就出现——stash apply 制造的冲突同样适用；
  * 「继续合并 / 中止合并」只在 MERGE_HEAD 存在时渲染。
  */
+function RecoveryActions({ recovery, onRecover, loading }) {
+  const { kind, commit, step, total, remaining, availability, reason } = recovery;
+  const actions = kind === "rebase"
+    ? { continue: "继续变基", skip: "跳过当前变基提交", abort: "中止变基" }
+    : { continue: "继续遴选", skip: "跳过这次遴选", abort: "中止遴选" };
+  return (
+    <div className="operation-recovery" tabIndex={-1}>
+      <div className="recovery-step">
+        <strong>{t(kind === "rebase" ? "变基进行中" : "遴选进行中")}</strong>
+        {commit && <code title={commit}>{commit.slice(0, 8)}</code>}
+        {step && <span>{step} / {total}</span>}
+      </div>
+      {!step && remaining > 0 && <p className="conflict-hint">{t("后续还有 {count} 个提交", { count: remaining })}</p>}
+      {reason && <p className="conflict-hint" role="status">{t(reason)}</p>}
+      {onRecover && availability?.abort && (
+        <div className="conflict-actions">
+          {["continue", "skip", "abort"].map(action => (
+            <button type="button" key={action} data-action={action} aria-haspopup="dialog"
+              className={action === "continue" ? "secondary-action" : action === "abort" ? "text-action danger-text" : "text-action"}
+              aria-label={t(actions[action])}
+              title={t(availability[action] ? actions[action] : reason)}
+              disabled={loading || !availability[action]}
+              onClick={event => onRecover(action, event.currentTarget)}>
+              {t(action === "continue" ? "继续" : action === "skip" ? "跳过" : "中止")}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ConflictPanel({
   conflicts,
   message = null,
@@ -238,6 +270,8 @@ export function ConflictPanel({
   loading,
   onSelect,
   onResolve,
+  onEdit,
+  onRecover,
   onMergetool,
   onContinue,
   onAbort,
@@ -248,16 +282,15 @@ export function ConflictPanel({
   const reverting = conflicts?.operation === "revert";
   const rebasing = conflicts?.operation === "rebase";
   const applying = conflicts?.operation === "am";
-  if (!files.length && !merging && !conflicts?.reason) return null;
+  const recovery = conflicts?.recovery;
+  if (!files.length && !merging && !conflicts?.reason && !recovery) return null;
   const availability = conflicts?.availability || {};
   const continueHint = !merging
     ? ""
     : files.length
       ? t("解决并暂存全部冲突后才能继续合并。")
       : t("冲突已全部解决，可以继续合并。");
-  // 遴选的首版没有「继续 / 中止」按钮：真实状态（CHERRY_PICK_HEAD）由主进程
-  // 识别，界面只说清楚 Git 自己提供的恢复命令，重启后仍然成立。
-  const mergeHint = merging
+  const mergeHint = merging || recovery || conflicts?.operation === "ambiguous"
     ? ""
     : files.length
       ? cherryPicking
@@ -271,7 +304,8 @@ export function ConflictPanel({
               : t("这些冲突来自其他操作；解决并暂存后按原有流程提交。")
       : "";
   return (
-    <section className="conflict-panel" aria-label={t("合并冲突")} onKeyDown={moveConflictFocus}>
+    <section className="conflict-panel" aria-label={t(recovery ? "操作恢复" : "合并冲突")} onKeyDown={moveConflictFocus}>
+      {recovery && <RecoveryActions recovery={recovery} onRecover={onRecover} loading={loading} />}
       <div className="section-label">
         <span>{t("冲突文件")}</span>
         {files.length ? <b>{files.length}</b> : null}
@@ -287,10 +321,19 @@ export function ConflictPanel({
               onClick={() => onSelect(file)}
             >
               <span className="file-name">{basename(file.path)}</span>
-              <span className="conflict-code" title={file.label}>
+              <span className="conflict-code" title={t(file.label)}>
                 {file.code}
               </span>
             </button>
+            {onEdit && (
+              <button type="button" className="conflict-edit text-action"
+                disabled={loading || conflicts.truncated} aria-haspopup="dialog"
+                aria-label={t("在三栏编辑器中解决 {path}", { path: file.path })}
+                onClick={event => onEdit(file, event.currentTarget)}>
+                <PencilSimple size={14} aria-hidden="true" />
+                {t("编辑冲突")}
+              </button>
+            )}
             <button
               type="button"
               className="icon-button conflict-resolve"

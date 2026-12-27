@@ -61,6 +61,7 @@ import { branchName, useSafetyPlans } from "./use-safety-plans.js";
 import { useRemoteOverview } from "./use-remote-overview.js";
 import { useCloneRepository } from "./use-clone-repository.js";
 import { useMerge } from "./use-merge.js";
+import { useOperationRecovery } from "./use-operation-recovery.js";
 import { useCherryPick } from "./use-cherry-pick.js";
 import { useRevert } from "./use-revert.js";
 import { useRebase } from "./use-rebase.js";
@@ -150,6 +151,9 @@ function buildPaletteCommands({
   ];
 }
 
+const BranchComparison = deferredDialog(() => import("./branch-comparison.jsx").then(module => module.default));
+const RecoveryDialog = deferredDialog(() => import("./recovery-dialog.jsx").then(module => module.default));
+const ConflictEditor = deferredDialog(() => import("./conflict-editor.jsx").then(module => module.default));
 const WorktreeDialog = deferredDialog(() => import("./worktree-dialog.jsx").then(module => module.default));
 const SettingsDialog = deferredDialog(() => import("./settings-dialog.jsx").then(module => module.SettingsDialog));
 const CloneRepositoryDialog = deferredDialog(() => import("./clone-repository-dialog.jsx").then(module => module.CloneRepositoryDialog));
@@ -245,6 +249,11 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   const [noticeFocused, setNoticeFocused] = useState(false);
   const [branches, setBranches] = useState([]);
   const [worktrees, setWorktrees] = useState(null);
+  const [conflictFile, setConflictFile] = useState(null);
+  const conflictOpener = useRef(null);
+  const [comparingRepo, setComparingRepo] = useState(null);
+  const comparisonOpener = useRef(null);
+  const comparing = Boolean(repo && comparingRepo === repo);
   const worktreeOpener = useRef(null);
   const [records, setRecords] = useState([]);
   const [ledgerFilter, setLedgerFilter] = useState(initial.view.ledgerFilter || "user");
@@ -464,6 +473,13 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     setFocusedOperationId,
     onSelectFile: loadDiff,
   });
+  const recovery = useOperationRecovery({
+    api: gitglass, repo, merge, loading, setLoading, refreshAll, refreshLedger, setNotice, setFocusedOperationId,
+    // A verified result identifies whether Git finished, skipped or aborted.
+    onComplete: () => { operationNoticeRef.current = null; },
+  });
+  const recoveryOnly = Boolean(recovery.live && !merge.conflicts.unmergedCount);
+  const conflictEntry = Boolean(merge.conflicts.unmergedCount || recovery.live);
   // 遴选单个提交：从历史视图选中普通提交后进入「预览 → 确认」。
   // 冲突或空提交会切回工作区，让已有冲突面板与状态横幅继续接手。
   const cherry = useCherryPick({
@@ -512,7 +528,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     [state.files],
   );
   const unstaged = useMemo(
-    () => state.files.filter((file) => file.area === "unstaged"),
+    () => state.files.filter((file) => file.area === "unstaged" && file.status !== "conflicted"),
     [state.files],
   );
   // 勾选集合只包含仍存在于未暂存区的文件（刷新 / 暂存成功 / 切换仓库后自动对齐）。
@@ -525,6 +541,8 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   );
   const checkedCount = checkedForStaging.length;
   // 批量操作后若还留有勾选，保留工具条直到用户清空或处理完。
+  const selectedConflict = selected && (selected.status === "conflicted" || merge.conflicts.files.some(file => file.path === selected.path));
+  const commitPaused = Boolean(state.operation || merge.conflicts.unmergedCount || state.files.some(file => file.status === "conflicted"));
   const showBatch = unstaged.length > 1 || checkedCount > 0;
   const ledgerCounts = useMemo(() => countBySource(records), [records]);
   const visibleRecords = useMemo(
@@ -560,7 +578,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       ? displayGitCommand(fileArgs(["add"], [selected.path]))
       : "";
   const commitPreview =
-    staged.length > 0 && message.trim()
+    !commitPaused && staged.length > 0 && message.trim()
       ? displayGitCommand(["commit", "-m", message.trim()])
       : "";
   // 首屏恢复与自动刷新订阅都只建立一次，两者都要"最新一份" refreshAll：
@@ -568,7 +586,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   // 这个 effect 必须排在首屏恢复之前，挂载时才能保证 ref 已经就位。
   useEffect(() => {
     refreshAllRef.current = refreshAll;
-    automaticRefresh.current.loading = loading || Boolean(worktrees);
+    automaticRefresh.current.loading = loading || Boolean(worktrees || conflictFile || comparing || recovery.task);
     automaticRefresh.current.hasRepository = Boolean(repo);
   });
   // A restart after an update may fall back to another root. Keep the draft
@@ -768,6 +786,8 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     setStageSelection(new Set());
     // 合并计划与冲突视图属于上一个仓库：切库/失效时一起作废。
     merge.resetMerge();
+    setComparingRepo(null);
+    setConflictFile(null);
     cherry.resetCherryPick();
     revert.resetRevert();
     rebase.resetRebase();
@@ -1187,6 +1207,24 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     if (trigger.isConnected && !trigger.disabled && trigger !== document.body) trigger.focus();
     else document.querySelector(".repository-switcher")?.focus();
   }, [worktrees]);
+  useEffect(() => {
+    if (comparingRepo && comparingRepo !== repo) setComparingRepo(null);
+    if (comparing || !comparisonOpener.current) return;
+    const trigger = comparisonOpener.current;
+    comparisonOpener.current = null;
+    if (trigger.isConnected && !trigger.disabled) trigger.focus();
+  }, [comparing, comparingRepo, repo]);
+  function editConflict(file, trigger) {
+    conflictOpener.current = trigger;
+    setConflictFile(file);
+  }
+  useEffect(() => {
+    if (loading || conflictFile || !conflictOpener.current) return;
+    const trigger = conflictOpener.current;
+    conflictOpener.current = null;
+    if (trigger.isConnected && !trigger.disabled) trigger.focus();
+    else document.querySelector(".conflict-panel button:not(:disabled)")?.focus();
+  }, [loading, conflictFile]);
   async function refreshAfterWorktree(execution, removedPath) {
     if (removedPath) {
       session.forgetRemoved(removedPath);
@@ -1220,7 +1258,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   const ledgerShortcut = shortcutLabel("J", shortcutPlatform);
   // 合并的三份确认面（计划 / 中止 / 合并工具）与会话级弹窗同类：打开时阻断页面快捷键。
   const mergeContextOpen = Boolean(merge.mergeTask || merge.abortTask || merge.mergetoolTask);
-  const modalOpen = Boolean(tabs.dialog || worktrees) || isBlockingContextOpen({
+  const modalOpen = Boolean(tabs.dialog || worktrees || conflictFile || comparing || recovery.task) || isBlockingContextOpen({
     paletteOpen,
     settingsOpen,
     safetyPlan,
@@ -1235,6 +1273,11 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   // A merge/rebase in progress is state, not a transient message: keep it
   // visible until the user resolves it, even if a notice is dismissed.
   const operationBanner = state?.operation ? operationInProgressNotice(state.operation) : null;
+  const recoveryBanner = recovery.live && recovery.live.kind === state?.operation
+    ? { type: "error", text: state.operation === "rebase"
+      ? "变基已暂停。请在工作区核对当前提交和可用的恢复操作。"
+      : "遴选已暂停。请在工作区核对当前提交和可用的恢复操作。" }
+    : null;
   // 遴选停在 Git 里时优先显示这次遴选的具体结局：空提交要 --skip、冲突要
   // --continue 或 --abort。仓库恢复正常后（state.operation 变空）再清除。
   // 未确认结果必须优先显示 pinned 的瞬时通知（带关闭/固定控件），不能被
@@ -1257,7 +1300,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   // 否则冲突/回滚状态会遮住带关闭与固定控件的提醒。
   const workspaceBanner = notice?.unconfirmed
     ? notice
-    : cherryOperationBanner || revertOperationBanner || rebaseOperationBanner || operationBanner || notice;
+    : recoveryBanner || cherryOperationBanner || revertOperationBanner || rebaseOperationBanner || operationBanner || notice;
   // 动态原因必须在渲染时按当前界面语言生成，不能把主进程返回的中文兜底文案
   // 直接塞进通知；路径、祖先路径和错误码由对应的 reason 格式化器原样保留。
   // 应用生成的参数（例如本地拒绝原因）先单独翻译，再交给前缀模板插值。
@@ -1353,10 +1396,45 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     setSettingsOpen(false);
   }
   // 「处理冲突文件」：切回工作区并把焦点交给第一个冲突文件，键盘用户一步到位。
-  function openConflicts() {
+  const [focusRecovery, setFocusRecovery] = useState(null);
+  const openConflicts = useCallback(() => {
     setHistoryMode(false);
-    requestAnimationFrame(() => document.querySelector(".conflict-panel .conflict-select")?.focus());
-  }
+    setFocusRecovery(repo);
+  }, [repo, setHistoryMode]);
+  // A refresh can finish between frames. Wait for the actual workspace
+  // controls to mount and become enabled before moving keyboard focus.
+  useEffect(() => {
+    if (!focusRecovery || loading || historyMode || modalOpen) return;
+    setFocusRecovery(null);
+    if (focusRecovery !== repo) return;
+    const target = document.querySelector(".conflict-panel .conflict-select:not(:disabled)")
+      || document.querySelector(".operation-recovery button:not(:disabled)")
+      || document.querySelector(".conflict-panel .conflict-actions button:not(:disabled)")
+      || document.querySelector(".operation-recovery")
+      || document.querySelector('.view-tab[aria-pressed="true"]');
+    target?.focus();
+  }, [focusRecovery, repo, loading, historyMode, modalOpen]);
+  const reviewLedgerState = useCallback(async navigate => {
+    if (automaticRefresh.current.loading || currentRepository.current !== repo) return;
+    setLoading(true);
+    try {
+      await refreshAllRef.current?.();
+      if (navigate && currentRepository.current === repo) {
+        setLedgerOpen(false);
+        openConflicts();
+      }
+    } catch {
+      setNotice({ type: "error", text: "无法读取冲突状态，请刷新后重试。" });
+    } finally {
+      setLoading(false);
+    }
+  }, [repo, openConflicts]);
+  const pendingMerge = merge.conflicts.mergeInProgress;
+  const hasConflicts = merge.conflicts.unmergedCount > 0;
+  const ledgerRecovery = useMemo(() => ({
+    repo, active: conflictEntry || pendingMerge, conflicts: hasConflicts,
+    review: reviewLedgerState,
+  }), [repo, conflictEntry, pendingMerge, hasConflicts, reviewLedgerState]);
   // 计划取代右栏详情，返回后原来的按钮会重新挂载。
   const historyReturnTarget = useRef(null);
   const historyActionButtons = useRef({});
@@ -1377,7 +1455,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   }, [historyMode, loading, cherry.cherryTask, revert.revertTask, rebase.rebaseTask]);
 
   function escapeCurrentContext() {
-    if (worktrees) return; // The native dialog owns Escape, including its busy state.
+    if (worktrees || conflictFile || comparing || recovery.task) return; // The native dialog owns Escape, including its busy state.
     if (tabs.dialog) { tabs.dismiss(); return; }
     if (settingsOpen) { closeSettings(); return; }
     if (stash.task) { stash.cancel(); return; }
@@ -1405,7 +1483,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
         blockingContextOpen,
         historyMode,
         loading,
-        hasStaged: staged.length > 0,
+        hasStaged: !commitPaused && staged.length > 0,
         hasMessage: Boolean(message.trim()),
       });
       if (!action) return;
@@ -1434,7 +1512,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
         hasRepository: Boolean(repo),
         loading,
         historyMode,
-        selectedArea: selected?.area,
+        selectedArea: selectedConflict ? undefined : selected?.area,
       }),
       // 合并只依赖「有没有仓库」；冲突条目只在索引确实有未合并项时可用。
       mergeBranch: !repo
@@ -1444,7 +1522,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
           : { available: true, reason: "" },
       conflicts: loading
         ? { available: false, reason: t("正在执行其他操作。") }
-        : merge.conflicts.unmergedCount > 0
+        : conflictEntry
           ? { available: true, reason: "" }
           : { available: false, reason: t("当前没有冲突文件。") },
     },
@@ -1657,7 +1735,17 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       {/* 右栏固定两段：上「当前文件」（只影响这一个文件），下「创建提交」（影响整个暂存区）。
           文件区与提交区之间只用一条细线分隔，动作预览各自跟随上下文。 */}
       {selected ? (
-        <FileInspector
+        selectedConflict ? (
+          <section className="inspector-flow current-file">
+            <div className="section-label"><h2>{t("冲突文件")}</h2></div>
+            <h3 className="conflict-path" dir="auto">{selected.path}</h3>
+            <p className="inspector-hint">{t("先核对两侧内容。写入结果后，标记已处理会暂存此文件。")}</p>
+            {gitglass.readConflict && (
+              <button type="button" className="primary-action" disabled={loading || merge.conflicts.truncated}
+                aria-haspopup="dialog" onClick={event => editConflict(selected, event.currentTarget)}>{t("编辑冲突")}</button>
+            )}
+          </section>
+        ) : <FileInspector
           file={selected}
           label={fileLabel(selected.path)}
           stagedCount={staged.length}
@@ -1679,6 +1767,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
         </section>
       )}
       <CommitInspector
+        paused={commitPaused}
         staged={staged}
         unstaged={unstaged}
         message={message}
@@ -1903,18 +1992,17 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
             <ArrowCounterClockwise size={15} />
             <span className="top-action-label">{t("恢复")}</span>
           </button>
-          {/* 索引里有未合并项时才出现：切回工作区并聚焦第一个冲突文件。 */}
-          {merge.conflicts.unmergedCount > 0 && (
+          {conflictEntry && (
             <button
               type="button"
               className="toolbar-button conflict-entry"
-              aria-label={t("处理冲突文件")}
-              title={t("查看并解决冲突文件")}
+              aria-label={t(recoveryOnly ? "查看待处理操作" : "处理冲突文件")}
+              title={t(recoveryOnly ? "查看待处理操作" : "查看并解决冲突文件")}
               disabled={loading}
               onClick={openConflicts}
             >
               <WarningCircle size={15} />
-              <span className="top-action-label">{t("冲突")}</span>
+              <span className="top-action-label">{t(recoveryOnly ? "待恢复" : "冲突")}</span>
             </button>
           )}
           <span className="topbar-divider" aria-hidden="true" />
@@ -1991,7 +2079,15 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       )}
       {historyMode ? <div ref={workspaceRef} id="workspace-main" className="workspace history-workspace" style={{ "--left-panel-width": `${panelWidths.left}px`, "--right-panel-width": `${panelWidths.right}px` }} tabIndex="-1">
         <aside className="status-panel">
-          <div className="panel-heading"><h2>{t("历史审查")}</h2></div>
+          <div className="panel-heading history-branch-heading">
+            <h2>{t("历史审查")}</h2>
+            {gitglass.compareBranches && (
+              <button type="button" aria-haspopup="dialog" className="secondary-action" disabled={!repo || loading}
+                onClick={event => { comparisonOpener.current = event.currentTarget; setComparingRepo(repo); }}>
+                <ArrowsLeftRight size={15} />{t("比较分支")}
+              </button>
+            )}
+          </div>
           <HistoryFilters
             draft={historyDraft}
             branches={branches}
@@ -2433,6 +2529,8 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                 loading={loading}
                 onSelect={merge.selectConflict}
                 onResolve={merge.resolveConflict}
+                onEdit={gitglass.readConflict ? editConflict : null}
+                onRecover={gitglass.prepareRecovery ? recovery.preview : null}
                 onMergetool={merge.requestMergetool}
                 onContinue={merge.continueMerge}
                 onAbort={merge.requestAbort}
@@ -2535,10 +2633,10 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                 <PathBreadcrumb path={selected.path} className="diff-title-path" />
                 <div className="diff-title-meta">
                   <span className={selected.area === "staged" ? "staged-diff-label" : ""}>
-                    {selected.area === "staged" ? t("已暂存差异") : t("未暂存差异")}
+                    {selectedConflict ? t("冲突差异") : selected.area === "staged" ? t("已暂存差异") : t("未暂存差异")}
                   </span>
                   <span className={`file-kind ${selected.status}`}>
-                    {t(titleFor[selected.status])}
+                    {selectedConflict ? t("未合并") : t(titleFor[selected.status])}
                   </span>
                 </div>
                 <button
@@ -2575,6 +2673,8 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
         <aside className="context-panel">{inspector}</aside>
       </div>}
       <CommandLedger
+        recovery={ledgerRecovery}
+        recoveryDisabled={loading || modalOpen}
         open={ledgerOpen}
         onToggle={toggleLedger}
         onOpen={openLedgerAt}
@@ -2650,6 +2750,33 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
             </button>
           )}
         </RepositoryPicker>
+      )}
+      {recovery.task && (
+        <RecoveryDialog task={recovery.task} busy={loading} onClose={recovery.close} onConfirm={recovery.confirm} />
+      )}
+      {comparing && (
+        <BranchComparison key={repo} api={gitglass} refs={refs} loading={refsLoading}
+          truncated={refsTruncated} reason={refsReason} refresh={refreshHistoryRefs}
+          onClose={() => { setComparingRepo(null); refreshLedger().catch(() => {}); }} />
+      )}
+      {conflictFile && (
+        <ConflictEditor key={conflictFile.path} api={gitglass} path={conflictFile.path}
+          onClose={() => {
+            setConflictFile(null);
+            refreshLedger().catch(() => {});
+          }}
+          onWrite={async result => {
+            setFocusedOperationId(result.record?.operationId || null);
+            if (result.ok) {
+              conflictOpener.current = conflictOpener.current?.closest(".conflict-row")?.querySelector(".conflict-resolve")
+                || conflictOpener.current;
+              merge.reportConflict({ type: "success", text: "结果已写入工作区。核对后点击「标记已处理」暂存文件。" });
+              setConflictFile(null);
+              setLoading(true);
+              try { await refreshAll({ path: result.path, area: "unstaged" }); }
+              finally { setLoading(false); }
+            } else await refreshLedger();
+          }} />
       )}
       {worktrees && (
         <WorktreeDialog api={gitglass} branch={worktrees.branch} drafts={drafts} onOpen={applyOpenedRepository}

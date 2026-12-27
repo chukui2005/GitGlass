@@ -221,13 +221,13 @@ describe('cherry-pick from history review (rendered)', () => {
     expect(panel.getByTitle('a'.repeat(40))).toHaveTextContent('aaaaaaa')
     expect(panel.getByText('计划执行（尚未运行）')).toBeInTheDocument()
     expect(panel.getByText(CHERRY_COMMAND)).toBeInTheDocument()
-    // 风险如实说明：新提交、冲突会停在遴选状态、需要去终端继续或放弃。
+    // 风险如实说明：新提交、冲突会停在遴选状态、可从工作区恢复。
     expect(
       panel.getByText('将在当前分支创建一个新提交，源提交与源分支保持不变。'),
     ).toBeInTheDocument()
     expect(
       panel.getByText(
-        '如果目标内容与当前分支冲突，Git 会停在遴选状态并保留真实冲突文件；首版需要在终端继续或放弃。',
+        '遴选遇到冲突时，Git 会暂停。请在工作区解决并暂存文件，再预览继续、跳过或中止操作。',
       ),
     ).toBeInTheDocument()
     expect(panel.getByRole('button', { name: '确认遴选' })).toBeEnabled()
@@ -323,7 +323,7 @@ describe('cherry-pick from history review (rendered)', () => {
     const banner = document.querySelector('.app-notice')
     expect(banner?.textContent).toContain('git cherry-pick --continue')
     expect(banner?.textContent).toContain('git cherry-pick --abort')
-    // 首版没有「继续 / 中止」按钮：不允许在没有真实安全路径时给出期待。
+    // 没有主进程核对过的恢复信息时，保留终端指引。
     expect(panel.queryByRole('button', { name: '继续合并（创建合并提交）' })).toBeNull()
     expect(panel.queryByRole('button', { name: '中止合并' })).toBeNull()
   })

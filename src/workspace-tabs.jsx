@@ -201,7 +201,7 @@ export function WorkspaceDialog({ title, className = "", onClose, onBack, tools,
       onClick={event => { if (event.target === ref.current) dismiss(); }}
       onKeyDown={event => {
         event.stopPropagation();
-        if (event.key === "Escape" && !event.isComposing) {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
           event.preventDefault();
           back();
         }

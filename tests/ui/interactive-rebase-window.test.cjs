@@ -64,15 +64,24 @@ describe('interactive rebase acceptance (real Electron)', () => {
     expect(conflict.conflictState.hasMarkers).toBe(true)
     // 变基没有 MERGE_HEAD：绝不出现「继续合并」。
     expect(conflict.continueMergeButton).toBe(false)
-    // 冲突面板与顶部横幅都说清真实的下一步命令。
-    expect(conflict.conflictHint).toContain('git rebase --continue')
-    expect(conflict.conflictHint).toContain('git rebase --abort')
-    expect(conflict.banner).toContain('git rebase --continue')
-    expect(conflict.banner).toContain('git rebase --abort')
+    expect(conflict.banner).toContain('变基已暂停')
+    expect(conflict.recovery).toEqual({
+      commit: conflict.fixture.second,
+      hint: '请先解决并暂存所有冲突文件。',
+      actions: [['继续变基', true], ['跳过当前变基提交', false], ['中止变基', false]],
+    })
 
     // ---- E. 重启后仍能识别：状态来自磁盘，不来自内存。
-    expect(conflict.restartBanner).toContain('git rebase --continue')
+    expect(conflict.restartBanner).toContain('变基已暂停')
     expect(conflict.restartConflicts).toEqual(['选择冲突文件 shared.txt'])
+    expect(conflict.restartRecovery).toEqual(conflict.recovery)
+    expect(conflict.previews).toEqual({
+      skipCommand: 'git rebase --skip',
+      abortCommand: 'git rebase --abort',
+      unresolved: 'shared.txt',
+      continueCommand: 'git rebase --continue',
+      stoppedCommit: conflict.fixture.second,
+    })
 
     // ---- F. 中止：原 HEAD 与文件内容恢复，变基状态消失。
     expect(conflict.afterAbort.head).toBe(conflict.fixture.head)

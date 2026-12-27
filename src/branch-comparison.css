@@ -1,0 +1,56 @@
+.workspace-dialog.branch-comparison {
+  width: min(1180px, calc(100vw - 56px));
+  height: min(790px, calc(100vh - 74px));
+  overflow: hidden;
+}
+.branch-comparison[open] { display: flex; flex-direction: column; }
+.branch-comparison .workspace-dialog-heading { border-bottom: 1px solid var(--line); }
+.branch-comparison .workspace-dialog-heading h2 { margin-right: auto; }
+.branch-comparison p {
+  color: var(--muted); padding: 12px 18px; margin: 0; overflow-wrap: anywhere;
+}
+.branch-comparison p[role="alert"] { color: var(--red-ink); }
+.branch-endpoints {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 16px; align-items: start; padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--line); background: var(--sidebar);
+}
+.branch-endpoint label, .branch-endpoint div, .branch-results header {
+  display: flex; align-items: center; gap: 8px;
+}
+.branch-endpoint select {
+  flex: 1; min-width: 0; padding-inline: 8px; height: 30px;
+  border-radius: var(--radius-sm); border: 1px solid var(--line-strong);
+  background: var(--surface); color: var(--text); font: var(--font-body) var(--mono);
+}
+.branch-endpoint div {
+  margin-top: 6px; min-height: 20px; color: var(--muted);
+  font-size: var(--font-secondary); font-variant-numeric: tabular-nums;
+}
+.branch-endpoint code, .branch-results code { font-family: var(--mono); user-select: text; }
+.branch-endpoint span { color: var(--text); margin-left: auto; }
+.branch-results {
+  flex: 1; display: grid; min-height: 0; grid-template-columns: clamp(218px, 27%, 328px) minmax(0, 1fr);
+}
+.branch-files, .branch-patch { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.branch-files { border-right: 1px solid var(--line); }
+.branch-results header {
+  padding: 7px 14px; min-height: 36px; flex: none; font-size: var(--font-secondary);
+  font-weight: 600; border-bottom: 1px solid var(--line);
+}
+.branch-results header > :not(code) { color: var(--muted); flex: none; }
+.branch-results header code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branch-patch .diff-content { flex: 1; }
+.branch-files > div { padding: 4px; overflow: auto; overscroll-behavior: contain; }
+.branch-files button {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px;
+  background: transparent; color: var(--text); border: 0; border-radius: var(--radius-sm);
+  font-size: var(--font-body); text-align: left;
+}
+.branch-files button:hover { background: var(--hover); }
+.branch-files button[aria-pressed="true"] { background: var(--active); box-shadow: inset 3px 0 var(--blue); }
+.branch-files bdi { overflow-wrap: anywhere; }
+.branch-files span { font: 700 var(--font-secondary) var(--mono); color: var(--orange-ink); }
+.branch-files span[data-status="A"] { color: var(--green-ink); }
+.branch-files span[data-status="D"] { color: var(--red-ink); }
+.branch-files span[data-status="R"] { color: var(--blue); }

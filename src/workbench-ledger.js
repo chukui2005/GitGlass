@@ -5,6 +5,34 @@ import { getActiveLanguage, t } from './i18n.js'
 // UI reuses the internal intent text (it is already human-readable) and only
 // translates the fallback labels.
 const intentText = {
+  'Read conflict HEAD': '核对冲突所在提交',
+  'Read conflict stages': '核对冲突索引',
+  'Check conflict attributes': '核对冲突文件属性',
+  'Read conflict side': '读取冲突版本',
+  'Write conflict result': '写入冲突处理结果',
+  'Resolve branch comparison tips': '核对分支比较端点',
+  'Count branch-only commits': '统计分支独有提交',
+  'List branch comparison files': '列出分支差异文件',
+  'Read branch comparison patch': '读取分支文件差异',
+  'Verify recovery commits': '核对恢复涉及的提交',
+  'Verify original rebase branch': '核对变基前分支',
+  'Read recovery changes': '读取待恢复的改动',
+  'Verify recovery index': '核对恢复前的索引',
+  'Recheck recovery HEAD': '再次核对恢复起点',
+  'Check local paths before replay': '核对重放前的本地路径',
+  'List recovery reset paths': '列出中止时恢复的路径',
+  'List pending replay paths': '列出后续提交涉及的路径',
+  'Verify recovery conflicts': '核对恢复后的冲突',
+  'Verify recovery result': '核对恢复结果',
+  'Validate operation recovery': '校验恢复操作',
+  'Continue cherry-pick': '继续遴选',
+  'Skip cherry-pick': '跳过遴选',
+  'Abort cherry-pick': '中止遴选',
+  'Continue rebase': '继续变基',
+  'Skip rebase': '跳过当前变基提交',
+  'Abort rebase': '中止变基',
+  'Start interactive rebase': '开始交互式变基',
+  'Revert commit': '撤销提交',
   'List worktrees': '读取工作树清单',
   'Verify worktree location': '核实工作树位置',
   'Read worktree branches': '读取工作树分支',
@@ -157,6 +185,34 @@ export function recordTypeLabel(source) {
   return t(source === 'background' ? '系统读取' : '用户执行')
 }
 
+const recoveryCommands = new Set([
+  'Continue cherry-pick', 'Skip cherry-pick', 'Abort cherry-pick',
+  'Continue rebase', 'Skip rebase', 'Abort rebase',
+])
+const recoveryIntents = new Set([
+  ...recoveryCommands, 'Validate operation recovery', 'Write conflict result',
+  'Merge branch', 'Continue merge', 'Abort merge', 'Run merge tool', 'Apply stash',
+  'Cherry-pick commit', 'Start interactive rebase', 'Revert commit',
+])
+
+export const recoveryCommand = record => recoveryCommands.has(record.intent)
+
+// Records explain previous attempts. Only the current worktree may provide
+// a destination, and navigation carries no arguments from the old command.
+export function recoveryGuide(record, context) {
+  if (!context?.repo || record.source !== 'user' || record.cwd !== context.repo) return null
+  if (!recoveryIntents.has(record.intent) && !(context.active && record.intent === 'Stage file')) return null
+  if (!context.active) return {
+    navigate: false, label: '刷新工作区状态',
+    text: '这是历史记录。刷新工作区可核对当前操作和索引。',
+  }
+  return {
+    navigate: true, label: context.conflicts ? '查看当前冲突' : '查看待处理操作',
+    text: context.conflicts ? '当前工作树仍有冲突。核对文件并暂存解决结果。'
+      : '当前工作树有待处理操作。请回到工作区核对最新状态。',
+  }
+}
+
 export function recordStatusLabel(record) {
   if (!record) return t('尚无记录')
   // 本地校验拒绝不是一次执行失败的 Git 命令：明确区分，避免误读为已执行。
@@ -294,7 +350,8 @@ export function redactedLedgerSummary(record) {
   const verb = args[0] === 'git' ? args[1] : args[0]
   const duration = recordDurationLabel(record)
   return [
-    shareableVerbs.has(verb) ? 'git ' + verb : 'Git',
+    record.rejected ? t('本地校验') : record.intent === 'Write conflict result' ? t('写入工作区文件')
+      : shareableVerbs.has(verb) ? 'git ' + verb : 'Git',
     recordTypeLabel(record.source),
     recordStatusLabel(record),
     Number.isSafeInteger(record.exitCode) && t('退出码 {code}', { code: record.exitCode }),
