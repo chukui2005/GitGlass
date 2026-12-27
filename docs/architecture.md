@@ -148,6 +148,8 @@ The ledger keeps up to 300 records in memory and re-reads all of them through `g
 
 ### Startup and workspace state
 
+The main process records the device, file identifier and creation time for the resolved root and the Git administration directory. It checks both before reading status and again after asynchronous validation. The identity belongs to the directory even when its tab is closed because the window can reopen its draft. A verified worktree removal retires that association. Closing the active tab tries neighbours in order of distance, right before left. If none can be verified the active services, watcher and pending update stay in place.
+
 The startup renderer can consume the root validation result once. A watcher event, failed watcher, write, switch, expired three-second window or changed directory identity invalidates that hand-off. Opening another tab transfers the selected directory's validated state and lightweight tab metadata. The renderer releases the opening file array after mount. It keeps refresh group IDs only on records that remain in the bounded ledger. The remote sidebar uses the branch from the same refresh without another status scan. Explicit remote actions still read a complete, independent state.
 
 `RecentRepositories` (`electron/recent-repositories.cjs`) keeps the last five resolved roots in `userData/recent-repos.json`. A missing, oversized or damaged list is ignored. Startup tries `GITGLASS_REPOSITORY`, then the update resume directory. With session restore enabled, it tries the saved active root followed by the other saved tabs. Otherwise it tries recent repositories. The first successful root becomes active. Other tabs do not launch Git or install watchers.

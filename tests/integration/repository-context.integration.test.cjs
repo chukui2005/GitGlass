@@ -183,10 +183,59 @@ it('cannot stage into an enclosing repository when a nested .git disappears or t
   await bootstrap.run(['init', '-b', 'replacement'], 'Replace nested repository')
   expect(await original.stage('notes.txt')).toMatchObject({ ok: false, rejected: true })
   expect(fs.existsSync(path.join(marker, 'index'))).toBe(false)
-  expect(await context.open(nested, { requireRoot: true })).toMatchObject({ ok: true, path: nested })
-  expect((await context.active.repository.stage('notes.txt')).ok).toBe(true)
+  expect(await context.open(nested, { requireRoot: true })).toMatchObject({ ok: false, changedRoot: true })
+  // A fresh session with no saved draft can explicitly open the new checkout.
+  const fresh = new RepositoryContext({ createServices: services })
+  expect(await fresh.open(nested, { requireRoot: true })).toMatchObject({ ok: true, path: nested })
+  expect((await fresh.active.repository.stage('notes.txt')).ok).toBe(true)
   expect(fs.existsSync(path.join(first, '.git', 'index'))).toBe(false)
   expect(fs.existsSync(path.join(marker, 'index'))).toBe(true)
+})
+
+it('keeps the active watcher and generation on failed close, then skips the replaced and missing neighbours', async () => {
+  await context.open(second)
+  await context.open(first)
+  const scope = context.active
+  const generation = context.generation
+  const old = path.join(sandbox, 'offline')
+  fs.renameSync(second, old)
+  const replacement = await fixture('B')
+  expect(replacement).toBe(second)
+  const missing = path.join(sandbox, 'missing')
+  const before = vi.fn()
+  expect(await context.open(second)).toMatchObject({ ok: false, changedRoot: true })
+  expect(await context.closeActive([missing, first, second], before)).toMatchObject({ ok: false })
+  expect(before).not.toHaveBeenCalled()
+  expect(context.active).toBe(scope)
+  expect(context.generation).toBe(generation)
+  expect(visited).toEqual([second, first])
+  expect(remembered).toEqual([second, first])
+  const third = await fixture('C')
+  expect(await context.closeActive([missing, first, second, third], before)).toMatchObject({ ok: true, path: third })
+  expect(before).toHaveBeenCalledTimes(1)
+  expect(context.active.repository.cwd).toBe(third)
+  expect(visited).toEqual([second, first, third])
+  expect(remembered).toEqual(visited)
+  expect(fs.existsSync(path.join(replacement, '.git', 'index'))).toBe(false)
+  fs.renameSync(replacement, path.join(sandbox, 'other'))
+  fs.renameSync(old, second)
+  expect(await context.open(second)).toMatchObject({ ok: true, path: second })
+  expect(visited.at(-1)).toBe(second)
+})
+
+it('checks the exact directory after asynchronous validation even when the original path was unknown', async () => {
+  await context.open(first)
+  const validateRoot = async root => {
+    fs.renameSync(root, path.join(sandbox, 'before-replace'))
+    await fixture('B')
+    return true
+  }
+  const beforeActivate = vi.fn()
+  expect(await context.open(second, { validateRoot, beforeActivate })).toMatchObject({ ok: false, changedRoot: true })
+  expect(beforeActivate).not.toHaveBeenCalled()
+  expect(visited).toEqual([first])
+  expect(remembered).toEqual([first])
+  expect(context.identities.size).toBe(1)
 })
 
 it('rechecks target identity after its status read without replacing the existing services on failure', async () => {

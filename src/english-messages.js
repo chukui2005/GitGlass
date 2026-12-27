@@ -126,6 +126,8 @@ export const MESSAGES = {
   "没有匹配的仓库标签。": "No matching tabs.",
   "无法关闭标签，请先切换到其他仓库。": "Couldn’t close this tab. Switch to another repository first.",
   "标签已关闭。": "This tab has already closed.",
+  "无法确认这是原来的工作树。请核对目录，原草稿未转交。": "Couldn’t verify the original worktree. Check the folder. The draft hasn’t been transferred.",
+  "其余仓库都无法打开，已保留当前标签。请先恢复目录或关闭失效标签。": "No other repository could open. Your tab stayed open. Reconnect a folder or close the unavailable tabs first.",
   "无法载入仓库标签，请重试。": "Couldn’t load repository tabs. Try again.",
   "无法保存当前标签的草稿。": "Couldn’t save the draft in this tab.",
   "启动与恢复": "Startup and recovery",

@@ -67,6 +67,7 @@ it('only removes an unopened, clean linked directory after exact branch confirma
   const result = await confirm(valid)
   expect(result.ok, result.reason).toBe(true)
   expect(result.execution.operationId).toBe(valid.operationId)
+  expect(result.removedPath).toBe(root)
   expect(fs.existsSync(root)).toBe(false)
   expect(fs.existsSync(sibling)).toBe(true)
   expect(await repo.git(['rev-parse', 'refs/heads/fix/页面'])).toBe(oid)

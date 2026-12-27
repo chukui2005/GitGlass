@@ -158,6 +158,9 @@ class WorktreeService {
     if (!execution.ok) return { ok: false, execution, reason: FAILED }
     const inventory = await this.list()
     const verified = inventory.ok && await reflectsChange(inventory, reviewed.details)
+    if (verified && reviewed.details.kind === 'remove') {
+      return { ok: true, execution, inventory, reason: '', removedPath: reviewed.details.path }
+    }
     return { ok: Boolean(verified), execution, inventory, reason: verified ? '' : UNCONFIRMED }
   }
 }
