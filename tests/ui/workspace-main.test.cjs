@@ -63,6 +63,9 @@ it('reveals the full active tab after branch data arrives, resizing and cycling 
       expect(init.ok).toBe(true)
       fs.writeFileSync(path.join(cwd, 'notes.txt'), 'local edit')
     }
+    for (let i = 0; i < 200; i++) {
+      fs.writeFileSync(path.join(last.path, 'row-' + String(i).padStart(3, '0') + '.txt'), 'local edit')
+    }
     const file = path.join(profile, 'workspace-session.json')
     fs.writeFileSync(file, JSON.stringify({ version: 1, tabs, activePath: last.path }))
     expect(runProbe('workspace-window.cjs', '[WORKSPACE-WINDOW] ', {

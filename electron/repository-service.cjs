@@ -21,8 +21,8 @@ function rescueBranchName(timestamp, shortHash) {
 }
 
 // 批量暂存的安全上限：超过时不执行命令，直接返回中文原因。
-const STAGE_SELECTED_MAX_PATHS = 200
-const STAGE_SELECTED_MAX_TOTAL_CHARS = 8192
+const { fileArgs, stageLimits } = require('./file-args.mjs')
+const { maxPaths: STAGE_SELECTED_MAX_PATHS, maxTotalChars: STAGE_SELECTED_MAX_TOTAL_CHARS } = stageLimits
 // Diff review keeps a larger budget than ordinary reads (the ledger default is 64 KiB).
 const DIFF_OUTPUT_BYTES = 1024 * 1024
 const STATUS_RETRY_BYTES = 1024 * 1024
@@ -381,14 +381,14 @@ class RepositoryService {
       lineSupport,
     }
   }
-  stage(path) { return isPath(path) ? this.run(['add', '--', path], 'Stage file', 'user') : Promise.resolve(this.invalid('Stage file', 'Invalid file path.')) }
+  stage(path) { return isPath(path) ? this.run(fileArgs(['add'], [path]), 'Stage file', 'user') : Promise.resolve(this.invalid('Stage file', 'Invalid file path.')) }
   async unstage(path) {
     if (!isPath(path)) return this.invalid('Unstage file', 'Invalid file path.')
     // A repository with no commit yet has no HEAD, so `git restore --staged`
     // fails with "could not resolve HEAD". Git is the authority for which form
     // works, so probe HEAD instead of guessing from repository state.
     const head = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD'], 'Check HEAD for unstage')
-    const argv = head.ok ? ['restore', '--staged', '--', path] : ['reset', '--', path]
+    const argv = fileArgs(head.ok ? ['restore', '--staged'] : ['reset'], [path])
     return this.run(argv, 'Unstage file', 'user')
   }
   stageAll() { return this.run(['add', '-A'], 'Stage all changes', 'user') }
@@ -404,7 +404,7 @@ class RepositoryService {
     const unstagedPaths = new Set(state.files.filter((file) => file.area === 'unstaged').map((file) => file.path))
     const offenders = normalized.paths.filter((path) => !unstagedPaths.has(path))
     if (offenders.length) return this.rejectedStage(`所选文件已不在未暂存区，请刷新后重试。（${offenders.join('、')}）`, paths)
-    return this.run(['add', '--', ...normalized.paths], 'Stage selected files', 'user')
+    return this.run(fileArgs(['add'], normalized.paths), 'Stage selected files', 'user')
   }
   rejectedStage(reason, paths) {
     return this.commands.recordRejection({ argv: ['add', '--', ...(Array.isArray(paths) ? paths : [])], intent: 'Stage selected files', source: 'user', cwd: this.cwd, stderr: reason, userMessage: reason })
@@ -1315,11 +1315,11 @@ class RepositoryService {
     const matching = state.files.filter((file) => file.path === path)
     if (!matching.some((file) => file.area === 'unstaged')) return { ok: false, blocked: true, reason: '只能丢弃当前未暂存的单个文件。', plan: null, state }
     if (matching.some((file) => file.area === 'staged')) return { ok: false, blocked: true, reason: '该文件包含已暂存内容，不能直接丢弃未暂存改动。', plan: null, state }
-    const tracked = await this.run(['ls-files', '--error-unmatch', '--', path], 'Check tracked file for discard')
+    const tracked = await this.run(fileArgs(['ls-files', '--error-unmatch'], [path]), 'Check tracked file for discard')
     if (!tracked.ok) return { ok: false, blocked: true, reason: '未跟踪文件不会被 GitGlass 删除或丢弃。', plan: null, state, tracked }
-    const diff = await this.run(['diff', '--', path], 'Read discard diff summary')
+    const diff = await this.run(fileArgs(['diff'], [path]), 'Read discard diff summary')
     if (!diff.ok || !diff.stdout) return { ok: false, blocked: true, reason: '没有可丢弃的未暂存文本差异。', plan: null, state, diff }
-    return { ok: true, blocked: false, kind: 'discard', path, diff: diff.stdout, state, plan: this.plan(['restore', '--worktree', '--', path], 'Discard unstaged file changes', operationId) }
+    return { ok: true, blocked: false, kind: 'discard', path, diff: diff.stdout, state, plan: this.plan(fileArgs(['restore', '--worktree'], [path]), 'Discard unstaged file changes', operationId) }
   }
 
   async executeDiscard(path, operationId) {

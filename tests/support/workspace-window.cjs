@@ -127,10 +127,22 @@ async function exercise() {
     })))
     await verifyTab(tabs.length - 1, 1024)
     await shot('end')
+    assert.equal(await js(() => document.querySelectorAll('.file-row').length), 100)
+    await click('.file-paging .file-pages button:last-child')
+    await click('.file-paging .file-pages button:last-child')
+    await click('.file-row .file-select[title="row-199.txt"]')
+    await wait(() => js(() => document.querySelector('.file-row.selected .file-select')?.title === 'row-199.txt'), 'last file')
     await js(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true })))
     await verifyTab(0, 1024)
     await js(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, shiftKey: true })))
     await verifyTab(tabs.length - 1, 1024)
+    await wait(() => js(() => document.querySelector('.file-row.selected .file-select')?.title === 'row-199.txt'), 'restored file')
+    assert.equal(await js(() => document.querySelectorAll('.file-row').length), 1)
+    assert.equal(await js(() => ['.file-query', '.batch-tools-row', '.file-pages', '.status-panel'].every(selector => {
+      const el = document.querySelector(selector)
+      return el.scrollWidth <= el.clientWidth + 1
+    })), true)
+    await shot('last-page')
   } else if (stage.startsWith('worktree-')) {
     await require('./worktree-flow.cjs')({ stage, directory, win, wait, js, ready, click, edit, view, shot })
   } else if (stage === 'save') {

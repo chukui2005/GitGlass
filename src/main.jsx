@@ -40,6 +40,7 @@ import {
 } from "./history-search.js";
 import { basename, fileLabel, stageSelectionKey } from "./file-labels.js";
 import { displayGitCommand } from "./command-display.js";
+import { fileArgs } from "../electron/file-args.mjs";
 import { BrandMark } from "./brand-mark.jsx";
 import { RecentRepositoriesMenu } from "./recent-repositories-menu.jsx";
 import { GENERIC_GIT_FAILURE, editorOpenNotice, hunkLineOperationNotice, hunkOperationNotice, operationFinishedNotice, operationInProgressNotice, operationNotice } from "./user-notices.js";
@@ -53,6 +54,7 @@ import { isBlockingContextOpen, resolveShortcut, shortcutLabel } from "./shortcu
 import { commandAvailability } from "./command-palette-model.js";
 import "./styles.css";
 import "./workspace.css";
+import "./file-paging.css";
 import { useAppUpdates, UpdateButton, UpdateDialog } from "./app-updates.jsx";
 import { useHistoryReview } from "./use-history-review.js";
 import { branchName, useSafetyPlans } from "./use-safety-plans.js";
@@ -549,7 +551,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   // 所以预览只在能确定的场景出现（交接稿：界面应避免猜测）。
   const stagePreview =
     selected && selected.area === "unstaged"
-      ? displayGitCommand(["add", "--", selected.path])
+      ? displayGitCommand(fileArgs(["add"], [selected.path]))
       : "";
   const commitPreview =
     staged.length > 0 && message.trim()
@@ -695,10 +697,12 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       return next;
     });
   }
-  function selectAllUnstaged() {
-    setStageSelection(
-      new Set(unstaged.map((file) => stageSelectionKey(file.area, file.path))),
-    );
+  function selectUnstagedFiles(files) {
+    setStageSelection(previous => {
+      const next = new Set(previous);
+      for (const file of files) next.add(stageSelectionKey(file.area, file.path));
+      return next;
+    });
   }
   function clearStageSelection() {
     setStageSelection(new Set());
@@ -768,7 +772,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       return resolved;
     }
     setRepo(next.path || repo);
-    await applyState(next, preference, cycle);
+    await applyState(next, preference === undefined ? selected : preference, cycle);
     if (disposed.current || sequence !== refreshSequence.current) return { ok: false, stale: true };
     const queryToken = beginQuery();
     const [branchResult, commitResult, remoteResult, remoteBranchResult] = await Promise.all([
@@ -2402,12 +2406,13 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                   selected={selected}
                   onSelect={loadDiff}
                   onStage={(file) => operate("stage", { path: file.path })}
-                  toolbar={showBatch && (
+                  toolbar={showBatch && ((visibleFiles, paged) => (
                     <BatchStageToolbar
-                      total={unstaged.length}
-                      count={checkedCount}
+                      paged={paged}
+                      total={visibleFiles.length}
+                      checked={checkedForStaging}
                       loading={loading}
-                      onSelectAll={selectAllUnstaged}
+                      onSelectAll={() => selectUnstagedFiles(visibleFiles)}
                       onClear={clearStageSelection}
                       onStageSelected={() =>
                         operate("stageSelected", {
@@ -2415,7 +2420,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                         })
                       }
                     />
-                  )}
+                  ))}
                   checkable={showBatch}
                   isChecked={(file) =>
                     stageSelection.has(stageSelectionKey(file.area, file.path))

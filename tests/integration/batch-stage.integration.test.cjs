@@ -29,6 +29,39 @@ function executedStageAdds(commands) {
 }
 
 describe('V0.5.3 batch stage integration (real Git)', () => {
+  it('never treats a checked filename as a pattern for files on other pages', async () => {
+    const { repository } = await setup()
+    const literal = 'note[1].js'
+    const sibling = 'note1.js'
+    seedUnstaged({ [literal]: 'first', [sibling]: 'second' })
+    expect((await repository.stageSelected([literal])).ok).toBe(true)
+    const staged = async () => (await repository.state()).files.filter(file => file.area === 'staged').map(file => file.path)
+    expect(await staged()).toEqual([literal])
+    expect((await repository.stage(sibling)).ok).toBe(true)
+    expect((await repository.unstage(literal)).ok).toBe(true)
+    expect(await staged()).toEqual([sibling])
+    expect((await repository.unstage(sibling)).ok).toBe(true)
+    expect((await repository.stage(literal)).ok).toBe(true)
+    expect(await staged()).toEqual([literal])
+  })
+
+  it('previews and discards only the selected tracked filename, including brackets', async () => {
+    const { commands, repository } = await setup()
+    const literal = 'report[2].txt'
+    const sibling = 'report2.txt'
+    seedUnstaged({ [literal]: 'first', [sibling]: 'second' })
+    expect((await repository.stageSelected([literal, sibling])).ok).toBe(true)
+    expect((await commands.run({ argv: ['commit', '-qm', 'reports'], intent: 'Fixture', source: 'background', cwd })).ok).toBe(true)
+    seedUnstaged({ [literal]: 'review me', [sibling]: 'keep me' })
+    const plan = await repository.prepareDiscard(literal)
+    expect(plan.diff).toContain('review me')
+    expect(plan.diff).not.toContain('keep me')
+    expect(plan.plan.argv).toEqual(['--literal-pathspecs', 'restore', '--worktree', '--', literal])
+    expect((await repository.executeDiscard(literal, plan.plan.operationId)).execution.ok).toBe(true)
+    expect(fs.readFileSync(path.join(cwd, literal), 'utf8')).toBe('first')
+    expect(fs.readFileSync(path.join(cwd, sibling), 'utf8')).toBe('keep me')
+  })
+
   it('uses a complete status when the normal output budget cuts a path in half', async () => {
     await setup()
     const commands = new GitCommandService({ defaultMaxOutputBytes: 16 })
