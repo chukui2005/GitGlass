@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.3-beta.1](https://github.com/chukui2005/GitGlass/compare/v0.7.2...v0.7.3-beta.1) (2026-12-28)
+
+### Features
+
+* search changed code, compare images and restore selected file changes ([0775588](https://github.com/chukui2005/GitGlass/commit/0775588ed016ee15003be134297e65c120a94a60))
+
+### Bug Fixes
+
+* follow renamed paths and show first-parent changes at merges ([e4964f4](https://github.com/chukui2005/GitGlass/commit/e4964f4cf6269a255bb76463968d7e7087099cca))
+
 ## [0.7.2](https://github.com/chukui2005/GitGlass/compare/v0.7.2-beta.1...v0.7.2) (2026-12-28)
 
 ### Performance
