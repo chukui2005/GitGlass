@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.7.3-beta.1](https://github.com/chukui2005/GitGlass/compare/v0.7.2...v0.7.3-beta.1) (2026-12-28)
+
+### Features
+
+* search changed code, compare images and restore selected file changes ([0775588](https://github.com/chukui2005/GitGlass/commit/0775588ed016ee15003be134297e65c120a94a60))
+
+### Bug Fixes
+
+* follow renamed paths and show first-parent changes at merges ([e4964f4](https://github.com/chukui2005/GitGlass/commit/e4964f4cf6269a255bb76463968d7e7087099cca))
+
+## [0.7.2](https://github.com/chukui2005/GitGlass/compare/v0.7.2-beta.1...v0.7.2) (2026-12-28)
+
+### Performance
+
+* reuse unchanged diff blocks during navigation and draft edits ([784e175](https://github.com/chukui2005/GitGlass/commit/784e175af89201022937fc409c292b49b7018839))
+* read large working tree status in one bounded scan ([aa4a42a](https://github.com/chukui2005/GitGlass/commit/aa4a42a55839f285745f6b714ffe3c6f50dd2273))
+
 ## [0.7.2-beta.1](https://github.com/chukui2005/GitGlass/compare/v0.7.1...v0.7.2-beta.1) (2026-12-27)
 
 ### Features

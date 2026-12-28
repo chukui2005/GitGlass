@@ -271,6 +271,10 @@ function fakeRepository({ head = SHA_A, target = SHA_B, status = '', unmerged = 
   const records = []
   const commands = {
     history: () => records,
+    async runCapturingOutput(request) {
+      const record = await this.run(request)
+      return { record, stdout: record.stdout }
+    },
     plan: ({ argv, intent, cwd, operationId }) => ({ phase: 'planned', operationId: operationId || `plan-${records.length + 1}`, intent, argv: [...argv], displayCommand: `git ${argv.join(' ')}`, cwd }),
     recordRejection: ({ argv, intent, source, cwd, stderr, userMessage, target: rejectedTarget = '' }) => {
       const record = { intent, source, argv: ['git', ...argv], rejected: true, ok: false, cwd, stderr, userMessage, target: rejectedTarget }

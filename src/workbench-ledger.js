@@ -5,6 +5,13 @@ import { getActiveLanguage, t } from './i18n.js'
 // UI reuses the internal intent text (it is already human-readable) and only
 // translates the fallback labels.
 const intentText = {
+  'Search code changes': '搜索代码变更',
+  'Resolve image comparison': '核对图片版本',
+  'Read image blob': '读取图片内容',
+  'Read file restore source': '读取历史文件内容',
+  'Check file restore target': '核对恢复目标',
+  'Hold HEAD for file restore': '恢复文件前锁定当前提交',
+  'Restore file from history': '从历史恢复文件',
   'Read conflict HEAD': '核对冲突所在提交',
   'Read conflict stages': '核对冲突索引',
   'Check conflict attributes': '核对冲突文件属性',
@@ -196,6 +203,7 @@ const recoveryIntents = new Set([
 ])
 
 export const recoveryCommand = record => recoveryCommands.has(record.intent)
+export const localFileWrite = record => record.intent === 'Write conflict result' || record.intent === 'Restore file from history'
 
 // Records explain previous attempts. Only the current worktree may provide
 // a destination, and navigation carries no arguments from the old command.
@@ -217,6 +225,7 @@ export function recordStatusLabel(record) {
   if (!record) return t('尚无记录')
   // 本地校验拒绝不是一次执行失败的 Git 命令：明确区分，避免误读为已执行。
   if (record.rejected) return t('已拒绝')
+  if (record.intent === 'Search code changes' && record.outputTruncated && !record.timedOut) return t('结果不完整')
   if (record.ok === false) return t('失败')
   return record.stderr ? t('警告') : t('成功')
 }
@@ -350,7 +359,7 @@ export function redactedLedgerSummary(record) {
   const verb = args[0] === 'git' ? args[1] : args[0]
   const duration = recordDurationLabel(record)
   return [
-    record.rejected ? t('本地校验') : record.intent === 'Write conflict result' ? t('写入工作区文件')
+    record.rejected ? t('本地校验') : localFileWrite(record) ? t('写入工作区文件')
       : shareableVerbs.has(verb) ? 'git ' + verb : 'Git',
     recordTypeLabel(record.source),
     recordStatusLabel(record),

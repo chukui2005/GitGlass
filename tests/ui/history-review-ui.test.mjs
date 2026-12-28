@@ -3,7 +3,7 @@
 // 真渲染断言：历史审查模式的筛选表单、提交列表、Inspector 与比较流程都在真实
 // 组件树上验证；底层服务（`electron/repository-service.cjs`）的接线由
 // tests/integration/history-review.integration.test.cjs 用真实 git 仓库覆盖。
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { intentLabel } from '../../src/workbench-ledger.js'
 import { renderApp } from '../support/render-app.mjs'
@@ -92,6 +92,75 @@ async function pinBothCommits(user) {
 }
 
 describe('history review UI (rendered)', () => {
+  it.each([
+    ['搜索代码变更', '搜索代码变更'],
+    ['比较分支', '比较分支'],
+    ['对比图片 · icon.png', '对比图片'],
+    ['恢复文件 · app.js', '从历史恢复文件'],
+  ])('does not silently refresh behind %s or queue review-only events', async (opener, title) => {
+    const getState = vi.fn(async () => repositoryState())
+    const { user, gitglass } = await renderHistory({
+      getState,
+      searchHistoryCode: vi.fn(),
+      compareBranches: vi.fn(),
+      getImageComparison: vi.fn(async () => ({ ok: false })),
+      getCommitDetail: async hash => commitDetailFixture({
+        hash, changedFiles: [{ status: 'M', path: 'icon.png' }, { status: 'M', path: 'app.js' }],
+      }),
+      previewHistoryRestore: async (sha, path) => ({
+        ok: true, plan: { sha, path, exists: true, operationId: 'restore', blocks: [{ index: 0, before: 'old', after: 'new' }] },
+      }),
+      cancelHistoryRestore: vi.fn(async () => true),
+      executeHistoryRestore: vi.fn(async () => ({ ok: true, path: 'app.js' })),
+    })
+    if (opener.includes(' · ')) {
+      await user.click(await screen.findByRole('button', { name: `查看提交 ${HEAD_COMMIT.subject}` }))
+    }
+    const trigger = await screen.findByRole('button', { name: opener })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    const dialog = within(await screen.findByRole('dialog', { name: title }))
+    const changed = gitglass.onRepositoryChanged.mock.lastCall[0]
+    getState.mockClear()
+    // Let focus escape the normal one-second quiet window: only the modal guard can block it.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2_000)
+    try {
+      await act(async () => { fireEvent.focus(window); changed({ reason: 'refs' }) })
+    } finally { clock.mockRestore() }
+    expect(getState).not.toHaveBeenCalled()
+
+    if (title === '从历史恢复文件') {
+      await user.click(dialog.getByRole('button', { name: '恢复整份文件' }))
+      await user.click(dialog.getByRole('button', { name: '确认恢复' }))
+      await screen.findByText('已恢复到工作区，暂存区未改变。')
+      expect(gitglass.executeHistoryRestore).toHaveBeenCalledExactlyOnceWith('restore', 'all')
+      expect(getState).toHaveBeenCalledTimes(1) // The explicit post-write read still runs.
+    } else {
+      await user.click(dialog.getByRole('button', { name: '关闭（Esc）' }))
+      expect(screen.queryByRole('dialog', { name: title })).toBeNull()
+      expect(getState).not.toHaveBeenCalled()
+      await act(async () => changed({ reason: 'refs' }))
+      expect(getState).toHaveBeenCalledTimes(1) // A new event outside the dialog is still accepted.
+    }
+  })
+
+  it('uses the path at the selected commit for both the diff and restore preview after a rename', async () => {
+    const filePath = 'src/old[1].jsx'
+    const getFileHistoryDiff = vi.fn(async () => ({ ok: true, diff: unifiedDiff(filePath) }))
+    const previewHistoryRestore = vi.fn(async () => ({ ok: false, reason: '预览已过期' }))
+    const { user } = await renderHistory({
+      getFileHistory: async path => ({ ok: true, path, entries: [{ ...PREVIOUS_COMMIT, path: filePath, status: 'A' }] }),
+      getFileHistoryDiff,
+      previewHistoryRestore,
+    })
+    await user.click(await screen.findByRole('button', { name: `查看提交 ${HEAD_COMMIT.subject}` }))
+    await user.click(await screen.findByRole('button', { name: '查看 src/main.jsx 的文件历史' }))
+    await user.click(await screen.findByRole('button', { name: `查看提交 ${PREVIOUS_COMMIT.subject}` }))
+    await waitFor(() => expect(getFileHistoryDiff).toHaveBeenCalledWith(PREVIOUS_COMMIT.hash, filePath))
+    await user.click(await screen.findByRole('button', { name: '恢复文件' }))
+    await waitFor(() => expect(previewHistoryRestore).toHaveBeenCalledWith(PREVIOUS_COMMIT.hash, filePath))
+  })
+
   it('opens the current working-tree file from a historical file Diff without reusing historical line numbers', async () => {
     const openInEditor = vi.fn(async (request) => ({
       ok: true,

@@ -229,6 +229,10 @@ html,body,#root,.app-shell{min-width:0}.app-shell{width:100%}.topbar{min-width:0
 /* 文件分组用细线和辅助字色区分，文件名与选中行保持主文字层级。 */
 .status-panel .panel-heading{margin-bottom:10px}
 .history-branch-heading{flex-wrap:wrap;gap:4px}
+.history-search .code-search-trigger{flex:none;white-space:nowrap;font-size:var(--font-secondary)}
+.history-workspace .main-toolbar:has([aria-haspopup="dialog"]){flex-wrap:wrap;gap:6px}
+.history-workspace .main-toolbar:has([aria-haspopup="dialog"])>div:first-child{flex:1 1 120px;min-width:0}
+.diff-title:has([aria-haspopup="dialog"]){flex-wrap:wrap;gap:8px;padding-block:8px}
 .status-panel{padding:14px 12px}
 .status-panel .file-section{margin-bottom:10px}
 .status-panel .file-section+.file-section{padding-top:8px;border-top:1px solid var(--line)}

@@ -46,6 +46,9 @@
 
 - 按关键词、作者、分支或文件筛选提交历史，查看单个文件的演变。
 - 比较两次提交，查看改动统计、文件列表和逐行差异。
+- 在[代码变更](docs/design.md#搜索代码变更)中查找新增或删除的原文，从命中结果打开提交。
+- [对比 PNG 或 JPEG](docs/design.md#对比图片)，用滑块查看前后版本或高亮变化的像素。
+- [从历史恢复文件](docs/design.md#从历史恢复文件)，确认整份文本或选中的改动块后写入工作区，保留已暂存版本。
 - [比较两个分支](docs/design.md#比较分支)，查看本地分支或远程跟踪分支各自独有的提交数，交换方向核对文件增删。
 
 ### 安全与恢复
@@ -70,7 +73,9 @@
 
 [最新稳定版](https://github.com/chukui2005/GitGlass/releases/latest)提供 Windows x64 安装包和便携 ZIP。
 
-要试用分支比较、三栏冲突编辑器和遴选或变基恢复，请下载 [0.7.2-beta.1 测试版](https://github.com/chukui2005/GitGlass/releases/tag/v0.7.2-beta.1)。稳定版不会自动切换到测试版。
+要试用代码变更搜索、图片对比和文件恢复，请选择 [v0.7.3-beta.1](https://github.com/chukui2005/GitGlass/releases/tag/v0.7.3-beta.1)。稳定版不会自动切换到 Beta。
+
+0.7.2 支持比较分支、用三栏编辑器解决冲突，以及继续暂停的遴选或变基。查看[大仓库刷新与长差异导航的性能对照](docs/size-and-performance.md#072-大改动审阅)。
 
 需要安装 Git，并确保命令行可以使用 `git`。Windows 安装包尚未签名，SmartScreen 可能显示“未知发布者”提示。
 

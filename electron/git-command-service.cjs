@@ -49,6 +49,9 @@ function redactCredentials(value) {
   // consume a NUL and swallow the next path: redact each complete record
   // independently, then put the separators back unchanged.
   if (!text.includes('\0')) return redactCredentialSegment(text)
+  // Most status lists contain only ordinary paths. Skip splitting and copying
+  // thousands of entries when no segment can contain a credential.
+  if (!CREDENTIAL_HINTS.test(text)) return text
   return text.split('\0').map(redactCredentialSegment).join('\0')
 }
 
@@ -276,21 +279,27 @@ class GitCommandService {
    */
   async runCapturingOutput(request) { return this.execute(request) }
 
+  // Bounded local blob reads must preserve non-UTF-8 bytes. Keep both streams
+  // out of the ledger, including on errors. Never return a partial file.
+  async runCapturingBytes(request) {
+    let stdout = Buffer.alloc(0)
+    const { record } = await this.execute({ ...request, retainOutput: false, filterStdout: null }, bytes => { stdout = bytes })
+    return { record, stdout }
+  }
+
   /** @returns {Promise<{ record: object, stdout: string }>} */
-  async execute({ argv, intent, source, cwd, operationId = null, redactOutput = null, maxOutputBytes = null, timeoutMs = null, input = null, target = '', hunk = '', env = null, retainOutput = true, discoverRoot = false, filterStdout = null }) {
+  async execute({ argv, intent, source, cwd, operationId = null, redactOutput = null, maxOutputBytes = null, timeoutMs = null, input = null, target = '', hunk = '', env = null, retainOutput = true, limitLedgerOutput = false, discoverRoot = false, filterStdout = null }, captureBytes = null) {
     if (!discoverRoot && this.worktree && cwd === this.worktree.root && !this.worktree.isCurrent()) {
       const reason = '仓库目录已移动或被替换，请重新打开仓库。'
       return { record: this.recordRejection({ argv, cwd, intent, source, stderr: reason, userMessage: reason }), stdout: '' }
     }
     const outputLimit = Number.isSafeInteger(maxOutputBytes) && maxOutputBytes > 0 ? maxOutputBytes : this.defaultMaxOutputBytes
     const timeout = Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : this.defaultTimeoutMs
-    // 有些读取只用于内部计算（例如远程配置版本）：账本留执行元数据，输出一个字都不留。
-    const keepOutput = retainOutput !== false
     const record = {
       id: this.idFactory(), operationId: operationId || this.createOperationId(), intent, source,
       argv: ['git', ...argv], displayCommand: displayGitCommand(argv), command: displayGitCommand(argv),
       cwd: cwd || '', ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: null, stdout: '', stderr: '', exitCode: null, ok: false,
-      outputTruncated: false, timedOut: false, ...(keepOutput ? {} : { outputRetained: false }),
+      outputTruncated: false, timedOut: false, ...(retainOutput === false ? { outputRetained: false } : {}),
     }
     let settled = false
     let timedOut = false
@@ -308,7 +317,8 @@ class GitCommandService {
     let outputBytes = 0
     const finish = (exitCode, error = '') => {
       clearTimers()
-      const rawStdout = Buffer.concat(stdoutChunks).toString('utf8')
+      const bytes = Buffer.concat(stdoutChunks)
+      const rawStdout = captureBytes ? '' : bytes.toString('utf8')
       let rawStderr = Buffer.concat(stderrChunks).toString('utf8')
       if (error) rawStderr += error
       if (timedOut) {
@@ -318,7 +328,12 @@ class GitCommandService {
       // Some Git output legitimately contains a credential-bearing URL. Redact
       // before the immutable audit record is retained or sent over IPC, then let
       // the caller apply its own narrower redaction on top.
-      if (keepOutput) {
+      // A bounded status read can be complete but too large for the ledger.
+      // Use the combined raw stream size, never a prefix of a path or a secret.
+      if (limitLedgerOutput && (record.outputTruncated || outputBytes > this.defaultMaxOutputBytes)) {
+        record.outputRetained = false
+      }
+      if (record.outputRetained !== false) {
         record.stdout = redactCredentials(rawStdout)
         record.stderr = redactCredentials(rawStderr)
         if (typeof redactOutput === 'function') {
@@ -328,6 +343,7 @@ class GitCommandService {
       }
       record.exitCode = Number.isInteger(exitCode) ? exitCode : -1
       record.ok = record.exitCode === 0 && !timedOut
+      if (captureBytes && record.ok && !record.outputTruncated) captureBytes(bytes)
       record.endedAt = this.now()
       return { record: this.ledger.append(this.owner, record), stdout: rawStdout }
     }
@@ -366,13 +382,22 @@ class GitCommandService {
         outputBytes += accepted.length
         if (buffer.length > remaining) record.outputTruncated = true
       }
-      // A streaming history search emits only matching summary rows. Apply the
-      // normal byte limit and credential redaction to those rows, never the bodies.
+      // A bounded, metadata-only background read may finish its search before
+      // Git has generated every patch. Still wait for close and audit the real
+      // exit code. Other filters retain their normal output and timeout rules.
+      let stopped = false
+      const stopReading = () => {
+        if (stopped || settled || source !== 'background' || retainOutput !== false) return
+        stopped = true
+        record.outputTruncated = true
+        try { child.kill('SIGTERM') } catch { /* Still bounded by the normal timeout. */ }
+      }
       child.stdout?.on('data', (data) => {
-        if (settled) return
+        if (settled || stopped) return
         try {
-          const output = filterStdout ? filterStdout(data) : data
+          const output = filterStdout ? filterStdout(data, stopReading) : data
           if (output.length) collect('stdout', output)
+          if (captureBytes && record.outputTruncated) stopReading()
         } catch (error) {
           child.kill()
           settle(-1, error.message)

@@ -279,6 +279,27 @@ it('finishes an already-running refresh before replaying a change held across th
   expect(gitglass.getState).toHaveBeenCalledTimes(2)
 })
 
+it('replays a newer refs event arriving during the post-write state read', async () => {
+  const user = userEvent.setup()
+  const { gitglass } = mount()
+  await launch(user)
+  await user.click(button('锁定工作树 fix'))
+  await user.click(button('预览命令'))
+  const emit = gitglass.onRepositoryChanged.mock.lastCall[0]
+  await act(async () => emit({ reason: 'refs' }))
+  let finish
+  gitglass.getState.mockClear().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await user.click(button('确认锁定'))
+  await waitFor(() => expect(gitglass.getState).toHaveBeenCalledTimes(1))
+  // Same reason, different change: the earlier read cannot consume this event.
+  await act(async () => emit({ reason: 'refs' }))
+  await act(async () => finish({ ok: true, path: A, branch: 'intermediate', files: [] }))
+  await screen.findByText('已锁定工作树。')
+  expect(gitglass.getState).toHaveBeenCalledTimes(1)
+  await user.keyboard('{Escape}')
+  expect(gitglass.getState).toHaveBeenCalledTimes(2)
+})
+
 it('still refreshes the ledger on close when the trailing state read fails', async () => {
   const user = userEvent.setup()
   const { gitglass } = mount()

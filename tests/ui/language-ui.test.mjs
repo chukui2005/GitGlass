@@ -79,8 +79,9 @@ describe('interface language (rendered)', () => {
 
     await view.user.click(within(dialog).getByRole('radio', { name: 'English' }))
 
-    expect(view.gitglass.setLanguage).toHaveBeenCalledWith({ locale: 'en-US' })
+    // The English catalog (including the review dialogs) loads before the preference is saved.
     await waitFor(() => {
+      expect(view.gitglass.setLanguage).toHaveBeenCalledWith({ locale: 'en-US' })
       expect(document.documentElement.lang).toBe('en-US')
       expect(screen.getByRole('button', { name: 'Workspace' })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'History' })).toBeInTheDocument()

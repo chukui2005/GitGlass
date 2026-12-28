@@ -45,7 +45,7 @@ Conflict writes use an empty argument list, the working path, a local action not
 
 [Ledger guidance](../src/workbench-ledger.js) matches the record owner and current worktree before offering a read-only status refresh or a return to the workspace. The link passes a navigation choice only. No command, path, commit or authorization is replayed. [Rendering tests](../tests/ui/recovery-ledger.test.mjs) check both destinations and the fixed-field diagnostic summary.
 
-Every command runs with `GIT_TERMINAL_PROMPT=0` and empty `GIT_ASKPASS` / `SSH_ASKPASS`, so a missing credential fails instead of blocking the main process. Local commands are killed after 60 seconds and remote operations (`fetch`, `push`, `pull`) after 300 seconds; a killed attempt records `timedOut: true` and a Chinese explanation. Captured output is capped at 64 KiB per attempt (diff-style reads may raise it to 1 MiB) and sets `outputTruncated`, so the 300-entry in-memory ledger and the `repo:ledger` response stay bounded. The cap is applied to raw bytes before decoding; stored chunks are concatenated and decoded once as UTF-8, so a multibyte character split across two stream chunks is not turned into replacement text. A read that exists only to compute an internal fact (the remote-configuration version) passes `retainOutput: false`: the caller still receives the raw stdout for its hash, but the record keeps empty stdout/stderr and `outputRetained: false`.
+Every command runs with `GIT_TERMINAL_PROMPT=0` and empty `GIT_ASKPASS` / `SSH_ASKPASS`, so a missing credential fails instead of blocking the main process. Local commands are killed after 60 seconds and remote operations (`fetch`, `push`, `pull`) after 300 seconds; a killed attempt records `timedOut: true` and a Chinese explanation. The default capture limit is 64 KiB per command. Status and diff reads can raise it to 1 MiB. Excess output sets `outputTruncated`. Status reads also set `limitLedgerOutput` to keep large snapshots out of the 300-entry ledger and the `repo:ledger` response. The cap is applied to raw bytes before decoding; stored chunks are concatenated and decoded once as UTF-8, so a multibyte character split across two stream chunks is not turned into replacement text. A read that exists only to compute an internal fact (the remote-configuration version) passes `retainOutput: false`: the caller still receives the raw stdout for its hash, but the record keeps empty stdout/stderr and `outputRetained: false`.
 
 Credentials never reach the ledger: `redactCredentials()` strips `scheme://user:password@host` user info and `token`/`access_token`/`password`-style query parameters from every stdout and stderr before the record is retained, and `git remote get-url` additionally uses the narrower URL redaction described below.
 
@@ -180,9 +180,9 @@ The [worktree manager](../src/worktree-dialog.jsx) loads on demand. The regular 
 
 ### Working tree status limits
 
-`RepositoryService.state()` reads individual paths with `git --no-optional-locks status --porcelain=v1 -z --untracked-files=all`. If a successful read exceeds 64 KiB, the service retries once in the same working tree with a 1 MiB budget. Both calls appear in the ledger. The retry retains only execution metadata. Its output is redacted before parsing and supplies the entire file list.
+`RepositoryService.state()` runs `git --no-optional-locks status --porcelain=v1 -z --untracked-files=all` once for each snapshot. It captures up to 1 MiB across both streams. At most 64 KiB of combined raw output qualifies for the usual redacted ledger entry. Above that threshold the ledger omits both streams and keeps execution metadata. The main process redacts the complete status output before parsing it. A write that needs revalidation requests its own fresh snapshot.
 
-A failed or truncated retry invalidates the snapshot even if the last visible path ends at a NUL separator. The service returns `ok: false` with an empty branch and file list. Callers must check this flag before treating the tree as clean. See the [status requirements](../openspec/specs/repository-access/spec.md#requirement-工作区状态完整性), [service tests](../tests/unit/repository-service.test.cjs) and [batch staging tests](../tests/integration/batch-stage.integration.test.cjs).
+A failed or truncated read invalidates the snapshot even if the last visible path ends at a NUL separator. The service returns `ok: false` with an empty branch and file list. Callers must check this flag before treating the tree as clean. See the [status requirements](../openspec/specs/repository-access/spec.md#requirement-工作区状态完整性), [service tests](../tests/unit/repository-service.test.cjs) and [batch staging tests](../tests/integration/batch-stage.integration.test.cjs).
 
 ### Clone and open boundary (0.6.10)
 
@@ -385,6 +385,16 @@ The window loads [the three-pane editor](../src/conflict-editor.jsx) on demand. 
 The command service retains metadata for conflict reads. A working-tree write has its own local outcome, with no invented Git command. Automatic patch refreshes for paths opened by the editor keep the live Diff separate from the ledger. See [the integration tests](../tests/integration/conflict-editor.integration.test.cjs) for failure and recovery cases.
 
 ## History and review
+
+### Code search, image review and file restore
+
+The history tools use the active repository generation. The workbench loads each dialog on demand and discards the view on repository changes. A jump from a code match resolves the full commit ID, including results outside the visible page.
+
+- [Code search](../electron/history-code-search.cjs) streams zero-context patches from local, non-merge history. The literal query stays out of Git arguments. The parser distinguishes patch headers from payload, limits work and returns bounded snippets. The ledger records the actual exit status even when the reader stops early.
+- [Image comparison](../electron/image-comparison.cjs) resolves the source pair from the worktree, index or first parent. Binary capture discards partial data and keeps both streams out of command history. The renderer receives bounded raster data and compares pixels on demand.
+- [File restore](../electron/history-restore.cjs) binds a short-lived preview to the repository, HEAD, index, source blob, directory and working copy. The renderer sends only an operation ID and selected block indexes or the whole-file choice. The exclusive write rechecks the plan while protecting the index and HEAD, and records a local file operation. It leaves the staged blob untouched. A missing file is created without overwriting a competing file. Uncertain outcomes require inspection before another write.
+
+The [window test](../tests/ui/history-tools-window.test.cjs) exercises both locales using a production renderer and a temporary repository.
 
 ### Reading historical commits
 

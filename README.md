@@ -47,6 +47,9 @@ Wondering what **Pull** does? Preview the plan before running it, then inspect t
 
 - Filter commit history by keyword, author, branch, or file. Follow the history of a single file.
 - Compare two commits and inspect change statistics, file lists, and line-by-line diffs.
+- Search added and removed lines for a literal code snippet and open its commit.
+- Compare PNG and JPEG files with a slider or highlight changed pixels.
+- Preview and restore a historical text file or selected changes to the working tree while keeping the staged version intact.
 - Compare local or remote-tracking branches. Swap the direction to see which commits are unique to each side and how the files would change.
 
 ### Safety and recovery
@@ -71,7 +74,9 @@ If neither value fits, type a new one in the middle pane. Choose **Preview resul
 
 The [latest stable release](https://github.com/chukui2005/GitGlass/releases/latest) includes a Windows x64 installer and a portable ZIP.
 
-To try branch comparison, the three-pane conflict editor and cherry-pick or rebase recovery, download [0.7.2-beta.1](https://github.com/chukui2005/GitGlass/releases/tag/v0.7.2-beta.1). Stable installs stay on the stable channel.
+Try code search, image comparison and file restore in [v0.7.3-beta.1](https://github.com/chukui2005/GitGlass/releases/tag/v0.7.3-beta.1). Stable installations stay on the stable channel.
+
+Version 0.7.2 includes branch comparison, three-pane conflict editing and recovery for interrupted cherry-picks and rebases. It also [speeds up navigation in long diffs](docs/size-and-performance.md#072-大改动审阅).
 
 Git must be on your PATH. Windows builds are unsigned, so SmartScreen may show an “Unknown publisher” warning.
 
