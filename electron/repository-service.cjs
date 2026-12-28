@@ -12,6 +12,23 @@ const { createHash } = require('node:crypto')
 const { StringDecoder } = require('node:string_decoder')
 
 function isPath(value) { return typeof value === 'string' && value.length > 0 && !value.includes('\0') }
+
+// With --follow each commit describes a single path, which can change at
+// every rename. Keep paths separate from the line-oriented commit metadata.
+function followedEntries(raw) {
+  if (!raw) return []
+  if (!raw.endsWith('\0') || raw.includes('\ufffd')) return null
+  const entries = []
+  for (const item of raw.slice(0, -1).split('\0\0')) {
+    const end = item.indexOf('\n')
+    if (end < 0) return null
+    const [commit] = parseCommits(redactCredentials(item.slice(0, end)))
+    const files = parseNameStatusZ(item.slice(end + 1) + '\0')
+    if (!commit || !isCommitHash(commit.hash) || files.length !== 1 || !files[0].path) return null
+    entries.push({ ...commit, ...files[0] })
+  }
+  return entries
+}
 function isBranchInput(value) { return typeof value === 'string' && value.length > 0 && value.length <= 255 && !value.includes('\0') }
 function isRemoteName(value) { return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) }
 function isCommitHash(value) { return typeof value === 'string' && /^[0-9a-f]{40}$/i.test(value) }
@@ -1145,14 +1162,14 @@ class RepositoryService {
       // --shortstat 提供变更统计行；仍是一条真实命令，账本可审计。
       // --no-show-signature keeps log.showSignature=true from injecting a
       // verification line into the structured format.
-      this.run(['show', '--no-show-signature', '--no-ext-diff', '--format=%B%x1e%an%x1f%ae%x1f%aI', '--shortstat', '--find-renames', verified.hash], 'Read commit detail and statistics'),
+      this.run(['show', '--no-show-signature', '--no-ext-diff', '--diff-merges=first-parent', '--format=%B%x1e%an%x1f%ae%x1f%aI', '--shortstat', '--find-renames', verified.hash], 'Read commit detail and statistics'),
       // -z keeps paths byte-exact under core.quotePath=true: a Chinese or
       // space-containing path cannot be confused with the status separator.
       // Parse the raw stdout, not the redacted ledger copy: a path may itself
       // contain a token-like query string. The record below still goes through
       // the normal redaction path before it is retained.
       this.commands.runCapturingOutput({
-        argv: ['show', '--no-show-signature', '--no-ext-diff', '--format=', '--name-status', '-z', '--find-renames', verified.hash],
+        argv: ['show', '--no-show-signature', '--no-ext-diff', '--diff-merges=first-parent', '--format=', '--name-status', '-z', '--find-renames', verified.hash],
         intent: 'Read commit changed files',
         source: 'background',
         cwd: this.cwd,
@@ -1187,7 +1204,7 @@ class RepositoryService {
   async commitDiff(hash) {
     const verified = await this.verifyHistoryCommit(hash)
     if (!verified.ok) return { ok: false, reason: verified.reason, record: verified.record }
-    const record = await this.run(['show', '--no-ext-diff', '--format=', '--find-renames', verified.hash], 'Read commit diff', 'background', undefined, undefined, 1024 * 1024)
+    const record = await this.run(['show', '--no-ext-diff', '--diff-merges=first-parent', '--format=', '--find-renames', verified.hash], 'Read commit diff', 'background', undefined, undefined, 1024 * 1024)
     // Git 对二进制文件只输出英文 "Binary files … differ"；由界面替换为中文说明。
     const binary = record.ok && /^Binary files .+ differ$/m.test(record.stdout)
     return { ok: record.ok, hash: verified.hash, record, diff: record.stdout, binary, truncated: record.outputTruncated, reason: record.ok ? '' : '无法读取提交差异。请返回提交历史后重试；诊断信息已保留在命令账本。' }
@@ -1205,9 +1222,13 @@ class RepositoryService {
     if (!isPath(filePath)) return { ok: false, reason: '文件路径无效。', entries: [] }
     const tracked = await this.run(fileArgs(['ls-files', '--error-unmatch'], [filePath]), 'Verify tracked history file')
     if (!tracked.ok) return { ok: false, reason: '只能查看已跟踪文件的历史。', entries: [], record: tracked }
-    const argv = fileArgs(['log', '--no-show-signature', '-50', '--follow', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%aI%x1f%D'], [filePath])
-    const record = await this.run(argv, 'Read file history')
-    return { ok: record.ok, path: filePath, record, entries: record.ok ? parseCommits(record.stdout) : [], reason: record.ok ? '' : '无法读取文件历史。请返回提交详情后重试；诊断信息已保留在命令账本。' }
+    const argv = fileArgs(['log', '--no-show-signature', '-50', '--follow', '--no-notes', '--no-color', '--no-ext-diff', '--no-textconv', '--diff-merges=first-parent', '--name-status', '-z', '--date=iso-strict', '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%aI%x1f%D'], [filePath])
+    const { record, stdout } = await this.commands.runCapturingOutput({
+      argv, cwd: this.cwd, intent: 'Read file history', source: 'background',
+      env: { GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' },
+    })
+    const entries = record.ok && !record.outputTruncated ? followedEntries(stdout) : null
+    return { ok: entries !== null, path: filePath, record, entries: entries || [], reason: entries ? '' : '无法读取文件历史。请返回提交详情后重试；诊断信息已保留在命令账本。' }
   }
 
   async fileCommitDiff(hash, filePath) {
@@ -1216,7 +1237,7 @@ class RepositoryService {
     if (!verified.ok) return { ok: false, reason: verified.reason }
     // 不再用 ls-files 校验当前 HEAD 是否跟踪该文件：删除文件的提交里，
     // 文件已从当前工作区消失，但该提交中的 Diff 仍然真实存在。
-    const argv = fileArgs(['show', '--no-ext-diff', '--format=', verified.hash], [filePath])
+    const argv = fileArgs(['show', '--no-ext-diff', '--diff-merges=first-parent', '--format=', verified.hash], [filePath])
     const record = await this.run(argv, 'Read historical file diff', 'background', undefined, undefined, 1024 * 1024)
     const binary = record.ok && /^Binary files .+ differ$/m.test(record.stdout)
     return { ok: record.ok, hash: verified.hash, path: filePath, record, diff: record.stdout, binary, truncated: record.outputTruncated, reason: record.ok ? '' : '无法读取文件历史差异。请返回文件历史后重试；诊断信息已保留在命令账本。' }

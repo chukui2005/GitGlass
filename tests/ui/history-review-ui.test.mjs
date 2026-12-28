@@ -92,6 +92,23 @@ async function pinBothCommits(user) {
 }
 
 describe('history review UI (rendered)', () => {
+  it('uses the path at the selected commit for both the diff and restore preview after a rename', async () => {
+    const filePath = 'src/old[1].jsx'
+    const getFileHistoryDiff = vi.fn(async () => ({ ok: true, diff: unifiedDiff(filePath) }))
+    const previewHistoryRestore = vi.fn(async () => ({ ok: false, reason: '预览已过期' }))
+    const { user } = await renderHistory({
+      getFileHistory: async path => ({ ok: true, path, entries: [{ ...PREVIOUS_COMMIT, path: filePath, status: 'A' }] }),
+      getFileHistoryDiff,
+      previewHistoryRestore,
+    })
+    await user.click(await screen.findByRole('button', { name: `查看提交 ${HEAD_COMMIT.subject}` }))
+    await user.click(await screen.findByRole('button', { name: '查看 src/main.jsx 的文件历史' }))
+    await user.click(await screen.findByRole('button', { name: `查看提交 ${PREVIOUS_COMMIT.subject}` }))
+    await waitFor(() => expect(getFileHistoryDiff).toHaveBeenCalledWith(PREVIOUS_COMMIT.hash, filePath))
+    await user.click(await screen.findByRole('button', { name: '恢复文件' }))
+    await waitFor(() => expect(previewHistoryRestore).toHaveBeenCalledWith(PREVIOUS_COMMIT.hash, filePath))
+  })
+
   it('opens the current working-tree file from a historical file Diff without reusing historical line numbers', async () => {
     const openInEditor = vi.fn(async (request) => ({
       ok: true,

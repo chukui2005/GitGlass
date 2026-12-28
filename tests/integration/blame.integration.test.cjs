@@ -204,6 +204,7 @@ describe('real Git blame integration', () => {
       'show',
       '--no-show-signature',
       '--no-ext-diff',
+      '--diff-merges=first-parent',
       '--format=',
       '--name-status',
       '-z',
