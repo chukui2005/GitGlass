@@ -70,7 +70,7 @@
 
 [最新稳定版](https://github.com/chukui2005/GitGlass/releases/latest)提供 Windows x64 安装包和便携 ZIP。
 
-要试用分支比较、三栏冲突编辑器和遴选或变基恢复，请下载 [0.7.2-beta.1 测试版](https://github.com/chukui2005/GitGlass/releases/tag/v0.7.2-beta.1)。稳定版不会自动切换到测试版。
+0.7.2 支持比较分支、用三栏编辑器解决冲突，以及继续暂停的遴选或变基。查看[大仓库刷新与长差异导航的性能对照](docs/size-and-performance.md#072-大改动审阅)。
 
 需要安装 Git，并确保命令行可以使用 `git`。Windows 安装包尚未签名，SmartScreen 可能显示“未知发布者”提示。
 

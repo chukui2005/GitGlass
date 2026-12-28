@@ -71,7 +71,7 @@ If neither value fits, type a new one in the middle pane. Choose **Preview resul
 
 The [latest stable release](https://github.com/chukui2005/GitGlass/releases/latest) includes a Windows x64 installer and a portable ZIP.
 
-To try branch comparison, the three-pane conflict editor and cherry-pick or rebase recovery, download [0.7.2-beta.1](https://github.com/chukui2005/GitGlass/releases/tag/v0.7.2-beta.1). Stable installs stay on the stable channel.
+Version 0.7.2 includes branch comparison, three-pane conflict editing and recovery for interrupted cherry-picks and rebases. It also [speeds up navigation in long diffs](docs/size-and-performance.md#072-大改动审阅).
 
 Git must be on your PATH. Windows builds are unsigned, so SmartScreen may show an “Unknown publisher” warning.
 
