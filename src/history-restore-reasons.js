@@ -1,0 +1,15 @@
+export const historyRestoreReasons = {
+  "无法安全恢复该路径。请检查文件类型、链接、父目录和权限。": "Cannot safely restore this path. Check the file type, links, parent directory and permissions.",
+  "所选提交中没有可恢复的普通文件。请检查历史版本和文件路径。": "No restorable regular file was found in this commit. Check the revision and path.",
+  "Git 未能读取历史版本或仓库状态。请查看命令账本后重试。": "Git could not read the revision or repository state. Check the command ledger and try again.",
+  "无法完整读取文件或索引。请检查仓库状态，文件最多支持 512 KiB 和 30,000 行。": "Cannot read the entire file or index. Check the repository and keep files within 512 KiB and 30,000 lines.",
+  "仅支持换行一致的 UTF-8 文本，不支持特殊检出过滤器或二进制文件。": "Only UTF-8 text with consistent line endings is supported. Special checkout filters and binary files are unsupported.",
+  "同名文件尚未受 Git 跟踪，恢复会覆盖它。请先移开该文件。": "Restoring this path would overwrite an untracked file. Move it aside first.",
+  "工作区文件已经与所选版本一致。": "The working file already matches the selected revision.",
+  "仓库中有未完成的操作、未解决的冲突或索引锁。请处理后重试。": "Finish the pending operation, resolve conflicts or wait for the index lock to clear, then try again.",
+  "恢复预览已失效。请重新核对文件和暂存区后再恢复。": "The restore preview is stale. Review the file and staging area again before restoring.",
+  "请选择预览中的改动块。缺失文件只能整份恢复。": "Select changes from the preview. Missing files must be restored in full.",
+  "无法恢复文件，请检查文件权限和磁盘空间。": "Could not restore the file. Check permissions and available disk space.",
+  "文件已创建，但未能核实写入结果。请检查工作区。": "The file was created but its contents could not be verified. Check your working tree.",
+  "已从历史恢复到工作区，未更改暂存区": "Restored from history to the working tree without changing the staging area",
+};

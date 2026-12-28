@@ -44,6 +44,11 @@ function repositoryBridge(generation) {
     getBranches: () => invoke('repo:branches'),
     getCommits: () => invoke('repo:commits'),
     queryHistory: (filters) => invoke('history:query', filters),
+    searchHistoryCode: (request) => invoke('history:code-search', request),
+    getImageComparison: (request) => invoke('history:images', request),
+    previewHistoryRestore: (sha, filePath) => invoke('history:restore:preview', sha, filePath),
+    cancelHistoryRestore: (id) => invoke('history:restore:cancel', id),
+    executeHistoryRestore: (id, selection) => invoke('history:restore:execute', id, selection),
     // References carry the full ref name and full commit id; the renderer only
     // sends the commit id back when it needs a commit outside the current list.
     getRefs: () => invoke('history:refs'),

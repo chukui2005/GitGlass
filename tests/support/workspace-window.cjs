@@ -287,6 +287,8 @@ async function exercise() {
       return el.scrollWidth <= el.clientWidth + 1
     })), true)
     await shot('last-page')
+  } else if (stage.startsWith('history-tools-')) {
+    await require('./history-tools-flow.cjs')({ stage, win, wait, js, ready, click, shot })
   } else if (stage.startsWith('review-')) {
     await require('./review-flow.cjs')({ stage, directory, win, wait, js, ready, click, view, shot })
   } else if (stage.startsWith('worktree-')) {

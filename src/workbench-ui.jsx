@@ -25,7 +25,7 @@ import { CommitGraph } from "./history-graph.jsx";
 import { presentDiff } from "./diff-presentation.js";
 import { basename, breadcrumbSegments, labelFiles, stageSelectionKey } from "./file-labels.js";
 import { riskLabel } from "./plan-risk.js";
-import { redactedLedgerSummary, formatLedgerOutput, glanceSummary, intentLabel, recordDurationLabel, recordStatusLabel, recordTypeLabel, recoveryCommand, recoveryGuide } from "./workbench-ledger.js";
+import { redactedLedgerSummary, formatLedgerOutput, glanceSummary, intentLabel, localFileWrite, recordDurationLabel, recordStatusLabel, recordTypeLabel, recoveryCommand, recoveryGuide } from "./workbench-ledger.js";
 import { shortcutLabel } from "./shortcut-policy.js";
 import { getActiveLanguage, t, useI18n } from "./i18n.js";
 import { stageLimits } from "../electron/file-args.mjs";
@@ -686,7 +686,7 @@ export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }
   // displayNote 是应用生成的说明，必须随界面语言翻译；真实 Git 命令、路径和
   // 原始诊断仍使用 displayCommand/command/stderr 原样显示。
   const note = record.displayNote ? t(record.displayNote) : "";
-  const local = record.intent === "Write conflict result";
+  const local = localFileWrite(record);
   const command = record.rejected ? t("本地校验拒绝，未执行 Git 命令")
     : note || record.displayCommand || record.command || t("等待执行结果");
   const commandLabel = record.rejected ? "本地校验" : local ? "本地文件操作" : note ? "索引事务说明" : "实际执行命令";
@@ -1682,7 +1682,7 @@ export function SidebarRemote({
   );
 }
 
-export function HistorySearch({ value, onChange, onSubmit, inputRef, total, shortcut, loading }) {
+export function HistorySearch({ value, onChange, onSubmit, inputRef, total, shortcut, loading, onSearchCode }) {
   return (
     <div className="history-search">
       <MagnifyingGlass size={14} aria-hidden="true" />
@@ -1712,6 +1712,12 @@ export function HistorySearch({ value, onChange, onSubmit, inputRef, total, shor
       <span className="search-count" aria-live="polite">
         {loading ? t("正在查询…") : total === 1 ? t("共 1 个提交") : t("共 {count} 个提交", { count: total })}
       </span>
+      {onSearchCode && (
+        <button type="button" className="secondary-action code-search-trigger" aria-haspopup="dialog"
+          title={t("搜索代码变更")} disabled={loading} onClick={onSearchCode}>
+          {t("搜索代码变更")}
+        </button>
+      )}
     </div>
   );
 }

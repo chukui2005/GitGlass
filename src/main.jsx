@@ -19,6 +19,7 @@ import {
   GitCommit,
   GitMerge,
   GitFork,
+  ImageSquare,
   ListNumbers,
   MagnifyingGlass,
   Trash,
@@ -152,6 +153,11 @@ function buildPaletteCommands({
 }
 
 const BranchComparison = deferredDialog(() => import("./branch-comparison.jsx").then(module => module.default));
+const ImageComparison = deferredDialog(() => import("./image-comparison.jsx").then(module => module.default));
+const HistoryCodeSearch = deferredDialog(() => import("./history-code-search.jsx").then(module => module.default));
+const HistoryRestore = deferredDialog(() => import("./history-restore.jsx").then(module => module.default));
+
+const imagePath = path => /\.(?:png|jpe?g)$/i.test(path);
 const RecoveryDialog = deferredDialog(() => import("./recovery-dialog.jsx").then(module => module.default));
 const ConflictEditor = deferredDialog(() => import("./conflict-editor.jsx").then(module => module.default));
 const WorktreeDialog = deferredDialog(() => import("./worktree-dialog.jsx").then(module => module.default));
@@ -251,9 +257,9 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   const [worktrees, setWorktrees] = useState(null);
   const [conflictFile, setConflictFile] = useState(null);
   const conflictOpener = useRef(null);
-  const [comparingRepo, setComparingRepo] = useState(null);
-  const comparisonOpener = useRef(null);
-  const comparing = Boolean(repo && comparingRepo === repo);
+  const [reviewTool, setReviewTool] = useState(null);
+  const reviewOpener = useRef(null);
+  const review = repo && reviewTool?.repo === repo ? reviewTool : null;
   const worktreeOpener = useRef(null);
   const [records, setRecords] = useState([]);
   const [ledgerFilter, setLedgerFilter] = useState(initial.view.ledgerFilter || "user");
@@ -586,7 +592,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   // 这个 effect 必须排在首屏恢复之前，挂载时才能保证 ref 已经就位。
   useEffect(() => {
     refreshAllRef.current = refreshAll;
-    automaticRefresh.current.loading = loading || Boolean(worktrees || conflictFile || comparing || recovery.task);
+    automaticRefresh.current.loading = loading || Boolean(worktrees || conflictFile || review || recovery.task);
     automaticRefresh.current.hasRepository = Boolean(repo);
   });
   // A restart after an update may fall back to another root. Keep the draft
@@ -786,7 +792,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     setStageSelection(new Set());
     // 合并计划与冲突视图属于上一个仓库：切库/失效时一起作废。
     merge.resetMerge();
-    setComparingRepo(null);
+    setReviewTool(null);
     setConflictFile(null);
     cherry.resetCherryPick();
     revert.resetRevert();
@@ -1208,12 +1214,46 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     else document.querySelector(".repository-switcher")?.focus();
   }, [worktrees]);
   useEffect(() => {
-    if (comparingRepo && comparingRepo !== repo) setComparingRepo(null);
-    if (comparing || !comparisonOpener.current) return;
-    const trigger = comparisonOpener.current;
-    comparisonOpener.current = null;
+    if (reviewTool && reviewTool.repo !== repo) setReviewTool(null);
+    if (review || !reviewOpener.current) return;
+    const trigger = reviewOpener.current;
+    reviewOpener.current = null;
     if (trigger.isConnected && !trigger.disabled) trigger.focus();
-  }, [comparing, comparingRepo, repo]);
+  }, [review, reviewTool, repo]);
+  function openReview(event, kind, request = null) {
+    reviewOpener.current = event.currentTarget;
+    setReviewTool({ repo, kind, request });
+  }
+  function closeReview() {
+    setReviewTool(null);
+    refreshLedger().catch(() => {});
+  }
+  function historyFileTool(path, sha, oldPath, restoreHash, compact = false) {
+    const image = imagePath(path);
+    if (image ? !gitglass.getImageComparison : !gitglass.previewHistoryRestore || !restoreHash) return null;
+    const label = image ? t("对比图片") : restoreHash === sha ? t("恢复文件") : t("恢复删除前版本");
+    const request = image ? { area: "commit", sha, path, oldPath } : { sha: restoreHash, path };
+    return (
+      <button type="button" className={compact ? "icon-button" : "secondary-action"} disabled={loading}
+        aria-haspopup="dialog" title={label} aria-label={compact ? label + " · " + path : label}
+        onClick={event => openReview(event, image ? "image" : "restore", request)}>
+        {image ? <ImageSquare size={15} aria-hidden="true" /> : <ArrowCounterClockwise size={15} aria-hidden="true" />}
+        {!compact && label}
+      </button>
+    );
+  }
+  async function afterRestore(result) {
+    setReviewTool(null);
+    setFocusedOperationId(result.record?.operationId || null);
+    setLoading(true);
+    setHistoryMode(false);
+    setNotice({ type: "success", text: "已恢复到工作区，暂存区未改变。" });
+    try {
+      await refreshAll({ path: result.path, area: "unstaged" });
+    } catch {
+      setNotice({ type: "error", pinned: true, text: "文件已恢复，但工作区刷新失败。请手动刷新。" });
+    } finally { setLoading(false); }
+  }
   function editConflict(file, trigger) {
     conflictOpener.current = trigger;
     setConflictFile(file);
@@ -1258,7 +1298,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   const ledgerShortcut = shortcutLabel("J", shortcutPlatform);
   // 合并的三份确认面（计划 / 中止 / 合并工具）与会话级弹窗同类：打开时阻断页面快捷键。
   const mergeContextOpen = Boolean(merge.mergeTask || merge.abortTask || merge.mergetoolTask);
-  const modalOpen = Boolean(tabs.dialog || worktrees || conflictFile || comparing || recovery.task) || isBlockingContextOpen({
+  const modalOpen = Boolean(tabs.dialog || worktrees || conflictFile || review || recovery.task) || isBlockingContextOpen({
     paletteOpen,
     settingsOpen,
     safetyPlan,
@@ -1455,7 +1495,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   }, [historyMode, loading, cherry.cherryTask, revert.revertTask, rebase.rebaseTask]);
 
   function escapeCurrentContext() {
-    if (worktrees || conflictFile || comparing || recovery.task) return; // The native dialog owns Escape, including its busy state.
+    if (worktrees || conflictFile || review || recovery.task) return; // The native dialog owns Escape, including its busy state.
     if (tabs.dialog) { tabs.dismiss(); return; }
     if (settingsOpen) { closeSettings(); return; }
     if (stash.task) { stash.cancel(); return; }
@@ -2083,7 +2123,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
             <h2>{t("历史审查")}</h2>
             {gitglass.compareBranches && (
               <button type="button" aria-haspopup="dialog" className="secondary-action" disabled={!repo || loading}
-                onClick={event => { comparisonOpener.current = event.currentTarget; setComparingRepo(repo); }}>
+                onClick={event => openReview(event, "branches")}>
                 <ArrowsLeftRight size={15} />{t("比较分支")}
               </button>
             )}
@@ -2172,6 +2212,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
               {/* 副标题已由 hook 只翻译模板；路径、提交标题与 SHA 原样显示。 */}
               <span title={historySubtitle}>{historySubtitle}</span>
             </div>
+            {historyResult?.sourceHash && historyFileTool(historyResult.path, historyResult.sourceHash, historyResult.oldPath, historyResult.restoreHash)}
             {historyResult?.path && (
               <button
                 type="button"
@@ -2220,6 +2261,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                     <>
                       <HistorySearch
                         value={historyDraft.keyword}
+                        onSearchCode={repo && gitglass.searchHistoryCode ? event => openReview(event, "code") : null}
                         onChange={(keyword) => updateDraft("keyword", keyword)}
                         onSubmit={() => applyHistoryFilters()}
                         inputRef={historySearchRef}
@@ -2474,6 +2516,8 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                           <code>{file.path}</code>
                         </button>
                         <div className="history-file-actions">
+                          {historyFileTool(file.path, historySelected.hash, file.oldPath,
+                            kind === "deleted" ? historySelected.parents?.[0] : historySelected.hash, true)}
                           <button
                             type="button"
                             className="icon-button"
@@ -2639,6 +2683,15 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                     {selectedConflict ? t("未合并") : t(titleFor[selected.status])}
                   </span>
                 </div>
+                {!selectedConflict && imagePath(selected.path) && gitglass.getImageComparison && (
+                  <button type="button" className="secondary-action diff-open-button" aria-haspopup="dialog"
+                    title={t("对比图片")} disabled={loading}
+                    onClick={event => openReview(event, "image", {
+                      path: selected.path, area: selected.area, oldPath: selected.oldPath,
+                    })}>
+                    <ImageSquare size={15} aria-hidden="true" />{t("对比图片")}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="secondary-action diff-open-button"
@@ -2754,10 +2807,23 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       {recovery.task && (
         <RecoveryDialog task={recovery.task} busy={loading} onClose={recovery.close} onConfirm={recovery.confirm} />
       )}
-      {comparing && (
+      {review?.kind === "code" && (
+        <HistoryCodeSearch api={gitglass} initialPath={historyApplied?.filePath || ""} onClose={closeReview}
+          onOpen={hash => {
+            closeReview();
+            selectHistoryRef({ commit: hash, shortName: hash.slice(0, 7), fullName: hash, status: "" }, { code: true });
+          }} />
+      )}
+      {review?.kind === "image" && (
+        <ImageComparison api={gitglass} request={review.request} onClose={closeReview} />
+      )}
+      {review?.kind === "restore" && (
+        <HistoryRestore api={gitglass} request={review.request} onClose={closeReview} onRestored={afterRestore} />
+      )}
+      {review?.kind === "branches" && (
         <BranchComparison key={repo} api={gitglass} refs={refs} loading={refsLoading}
           truncated={refsTruncated} reason={refsReason} refresh={refreshHistoryRefs}
-          onClose={() => { setComparingRepo(null); refreshLedger().catch(() => {}); }} />
+          onClose={closeReview} />
       )}
       {conflictFile && (
         <ConflictEditor key={conflictFile.path} api={gitglass} path={conflictFile.path}
