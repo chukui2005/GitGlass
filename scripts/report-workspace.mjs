@@ -35,7 +35,7 @@ export function validateReport(result, rounds) {
   }
 }
 
-function main(rounds) {
+function main(rounds, longPaths) {
   if (!fs.existsSync(path.join(root, 'dist', 'index.html'))) throw new Error('Run npm run build first')
   const temp = fs.realpathSync.native(os.tmpdir())
   const home = fs.mkdtempSync(path.join(temp, 'gitglass-measure-'))
@@ -55,7 +55,8 @@ function main(rounds) {
   function prepare(cwd, size) {
     fs.mkdirSync(cwd, { recursive: true })
     git(cwd, 'init', '-q', '-b', 'main')
-    const write = (i, text) => fs.writeFileSync(path.join(cwd, '任务-' + String(i).padStart(5, '0') + '.txt'), text + '\n')
+    const prefix = longPaths && size > 1 ? '任务-workspace-' : '任务-'
+    const write = (i, text) => fs.writeFileSync(path.join(cwd, prefix + String(i).padStart(5, '0') + '.txt'), text + '\n')
     for (let i = 0; i < size; i++) write(i, 'base')
     git(cwd, 'add', '.')
     git(cwd, '-c', 'user.name=QA', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base')
@@ -87,6 +88,8 @@ function main(rounds) {
     prepare(tabs.at(-1).path, 1)
     const observed = [activePath, tabs.at(-1).path]
     const before = observed.map(snapshot)
+    const statusBytes = before[0][4].length
+    assert.equal(statusBytes > 64 * 1024, longPaths, 'Unexpected status size')
     fs.writeFileSync(path.join(profile, 'workspace-session.json'), JSON.stringify({ version: 1, activePath, tabs }))
     const output = execFileSync(require('electron'), [path.join(root, 'tests/support/measure-workspace.cjs')], {
       cwd: root, env: { ...env, GITGLASS_MEASURE_PROFILE: profile, GITGLASS_ROUNDS: String(rounds) }, encoding: 'utf8',
@@ -105,7 +108,7 @@ function main(rounds) {
       assert.equal(saved.mode, 'protected')
       assert.ok(saved.drafts && !raw.includes('多行草稿') && !raw.includes('commitMessage'))
     }
-    console.log(JSON.stringify({ ...result, rounds, sessionVersion: saved.version, repositoryUnchanged: true }, null, 2))
+    console.log(JSON.stringify({ ...result, rounds, statusBytes, sessionVersion: saved.version, repositoryUnchanged: true }, null, 2))
   } finally {
     if (path.dirname(home) === temp && fs.realpathSync.native(home) === home &&
         /^gitglass-measure-[a-zA-Z0-9]{6}$/.test(path.basename(home))) {
@@ -115,6 +118,9 @@ function main(rounds) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length > 3) throw new Error('Usage: node scripts/report-workspace.mjs [rounds]')
-  main(parseRounds(process.argv[2]))
+  const args = process.argv.slice(2)
+  const longPaths = args.at(-1) === '--long-paths'
+  if (longPaths) args.pop()
+  if (args.length > 1) throw new Error('Usage: node scripts/report-workspace.mjs [rounds] [--long-paths]')
+  main(parseRounds(args[0]), longPaths)
 }

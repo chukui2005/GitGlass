@@ -49,6 +49,9 @@ function redactCredentials(value) {
   // consume a NUL and swallow the next path: redact each complete record
   // independently, then put the separators back unchanged.
   if (!text.includes('\0')) return redactCredentialSegment(text)
+  // Most status lists contain only ordinary paths. Skip splitting and copying
+  // thousands of entries when no segment can contain a credential.
+  if (!CREDENTIAL_HINTS.test(text)) return text
   return text.split('\0').map(redactCredentialSegment).join('\0')
 }
 
@@ -277,20 +280,18 @@ class GitCommandService {
   async runCapturingOutput(request) { return this.execute(request) }
 
   /** @returns {Promise<{ record: object, stdout: string }>} */
-  async execute({ argv, intent, source, cwd, operationId = null, redactOutput = null, maxOutputBytes = null, timeoutMs = null, input = null, target = '', hunk = '', env = null, retainOutput = true, discoverRoot = false, filterStdout = null }) {
+  async execute({ argv, intent, source, cwd, operationId = null, redactOutput = null, maxOutputBytes = null, timeoutMs = null, input = null, target = '', hunk = '', env = null, retainOutput = true, limitLedgerOutput = false, discoverRoot = false, filterStdout = null }) {
     if (!discoverRoot && this.worktree && cwd === this.worktree.root && !this.worktree.isCurrent()) {
       const reason = '仓库目录已移动或被替换，请重新打开仓库。'
       return { record: this.recordRejection({ argv, cwd, intent, source, stderr: reason, userMessage: reason }), stdout: '' }
     }
     const outputLimit = Number.isSafeInteger(maxOutputBytes) && maxOutputBytes > 0 ? maxOutputBytes : this.defaultMaxOutputBytes
     const timeout = Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : this.defaultTimeoutMs
-    // 有些读取只用于内部计算（例如远程配置版本）：账本留执行元数据，输出一个字都不留。
-    const keepOutput = retainOutput !== false
     const record = {
       id: this.idFactory(), operationId: operationId || this.createOperationId(), intent, source,
       argv: ['git', ...argv], displayCommand: displayGitCommand(argv), command: displayGitCommand(argv),
       cwd: cwd || '', ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: null, stdout: '', stderr: '', exitCode: null, ok: false,
-      outputTruncated: false, timedOut: false, ...(keepOutput ? {} : { outputRetained: false }),
+      outputTruncated: false, timedOut: false, ...(retainOutput === false ? { outputRetained: false } : {}),
     }
     let settled = false
     let timedOut = false
@@ -318,7 +319,12 @@ class GitCommandService {
       // Some Git output legitimately contains a credential-bearing URL. Redact
       // before the immutable audit record is retained or sent over IPC, then let
       // the caller apply its own narrower redaction on top.
-      if (keepOutput) {
+      // A bounded status read can be complete but too large for the ledger.
+      // Use the combined raw stream size, never a prefix of a path or a secret.
+      if (limitLedgerOutput && (record.outputTruncated || outputBytes > this.defaultMaxOutputBytes)) {
+        record.outputRetained = false
+      }
+      if (record.outputRetained !== false) {
         record.stdout = redactCredentials(rawStdout)
         record.stderr = redactCredentials(rawStderr)
         if (typeof redactOutput === 'function') {

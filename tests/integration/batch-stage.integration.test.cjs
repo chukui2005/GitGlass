@@ -62,7 +62,7 @@ describe('V0.5.3 batch stage integration (real Git)', () => {
     expect(fs.readFileSync(path.join(cwd, sibling), 'utf8')).toBe('keep me')
   })
 
-  it('uses a complete status when the normal output budget cuts a path in half', async () => {
+  it('reads status once even when the ledger budget falls in the middle of a path', async () => {
     await setup()
     const commands = new GitCommandService({ defaultMaxOutputBytes: 16 })
     const repository = new RepositoryService(commands, () => cwd)
@@ -72,9 +72,10 @@ describe('V0.5.3 batch stage integration (real Git)', () => {
     expect(state.files.map((file) => file.path)).toEqual(['a.txt', 'long-file-name.txt'])
     expect(state.records.every((record) => !record.outputTruncated)).toBe(true)
     const reads = commands.history().filter((record) => record.argv.includes('status'))
-    expect(reads.some((record) => record.outputTruncated)).toBe(true)
-    expect(reads[0]).toMatchObject({ outputRetained: false, stdout: '', outputTruncated: false })
+    expect(reads).toHaveLength(1)
+    expect(reads[0]).toMatchObject({ outputRetained: false, stdout: '', stderr: '', outputTruncated: false })
     expect((await repository.stageSelected(['long-file-name.txt'])).ok).toBe(true)
+    expect(commands.history().filter((record) => record.argv.includes('status'))).toHaveLength(2)
     expect(executedStageAdds(commands)[0].argv).toEqual(['git', 'add', '--', 'long-file-name.txt'])
   })
 

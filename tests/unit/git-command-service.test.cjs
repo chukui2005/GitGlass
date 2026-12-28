@@ -102,6 +102,27 @@ describe('GitCommandService', () => {
     expect(record.stdout).toBe(bytes.subarray(0, limit).toString('utf8'))
   })
 
+  it.each([
+    ['exact ledger limit', '!', 64, true, false],
+    ['one byte over the ledger limit', '!!', 64, false, false],
+    ['exact capture limit', '!!', 5, false, false],
+    ['one byte over the capture limit', '!!!', 5, false, true],
+  ])('retains both streams or neither at the %s', async (_label, stderr, maxOutputBytes, retain, truncated) => {
+    const bytes = Buffer.from('文')
+    const service = serviceWith(() => fakeChild({
+      stdoutChunks: [bytes.subarray(0, 1), bytes.subarray(1)], stderr,
+    }), { defaultMaxOutputBytes: 4 })
+    const { record, stdout } = await service.runCapturingOutput({
+      argv: ['status'], cwd: 'D:/repo', intent: 'Read working tree status', source: 'background',
+      maxOutputBytes, limitLedgerOutput: true,
+    })
+    expect(stdout).toBe('文')
+    expect(record.outputRetained).toBe(retain ? undefined : false)
+    expect(service.history()[0]).toMatchObject({
+      stdout: retain ? '文' : '', stderr: retain ? stderr : '', outputTruncated: truncated,
+    })
+  })
+
   it('can keep only execution metadata and discard the output entirely', async () => {
     const service = serviceWith(() => fakeChild({ stdout: 'remote.origin.url https://user:token@host/x.git\n', code: 0 }))
     const { record, stdout } = await service.runCapturingOutput({
