@@ -66,6 +66,10 @@ describe('V0.5.4 用户提示与技术诊断边界', () => {
     expect(noRepoCommands.history()[0].stderr).toBe('No repository is open.')
 
     const noRemoteCommands = {
+      async runCapturingOutput(request) {
+        const record = await this.run(request)
+        return { record, stdout: record.stdout }
+      },
       async run(request) {
         const stdout = request.argv[0] === 'branch' ? 'main\n' : ''
         return { ...request, argv: ['git', ...request.argv], stdout, stderr: '', ok: true, exitCode: 0 }

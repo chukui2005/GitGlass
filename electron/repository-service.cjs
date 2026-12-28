@@ -26,7 +26,7 @@ const { fileArgs, stageLimits } = require('./file-args.mjs')
 const { maxPaths: STAGE_SELECTED_MAX_PATHS, maxTotalChars: STAGE_SELECTED_MAX_TOTAL_CHARS } = stageLimits
 // Diff review keeps a larger budget than ordinary reads (the ledger default is 64 KiB).
 const DIFF_OUTPUT_BYTES = 1024 * 1024
-const STATUS_RETRY_BYTES = 1024 * 1024
+const STATUS_OUTPUT_BYTES = 1024 * 1024
 const HISTORY_QUERY_LIMIT = 200
 const HISTORY_DEFAULT_LIMIT = 80
 const HISTORY_PRETTY = '--pretty=format:%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D'
@@ -375,16 +375,11 @@ class RepositoryService {
       argv: ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
       intent: 'Read working tree status', source: 'background', cwd,
     }
-    const [branchRecord, firstRead] = await Promise.all([
+    // 一次取得有上限的快照。大清单只在本次调用内解析，不留在账本或命令记录中。
+    const [branchRecord, { record, stdout }] = await Promise.all([
       this.commands.run({ argv: ['branch', '--show-current'], intent: 'Read current branch', source: 'background', cwd }),
-      this.commands.run(request),
+      this.commands.runCapturingOutput({ ...request, maxOutputBytes: STATUS_OUTPUT_BYTES, limitLedgerOutput: true }),
     ])
-    // 截断可能恰好切在路径中间。只采用重读得到的独立快照，账本仍保留两次调用，
-    // 但不把大段输出存入每次刷新都要跨 IPC 传输的历史记录。
-    const retry = firstRead.ok && firstRead.outputTruncated
-      ? await this.commands.runCapturingOutput({ ...request, maxOutputBytes: STATUS_RETRY_BYTES, retainOutput: false })
-      : null
-    const record = retry?.record ?? firstRead
     const operation = this.operationInProgress(cwd)
     const records = [branchRecord, record]
     if (!record.ok || record.outputTruncated) {
@@ -393,7 +388,7 @@ class RepositoryService {
         : '无法读取工作区状态。请确认仓库仍可访问后刷新。'
       return { ok: false, error, path: cwd, branch: '', files: [], operation, records }
     }
-    const files = parseStatus(retry ? redactCredentials(retry.stdout) : record.stdout)
+    const files = parseStatus(record.outputRetained === false ? redactCredentials(stdout) : record.stdout)
     return { ok: true, path: cwd, branch: branchRecord.stdout.trim() || 'DETACHED HEAD', files, operation, records }
   }
 

@@ -422,7 +422,7 @@ describe('stash writes abort on a decisive read', () => {
     expect(executed.record).toMatchObject({ rejected: true, intent: 'Save stash', exitCode: null })
   })
 
-  it.each(['save', 'apply'])('records a rejected %s if the state retry fails after confirmation', async (action) => {
+  it.each(['save', 'apply'])('records a rejected %s if the state read fails after confirmation', async (action) => {
     const save = action === 'save'
     const repository = save ? fakeRepository() : fakeRepository({ files: [], stashList: record() })
     const stash = new StashService(repository, repository.commands)

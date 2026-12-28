@@ -2,24 +2,46 @@ const { RepositoryService, redactRemoteUrl } = require('../../electron/repositor
 const { diffSnapshot, describeHunks } = require('../../electron/patch-hunks.cjs')
 
 function commandsFor(records) {
-  return { run: async (request) => ({ ...request, id: 'record', operationId: request.operationId || 'operation', argv: ['git', ...request.argv], displayCommand: `git ${request.argv.join(' ')}`, stdout: records.shift() ?? '', stderr: '', exitCode: 0, ok: true }), plan: (request) => ({ phase: 'planned', ...request, operationId: request.operationId || 'planned-operation', argv: [...request.argv], displayCommand: `git ${request.argv.join(' ')}` }) }
+  return {
+    run: async (request) => ({ ...request, id: 'record', operationId: request.operationId || 'operation', argv: ['git', ...request.argv], displayCommand: `git ${request.argv.join(' ')}`, stdout: records.shift() ?? '', stderr: '', exitCode: 0, ok: true }),
+    plan: (request) => ({ phase: 'planned', ...request, operationId: request.operationId || 'planned-operation', argv: [...request.argv], displayCommand: `git ${request.argv.join(' ')}` }),
+    async runCapturingOutput(request) {
+      const record = await this.run(request)
+      return { record, stdout: record.stdout }
+    },
+  }
 }
 describe('Working tree status limits', () => {
-  it('never falls back to a partial list when the bounded retry fails', async () => {
+  it('never accepts partial output from a failed status command', async () => {
     const commands = {
-      run: async ({ argv }) => argv.includes('status')
-        ? { ok: true, outputTruncated: true, stdout: ' M a.txt\0' }
-        : { ok: true, stdout: 'main\n' },
-      runCapturingOutput: async () => ({ record: { ok: false }, stdout: '' }),
+      run: async () => ({ ok: true, stdout: 'main\n' }),
+      runCapturingOutput: async () => ({ record: { ok: false }, stdout: ' M a.txt\0' }),
     }
     const repo = new RepositoryService(commands, () => 'D:/repo')
     expect(await repo.state()).toMatchObject({ ok: false, files: [], error: expect.stringContaining('无法读取') })
   })
 
+  it('redacts omitted status output per path without losing subsequent rows or leaking raw text', async () => {
+    const commands = {
+      run: vi.fn(async () => ({ ok: true, stdout: 'main\n' })),
+      runCapturingOutput: vi.fn(async () => ({
+        record: { ok: true, outputRetained: false, stdout: '', stderr: '' },
+        stdout: ' M a?token=do-not-store\0?? 路径.txt\0',
+      })),
+    }
+    const state = await new RepositoryService(commands, () => 'D:/repo').state()
+    expect(state.files.map(file => file.path)).toEqual(['a?token=<redacted>', '路径.txt'])
+    expect(JSON.stringify(state)).not.toContain('do-not-store')
+    expect(commands.run).toHaveBeenCalledTimes(1)
+    expect(commands.runCapturingOutput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      maxOutputBytes: 1024 * 1024, limitLedgerOutput: true, argv: expect.arrayContaining(['status']),
+    }))
+  })
+
   it('rejects incomplete lists even when the truncated output ends on a file boundary', async () => {
     const partial = { ok: true, outputTruncated: true, stdout: ' M a.txt\0' }
     const commands = {
-      run: async ({ argv }) => argv.includes('status') ? partial : { ok: true, stdout: 'main\n' },
+      run: async () => ({ ok: true, stdout: 'main\n' }),
       runCapturingOutput: vi.fn(async () => ({ record: partial, stdout: partial.stdout })),
       recordRejection: (request) => ({ ...request, rejected: true }),
     }
