@@ -30,6 +30,9 @@ import { t } from "./i18n.js";
  * @property {string} [author]
  * @property {string} [authoredAt]
  * @property {string[]} [refs]
+ * @property {string} [path]
+ * @property {string} [oldPath]
+ * @property {string} [status]
  */
 
 /**
@@ -512,7 +515,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
   async function openFileEntryDiff(commit) {
     if (!file || !commit) return;
     const token = ++viewSequence.current;
-    const filePath = file.path;
+    const filePath = commit.path || file.path;
     setBlame(null);
     setLoading(true);
     try {
@@ -523,8 +526,9 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
         ...nextResult,
         kind: "file",
         path: filePath,
+        oldPath: commit.oldPath,
         sourceHash: commit.hash,
-        restoreHash: commit.hash,
+        restoreHash: commit.status === "D" ? commit.parents?.[0] : commit.hash,
         shortHash: commit.shortHash,
       });
     } finally {
