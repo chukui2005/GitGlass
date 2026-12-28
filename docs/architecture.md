@@ -386,6 +386,16 @@ The command service retains metadata for conflict reads. A working-tree write ha
 
 ## History and review
 
+### Code search, image review and file restore
+
+The history tools use the active repository generation. The workbench loads each dialog on demand and discards the view on repository changes. A jump from a code match resolves the full commit ID, including results outside the visible page.
+
+- [Code search](../electron/history-code-search.cjs) streams zero-context patches from local, non-merge history. The literal query stays out of Git arguments. The parser distinguishes patch headers from payload, limits work and returns bounded snippets. The ledger records the actual exit status even when the reader stops early.
+- [Image comparison](../electron/image-comparison.cjs) resolves the source pair from the worktree, index or first parent. Binary capture discards partial data and keeps both streams out of command history. The renderer receives bounded raster data and compares pixels on demand.
+- [File restore](../electron/history-restore.cjs) binds a short-lived preview to the repository, HEAD, index, source blob, directory and working copy. The renderer sends only an operation ID and selected block indexes or the whole-file choice. The exclusive write rechecks the plan while protecting the index and HEAD, and records a local file operation. It leaves the staged blob untouched. A missing file is created without overwriting a competing file. Uncertain outcomes require inspection before another write.
+
+The [window test](../tests/ui/history-tools-window.test.cjs) exercises both locales using a production renderer and a temporary repository.
+
 ### Reading historical commits
 
 `RepositoryService` 读取历史提交时，先验证 40 位 commit SHA 或已跟踪路径，再经 `GitCommandService.run()` 读取 `log`、`show`、`diff`。这些记录均标记为 `source: background`，并保留 argv、cwd、stdout、stderr、exit code。Diff 收集上限为 1 MiB，`outputTruncated` 会传到 UI；这些只读接口不会改写历史。普通、筛选和文件历史的 `git log` 都显式带 `--no-show-signature`，因此 `log.showSignature=true` 不会把签名校验行混进结构化提交列表。
