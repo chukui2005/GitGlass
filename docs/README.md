@@ -10,6 +10,7 @@
 | 切换多个仓库或重启后继续工作 | [仓库标签](design.md#在仓库之间切换) · [本地会话恢复](design.md#重启后继续工作) · [更新后恢复](updates.md#restoring-a-workspace-after-an-update) |
 | 保留当前改动并在另一条分支工作 | [创建和打开工作树](design.md#并行处理同一仓库的两个任务) · [锁定和移除](design.md#锁定和移除工作树) |
 | 只提交文件中的一处修改 | [第一次提交](design.md#第一次提交) · [部分暂存的边界](../openspec/specs/staging/spec.md) |
+| 找回历史代码或检查图像变化 | [搜索代码变更](design.md#搜索代码变更) · [对比图片](design.md#对比图片) · [恢复文件或选中的块](design.md#从历史恢复文件) |
 | 临时切换任务或处理冲突 | [搁置与恢复](design.md#临时切换任务) · [三栏冲突编辑器](design.md#处理冲突) · [恢复遴选或变基](design.md#恢复遴选或变基) |
 | 排查 Git 操作失败 | [查看命令账本](design.md#查看命令账本) · [命令执行与诊断](architecture.md#commandrecord-is-the-audit-boundary) |
 | 本地启动并修改代码 | [开发环境](../README.zh-CN.md#开发) · [架构](architecture.md) · [工作台交互](design.md) · [工程规范](conventions.md) |
@@ -38,6 +39,8 @@
 | [应用更新](../openspec/specs/application-updates/spec.md) | [更新服务](updates.md#main-process-boundaries) | [update-service](../electron/update-service.cjs) · [update-recovery](../electron/update-recovery.cjs) | [更新与安装](../tests/unit/update-service.test.cjs) · [重启草稿](../tests/unit/update-recovery.test.cjs) |
 
 ## OpenSpec
+
+**查计划**　[版本路线](../openspec/roadmap.md)记录当前里程碑、验收任务和后续候选方向。
 
 **查现状**　先读 `openspec/specs/<功能>/spec.md`。每条 `Requirement` 说明行为约束，`Scenario` 用 `WHEN` 和 `THEN` 描述触发条件与可观察结果。
 
