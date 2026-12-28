@@ -1,7 +1,7 @@
 // 工作台的展示组件：只接收 props，不做 IPC 调用，所以从 main.jsx 抽出来单独成文件。
 // 结构与类名由真渲染测试（tests/ui/*.test.mjs）、Electron 探针（tests/support/*.cjs）和
 // 样式契约（tests/ui/style-contracts.test.cjs）按 DOM 断言——改结构时同步更新这三处。
-import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowClockwise,
   CaretDown,
@@ -69,7 +69,7 @@ export function PanelSplitter({ side, value, limits, onPointerDown, onDoubleClic
   );
 }
 
-export function DiffLine({ row, action, lineToggle = null, active = false, rowIndex = null, onOpenLine = null }) {
+export function DiffLine({ row, action, lineToggle = null, active = false, activeRef = null, rowIndex = null, onOpenLine = null }) {
   // 文件头只有一行面包屑（路径，或重命名时的「旧 → 新」），不再有行号槽与标签列。
   if (row.type === "file") {
     return (
@@ -85,6 +85,7 @@ export function DiffLine({ row, action, lineToggle = null, active = false, rowIn
   return (
     <div
       className={`diff-line ${row.type}${active ? " active" : ""}${openable ? " openable" : ""}${lineToggle?.pressed ? " selected-line" : ""}`}
+      ref={active ? activeRef : null}
       data-diff-row={rowIndex === null ? undefined : rowIndex}
       aria-current={active ? "true" : undefined}
     >
@@ -210,31 +211,77 @@ function hunkLineActionFor(lineActions, hunkIndex, range) {
 
 // 长补丁分段延迟布局。保留所有文本节点，允许连续选择、查找与键盘跳转。
 // 仅组合固定行高的代码行，块头、元数据以及超长行始终参与宽度计算。
-function groupDiffRows(rows, renderRow) {
-  if (rows.length < 500) return rows.map(renderRow);
+function groupDiffRows(rows) {
   const blocks = [];
-  let pending = [];
-  function flush(end) {
-    if (!pending.length) return;
-    blocks.push(
-      <div key={`lines-${end - pending.length}`} className="diff-block" style={{ "--block-lines": pending.length }}>
-        {pending}
-      </div>,
-    );
-    pending = [];
-  }
+  let hunkIndex = -1;
   rows.forEach((row, index) => {
-    if (row.hunkLine != null && row.content.length <= 160) {
-      pending.push(renderRow(row, index));
-      if (pending.length === 64) flush(index + 1);
+    // Git 块序号与显示分组无关。超长行和 64 行分界都不能重置按行暂存的定位。
+    if (row.type === "hunk") hunkIndex += 1;
+    const grouped = rows.length >= 500 && row.hunkLine != null && row.content.length <= 160;
+    const previous = blocks.at(-1);
+    if (grouped && previous?.grouped && previous.rows.length < 64) {
+      previous.rows.push(row);
     } else {
-      flush(index);
-      blocks.push(renderRow(row, index));
+      blocks.push({ start: index, hunkIndex, grouped, rows: [row] });
     }
   });
-  flush(rows.length);
   return blocks;
 }
+
+// 以显示分组为单位复用行节点。光标移动只更新它离开和进入的分组。
+const DiffBlock = memo(function DiffBlock({ block, activeRow, activeRef, onOpenLine, hunkActions, lineActions }) {
+  const { start, hunkIndex, grouped, rows } = block;
+  function renderRow(row, offset) {
+    const index = start + offset;
+    let action = null;
+    if (row.type === "hunk") {
+      const range = lineActions?.hunks?.[hunkIndex]?.range || t("第 {count} 块", { count: hunkIndex + 1 });
+      const hunkButton = hunkActionFor(hunkActions, hunkIndex);
+      const lineButton = hunkLineActionFor(lineActions, hunkIndex, range);
+      action = hunkButton || lineButton ? (
+        <div className="diff-hunk-actions">
+          {hunkButton}
+          {lineButton}
+        </div>
+      ) : null;
+    }
+    let lineToggle = null;
+    if (lineActions?.selection?.hunkIndex === hunkIndex &&
+        (row.type === "plus" || row.type === "minus") && Number.isSafeInteger(row.hunkLine)) {
+      const pressed = lineActions.selection.lines.has(row.hunkLine);
+      const added = row.type === "plus";
+      const line = added ? row.newLine : row.oldLine;
+      const label = pressed
+        ? t(added ? "取消选择新增行：新文件第 {line} 行" : "取消选择删除行：原文件第 {line} 行", { line })
+        : t(added ? "选择新增行：新文件第 {line} 行" : "选择删除行：原文件第 {line} 行", { line });
+      lineToggle = {
+        pressed,
+        label,
+        title: label,
+        disabled: !lineActions.enabled,
+        onToggle: () => lineActions.onToggle(hunkIndex, row.hunkLine),
+      };
+    }
+    return (
+      <DiffLine
+        key={index}
+        row={row}
+        action={action}
+        lineToggle={lineToggle}
+        active={activeRow === index}
+        activeRef={activeRef}
+        rowIndex={index}
+        onOpenLine={onOpenLine ? (line) => onOpenLine(index, line) : null}
+      />
+    );
+  }
+  if (!grouped) return renderRow(rows[0], 0);
+  return (
+    <div className="diff-block" style={{ "--block-lines": rows.length }}>
+      {rows.map(renderRow)}
+    </div>
+  );
+});
 
 export function DiffContent({ diff, titlePath, hunkActions = null, lineActions = null, onOpenLine = null }) {
   // 块头与元信息行的文案由 presentDiff 按当前界面语言生成，所以语言切换必须重算
@@ -245,10 +292,18 @@ export function DiffContent({ diff, titlePath, hunkActions = null, lineActions =
     () => presentDiff(diff, titlePath ? { dropFileHeaderFor: titlePath, translate } : { translate }),
     [diff, titlePath, translate],
   );
+  const blocks = useMemo(() => groupDiffRows(rows), [rows]);
   // 键盘光标：整块 Diff 只有一个 Tab 停点，方向键在「有新文件行号」的行之间移动，
   // Enter 打开当前行。避免给每一行都放一个不可见的按钮，把大 Diff 变成几千个停点。
   const [activeRow, setActiveRow] = useState(-1);
-  const contentRef = useRef(null);
+  const activeRef = useRef(null);
+  // 主组件每次渲染都会重建编辑器回调。复用行时，双击仍必须使用最新一次提交的回调。
+  const openLineRef = useRef(onOpenLine);
+  useLayoutEffect(() => { openLineRef.current = onOpenLine; }, [onOpenLine]);
+  const openLine = useCallback((index, line) => {
+    setActiveRow(index);
+    openLineRef.current?.(line);
+  }, []);
   const openableRows = useMemo(
     () => rows.reduce((indexes, row, index) => {
       if (row.newLine) indexes.push(index);
@@ -267,9 +322,7 @@ export function DiffContent({ diff, titlePath, hunkActions = null, lineActions =
     setActiveRow(-1);
   }, [diff, titlePath]);
   useEffect(() => {
-    if (activeRow < 0) return;
-    const node = contentRef.current?.querySelector?.(`[data-diff-row="${activeRow}"]`);
-    node?.scrollIntoView?.({ block: "nearest" });
+    activeRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [activeRow]);
   const activeLine = activeRow >= 0 ? rows[activeRow]?.newLine ?? null : null;
 
@@ -317,11 +370,8 @@ export function DiffContent({ diff, titlePath, hunkActions = null, lineActions =
     }
   }
 
-  // 渲染层只按块的顺序编号：脱敏只改文本、不增删行，块位置因此是稳定的。
-  let hunkIndex = -1;
   return (
     <div
-      ref={contentRef}
       className={`diff-content${keyboard ? " keyboard-open" : ""}`}
       tabIndex={keyboard ? 0 : undefined}
       role={keyboard ? "group" : undefined}
@@ -329,61 +379,21 @@ export function DiffContent({ diff, titlePath, hunkActions = null, lineActions =
       onKeyDown={keyboardEnabled ? handleKeyDown : undefined}
     >
       <div className="diff-rows">
-      {groupDiffRows(rows, (row, index) => {
-        // 每一行在渲染时就固定住自己的块序号：块序号是循环里递增的 let，
-        // 若被行开关的闭包直接引用，所有行都会读到最后一个块。块头行自增后
-        // 才固定，其他行沿用当前块。
-        if (row.type === "hunk") hunkIndex += 1;
-        const rowHunkIndex = hunkIndex;
-        let action = null;
-        if (row.type === "hunk") {
-          const range = lineActions?.hunks?.[rowHunkIndex]?.range || t("第 {count} 块", { count: rowHunkIndex + 1 });
-          const hunkButton = hunkActionFor(hunkActions, rowHunkIndex);
-          const lineButton = hunkLineActionFor(lineActions, rowHunkIndex, range);
-          action = hunkButton || lineButton ? (
-            <div className="diff-hunk-actions">
-              {hunkButton}
-              {lineButton}
-            </div>
-          ) : null;
-        }
-        // 只有当前正在按行选择的块才把改动行的标记变成开关；其他块保持只读。
-        const selectable =
-          Boolean(lineActions) &&
-          lineActions.selection?.hunkIndex === rowHunkIndex &&
-          (row.type === "plus" || row.type === "minus") &&
-          Number.isSafeInteger(row.hunkLine);
-        let lineToggle = null;
-        if (selectable) {
-          const pressed = lineActions.selection.lines.has(row.hunkLine);
-          const added = row.type === "plus";
-          const line = added ? row.newLine : row.oldLine;
-          const label = pressed
-            ? t(added ? "取消选择新增行：新文件第 {line} 行" : "取消选择删除行：原文件第 {line} 行", { line })
-            : t(added ? "选择新增行：新文件第 {line} 行" : "选择删除行：原文件第 {line} 行", { line });
-          lineToggle = {
-            pressed,
-            label,
-            title: label,
-            disabled: !lineActions.enabled,
-            onToggle: () => lineActions.onToggle(rowHunkIndex, row.hunkLine),
-          };
-        }
-        return (
-          <DiffLine
-            key={index}
-            row={row}
-            action={action}
-            lineToggle={lineToggle}
-            active={activeRow === index}
-            rowIndex={index}
-            onOpenLine={onOpenLine ? (line) => {
-              setActiveRow(index);
-              onOpenLine(line);
-            } : null}
-          />
-        );
-      })}
+        {blocks.map((block) => {
+          const header = block.rows[0].type === "hunk";
+          const selecting = lineActions?.selection?.hunkIndex === block.hunkIndex;
+          return (
+            <DiffBlock
+              key={block.start}
+              block={block}
+              activeRow={activeRow >= block.start && activeRow < block.start + block.rows.length ? activeRow : -1}
+              activeRef={activeRef}
+              onOpenLine={onOpenLine ? openLine : null}
+              hunkActions={header ? hunkActions : null}
+              lineActions={header || selecting ? lineActions : null}
+            />
+          );
+        })}
       </div>
       {keyboard && (
         <p className="visually-hidden" role="status" aria-live="polite">

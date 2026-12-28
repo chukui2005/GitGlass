@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { renderApp } from '../support/render-app.mjs'
 import { fileFixture, ledgerRecordFixture, repositoryState, OTHER_REPOSITORY_PATH, REPOSITORY_PATH } from '../support/gitglass-fixtures.mjs'
 import { DiffContent, LedgerEntry } from '../../src/workbench-ui.jsx'
+import * as i18n from '../../src/i18n.js'
 import { redactedLedgerSummary } from '../../src/workbench-ledger.js'
 
 const staged = fileFixture({ area: 'staged', path: 'one.js' })
@@ -78,6 +79,64 @@ it('keeps keyboard navigation and line identity across long diff blocks', () => 
   fireEvent.keyDown(content, { key: 'Enter' })
   expect(onOpenLine).toHaveBeenCalledWith(600)
   expect(container.querySelector('.diff-line.active')).toHaveTextContent('line-599')
+})
+
+it('reuses untouched diff blocks with fresh editor and hunk handlers', () => {
+  const diff = ['@@ -0,0 +1,512 @@', ...Array.from({ length: 512 }, (_, i) => '+line-' + i)].join('\n')
+  const oldOpen = vi.fn()
+  const nextOpen = vi.fn()
+  const locator = { range: '@@ -0,0 +1,512 @@' }
+  const apply = vi.fn()
+  const view = (onOpenLine, onApply) => createElement(DiffContent, {
+    diff, onOpenLine, hunkActions: { enabled: true, hunks: [locator], direction: 'stage', onApply },
+  })
+  const { container, rerender } = render(view(oldOpen, vi.fn()))
+  const rows = container.querySelectorAll('.diff-line.plus')
+  const content = container.querySelector('.diff-content')
+  // 行号翻译随实际行渲染才会触发，不对计时器或机器速度作假设。
+  const translate = vi.spyOn(i18n, 't')
+  try {
+    rerender(view(nextOpen, apply))
+    const renderedLines = () => translate.mock.calls.filter(([key]) => key === '新文件第 {line} 行').length
+    expect(renderedLines()).toBe(0)
+    fireEvent.click(container.querySelector('.diff-hunk-action'))
+    expect(apply).toHaveBeenCalledWith('stage', locator)
+    fireEvent.doubleClick(rows[63].querySelector('.open-target'))
+    expect(oldOpen).not.toHaveBeenCalled()
+    expect(nextOpen).toHaveBeenCalledWith(64)
+    expect(rows[63]).toHaveAttribute('aria-current', 'true')
+    translate.mockClear()
+    rows[64].scrollIntoView = vi.fn()
+    fireEvent.keyDown(content, { key: 'ArrowDown' })
+    expect(rows[63]).not.toHaveAttribute('aria-current')
+    expect(rows[64]).toHaveAttribute('aria-current', 'true')
+    expect(rows[64].scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+    expect(renderedLines()).toBeGreaterThan(0)
+    expect(renderedLines()).toBeLessThanOrEqual(128)
+  } finally {
+    translate.mockRestore()
+  }
+})
+
+it('keeps hunk and line offsets across grouped and ungrouped rows', () => {
+  const diff = ['@@ -0,0 +1,430 @@', ...Array(430).fill('+first'),
+    '@@ -10,0 +440,72 @@', ...Array(64).fill('+second'), '+' + 'x'.repeat(161), ...Array(7).fill('+tail')].join('\n')
+  const firstToggle = vi.fn()
+  const latestToggle = vi.fn()
+  const view = (onToggle, lines) => createElement(DiffContent, { diff, lineActions: {
+    hunks: [{ range: 'one' }, { range: 'two' }], direction: 'stage', enabled: true, onToggle,
+    selection: { hunkIndex: 1, lines: new Set(lines) },
+  } })
+  const { container, rerender } = render(view(firstToggle, []))
+  const buttons = container.querySelectorAll('.diff-marker-toggle')
+  expect(buttons).toHaveLength(72)
+  expect(buttons[64].closest('.diff-block')).toBeNull()
+  fireEvent.click(buttons[64])
+  expect(firstToggle).toHaveBeenCalledWith(1, 64)
+  rerender(view(latestToggle, [64]))
+  expect(buttons[64]).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(buttons[65])
+  expect(latestToggle).toHaveBeenCalledWith(1, 65)
 })
 
 it('keeps an update draft with its original repo even when startup fell back to another repo', async () => {
