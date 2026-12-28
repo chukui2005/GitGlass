@@ -1,0 +1,59 @@
+.workspace-dialog.history-restore {
+  width: min(860px, calc(100vw - 56px));
+  overflow: hidden;
+}
+.history-restore[open] { display: flex; flex-direction: column; }
+.restore-summary { padding: 14px 18px 10px; }
+.restore-summary > div, .restore-selection, .restore-block label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.restore-summary code { font: var(--font-secondary) var(--mono); color: var(--blue); }
+.restore-summary bdi { font-weight: 600; overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; }
+.restore-summary p { color: var(--muted); margin: 6px 0 0; }
+.restore-selection {
+  justify-content: space-between;
+  padding: 0 18px 10px;
+  color: var(--muted);
+  font-size: var(--font-secondary);
+}
+.restore-selection span { margin-left: auto; }
+.restore-blocks {
+  padding: 0 18px 14px;
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  user-select: text;
+}
+.restore-blocks:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.restore-block { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); }
+.restore-block + .restore-block { margin-top: 12px; }
+.restore-block label {
+  background: var(--sunken);
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  font: var(--font-secondary) var(--mono);
+}
+.restore-block input { margin: 0; accent-color: var(--blue); }
+.restore-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.restore-side { padding: 9px 12px; }
+.restore-side + .restore-side { border-left: 1px solid var(--line); }
+.restore-block[data-selected="true"] .restore-side:first-child { background: var(--red-wash); }
+.restore-block[data-selected="true"] .restore-side:last-child { background: var(--green-wash); }
+.restore-side span, .restore-side em, .restore-side small {
+  display: block;
+  color: var(--muted);
+  font: var(--font-secondary)/1.5 system-ui, sans-serif;
+}
+.restore-side pre {
+  font: var(--font-diff)/var(--line-diff) var(--mono);
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.restore-feedback { padding: 8px 18px 22px; color: var(--muted); overflow: auto; }
+.restore-feedback[role="alert"] { color: var(--orange-ink); }
+.restore-feedback code { display: block; user-select: text; overflow-wrap: anywhere; }
+.history-restore .workspace-dialog-actions p { margin: 0 auto 0 0; color: var(--orange-ink); }

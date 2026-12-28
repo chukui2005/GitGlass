@@ -63,6 +63,9 @@ import { t } from "./i18n.js";
  * @property {string} [shortHash]
  * @property {string} [baseShort]
  * @property {string} [targetShort]
+ * @property {string} [oldPath]
+ * @property {string} [sourceHash]
+ * @property {string} [restoreHash]
  * @property {{ displayCommand?: string }} [record]
  */
 
@@ -331,7 +334,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
    * page, read it by full id; the placeholder gives immediate feedback while
    * the authoritative summary and detail arrive.
    */
-  async function selectRef(ref, { blame = false } = {}) {
+  async function selectRef(ref, { blame = false, code = false } = {}) {
     if (!ref) return;
     const label = refKindLabel(ref);
     if (!ref.commit) {
@@ -341,7 +344,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     const known = commits.find((entry) => entry.hash === ref.commit);
     if (known) {
       await selectCommit(known, {
-        notice: blame
+        notice: code ? "" : blame
           ? `已从逐行历史定位到当前列表中的提交 ${known.shortHash || ref.commit.slice(0, 7)}。`
           : `已从${label}「${ref.shortName || ref.fullName}」定位到当前列表中的提交 ${known.shortHash || ref.commit.slice(0, 7)}。`,
       });
@@ -355,7 +358,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     setSelected({
       hash: ref.commit,
       shortHash,
-      subject: blame
+      subject: code ? t("正在读取匹配的提交…") : blame
         ? `正在按完整 ID 读取逐行历史归属提交 ${shortHash}…`
         : `正在读取${label}「${ref.shortName || ref.fullName}」指向的提交…`,
       parents: [],
@@ -377,14 +380,14 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
       if (!result?.ok || !result.commit) {
         outsideSelection.current = "";
         setSelected(null);
-        setRefNotice(result?.reason || (blame
+        setRefNotice(result?.reason || (code ? "读取提交详情失败，请刷新后重试。" : blame
           ? "无法按完整 ID 读取逐行历史归属提交，请刷新后重试。"
           : "无法按完整 ID 读取该提交，请刷新引用后重试。"));
         return;
       }
       const commit = result.commit;
       setSelected(commit);
-      setRefNotice(blame
+      setRefNotice(code ? t("已打开搜索结果，提交不在当前列表中。") : blame
         ? `逐行历史归属提交 ${shortHash} 不在当前列表，已按完整 ID 读取并选中。`
         : `引用「${ref.shortName || ref.fullName}」指向的提交不在当前列表，已按完整 ID ${shortHash} 读取并选中。`);
       const cached = detailCache.current.get(commit.hash);
@@ -404,7 +407,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
       if (token === selectionSequence.current) {
         outsideSelection.current = "";
         setSelected(null);
-        setRefNotice(blame
+        setRefNotice(code ? "读取提交详情失败，请刷新后重试。" : blame
           ? "读取逐行历史归属提交失败，请刷新后重试。"
           : "读取引用指向的提交失败，请刷新引用后重试。");
       }
@@ -495,6 +498,9 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
         ...nextResult,
         kind: "file",
         path: fileEntry.path,
+        oldPath: fileEntry.oldPath,
+        sourceHash: commit.hash,
+        restoreHash: fileEntry.status === "D" ? commit.parents?.[0] : commit.hash,
         shortHash: commit.shortHash,
       });
     } finally {
@@ -517,6 +523,8 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
         ...nextResult,
         kind: "file",
         path: filePath,
+        sourceHash: commit.hash,
+        restoreHash: commit.hash,
         shortHash: commit.shortHash,
       });
     } finally {

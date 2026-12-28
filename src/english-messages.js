@@ -1,9 +1,53 @@
+import { imageMessages } from "./image-messages.js";
+import { historyCodeSearchMessages } from "./history-code-search-messages.js";
+import { historyRestoreReasons } from "./history-restore-reasons.js";
+
 // A tiny, dependency-free message catalog. The Chinese source string is also
 // the lookup key: every screen keeps its original wording in the code, and a
 // missing English entry falls back to that wording instead of an empty label.
 // Git output, paths, repository names, commit messages and drafts are data, not
 // keys — they are never translated.
 export const MESSAGES = {
+  ...imageMessages,
+  ...historyCodeSearchMessages,
+  ...historyRestoreReasons,
+  "核对图片版本": "Resolve image versions",
+  "结果不完整": "Partial results",
+  "读取图片内容": "Read image data",
+  "读取历史文件内容": "Read historical file contents",
+  "核对恢复目标": "Check restore target",
+  "恢复文件前锁定当前提交": "Lock HEAD for file restore",
+  "从历史恢复文件": "Restore file from history",
+  "正在读取匹配的提交…": "Loading matching commit…",
+  "已打开搜索结果，提交不在当前列表中。": "Opened a matching commit outside the current list.",
+  "恢复文件": "Restore file",
+  "恢复删除前版本": "Restore before deletion",
+  "已恢复到工作区，暂存区未改变。": "Restored to the working tree. Staged changes were preserved.",
+  "文件已恢复，但工作区刷新失败。请手动刷新。": "File restored. Refresh the working tree manually to see the changes.",
+  "末尾没有换行": "No newline at end of file",
+  "无内容": "Empty",
+  "无法获取恢复预览，请重试。": "Could not load the restore preview. Try again.",
+  "未能确认写入结果，请先核对工作区文件。": "Could not confirm the write. Check the file in the working tree first.",
+  "仅恢复到工作区，不自动暂存。": "Restore to the working tree without staging.",
+  "将在原路径创建文件，暂存区保持不变。": "Create the file at its original path. Staged changes will be preserved.",
+  "文件有已暂存改动。恢复只替换工作区内容，已暂存版本保持不变。": "This file has staged changes. Only the working copy will change. The staged version will stay intact.",
+  "仅替换工作区中选中的部分，不自动暂存。": "Replace only the selected changes in the working tree without staging.",
+  "清空选择": "Clear selection",
+  "选择全部": "Select all",
+  "已选 {count} / {total} 块": "{count} of {total} changes selected",
+  "恢复预览": "Restore preview",
+  "恢复第 {number} 块": "Restore change {number}",
+  "当前工作区": "Working tree",
+  "历史版本": "Historical version",
+  "正在读取恢复预览…": "Loading restore preview…",
+  "确认创建该文件？": "Create this file?",
+  "确认替换工作区中的整份文件？": "Replace the entire working file?",
+  "确认替换工作区中的 {count} 个改动块？": "Replace the selected changes in the working file ({count})?",
+  "返回预览": "Back to preview",
+  "正在恢复文件…": "Restoring file…",
+  "确认恢复": "Confirm restore",
+  "恢复整份文件": "Restore entire file",
+  "恢复所选块": "Restore selection",
   // Missing branch
   "重新选择分支": "Choose a new branch",
   "原分支已不可用，请重新选择分支。": "A branch is no longer available. Choose a new branch to compare.",

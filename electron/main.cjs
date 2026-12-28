@@ -23,6 +23,9 @@ const { StashService } = require('./stash-service.cjs')
 const { MergeService } = require('./merge-service.cjs')
 const { ConflictService } = require('./conflict-service.cjs')
 const { BranchComparison } = require('./branch-comparison.cjs')
+const { searchHistoryCode } = require('./history-code-search.cjs')
+const { compareImages } = require('./image-comparison.cjs')
+const { HistoryRestore } = require('./history-restore.cjs')
 // 遴选单个提交（cherry-pick）：只接受完整提交 ID 与已预览的 operationId，
 // 固定 argv 与执行前复核都在服务里。
 const { CherryPickService } = require('./cherry-pick-service.cjs')
@@ -56,6 +59,7 @@ const WATCH_SILENCE_MS = 1500
 // events still are, so reads silence only `index` instead of everything.
 const WATCH_INDEX_SILENCE_MS = 1000
 const REPOSITORY_WRITE_CHANNELS = new Set([
+  'history:restore:execute',
   'worktree:execute',
   'git:operate',
   'hunk:apply',
@@ -167,6 +171,7 @@ function startWatching(repositoryPath) {
 }
 
 const EXCLUSIVE_CHANNELS = new Set([
+  'history:restore:preview',
   'worktree:open', 'worktree:choose-parent',
   ...REPOSITORY_WRITE_CHANNELS, 'repo:choose', 'repo:open', 'workspace:close', 'workspace:restore', 'editor:open',
 ])
@@ -296,6 +301,7 @@ function createServices(root) {
     repository, commandService, merge,
     conflict: new ConflictService(repository),
     comparison: new BranchComparison(repository),
+    historyRestore: new HistoryRestore(repository),
     worktrees: new WorktreeService(repository, candidate =>
       [...workspace.tabs.keys()].some(tab => keyOf(tab) === keyOf(candidate))),
     editorService: createEditor(repository),
@@ -424,6 +430,11 @@ handleRepository('repo:ledger', ({ commandService }) => commandService.history()
 handleRepository('repo:branches', ({ repository }) => repository.branches())
 handleRepository('repo:commits', ({ repository }) => repository.commits())
 handleRepository('history:query', ({ repository }, filters) => repository.queryHistory(filters))
+handleRepository('history:code-search', ({ repository }, request) => searchHistoryCode(repository, request))
+handleRepository('history:images', ({ repository }, request) => compareImages(repository, request))
+handleRepository('history:restore:preview', ({ historyRestore }, sha, filePath) => historyRestore.preview(sha, filePath))
+handleRepository('history:restore:cancel', ({ historyRestore }, id) => historyRestore.cancel(id))
+handleRepository('history:restore:execute', ({ historyRestore }, id, selection) => historyRestore.execute(id, selection))
 handleRepository('history:refs', ({ repository }) => repository.refs())
 handleRepository('history:commit', ({ repository }, sha) => repository.commitBySha(sha))
 handleRepository('history:detail', ({ repository }, sha) => repository.commitDetail(sha))

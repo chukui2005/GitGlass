@@ -279,8 +279,16 @@ class GitCommandService {
    */
   async runCapturingOutput(request) { return this.execute(request) }
 
+  // Bounded local blob reads must preserve non-UTF-8 bytes. Keep both streams
+  // out of the ledger, including on errors. Never return a partial file.
+  async runCapturingBytes(request) {
+    let stdout = Buffer.alloc(0)
+    const { record } = await this.execute({ ...request, retainOutput: false, filterStdout: null }, bytes => { stdout = bytes })
+    return { record, stdout }
+  }
+
   /** @returns {Promise<{ record: object, stdout: string }>} */
-  async execute({ argv, intent, source, cwd, operationId = null, redactOutput = null, maxOutputBytes = null, timeoutMs = null, input = null, target = '', hunk = '', env = null, retainOutput = true, limitLedgerOutput = false, discoverRoot = false, filterStdout = null }) {
+  async execute({ argv, intent, source, cwd, operationId = null, redactOutput = null, maxOutputBytes = null, timeoutMs = null, input = null, target = '', hunk = '', env = null, retainOutput = true, limitLedgerOutput = false, discoverRoot = false, filterStdout = null }, captureBytes = null) {
     if (!discoverRoot && this.worktree && cwd === this.worktree.root && !this.worktree.isCurrent()) {
       const reason = '仓库目录已移动或被替换，请重新打开仓库。'
       return { record: this.recordRejection({ argv, cwd, intent, source, stderr: reason, userMessage: reason }), stdout: '' }
@@ -309,7 +317,8 @@ class GitCommandService {
     let outputBytes = 0
     const finish = (exitCode, error = '') => {
       clearTimers()
-      const rawStdout = Buffer.concat(stdoutChunks).toString('utf8')
+      const bytes = Buffer.concat(stdoutChunks)
+      const rawStdout = captureBytes ? '' : bytes.toString('utf8')
       let rawStderr = Buffer.concat(stderrChunks).toString('utf8')
       if (error) rawStderr += error
       if (timedOut) {
@@ -334,6 +343,7 @@ class GitCommandService {
       }
       record.exitCode = Number.isInteger(exitCode) ? exitCode : -1
       record.ok = record.exitCode === 0 && !timedOut
+      if (captureBytes && record.ok && !record.outputTruncated) captureBytes(bytes)
       record.endedAt = this.now()
       return { record: this.ledger.append(this.owner, record), stdout: rawStdout }
     }
@@ -372,13 +382,22 @@ class GitCommandService {
         outputBytes += accepted.length
         if (buffer.length > remaining) record.outputTruncated = true
       }
-      // A streaming history search emits only matching summary rows. Apply the
-      // normal byte limit and credential redaction to those rows, never the bodies.
+      // A bounded, metadata-only background read may finish its search before
+      // Git has generated every patch. Still wait for close and audit the real
+      // exit code. Other filters retain their normal output and timeout rules.
+      let stopped = false
+      const stopReading = () => {
+        if (stopped || settled || source !== 'background' || retainOutput !== false) return
+        stopped = true
+        record.outputTruncated = true
+        try { child.kill('SIGTERM') } catch { /* Still bounded by the normal timeout. */ }
+      }
       child.stdout?.on('data', (data) => {
-        if (settled) return
+        if (settled || stopped) return
         try {
-          const output = filterStdout ? filterStdout(data) : data
+          const output = filterStdout ? filterStdout(data, stopReading) : data
           if (output.length) collect('stdout', output)
+          if (captureBytes && record.outputTruncated) stopReading()
         } catch (error) {
           child.kill()
           settle(-1, error.message)

@@ -17,6 +17,14 @@ const stopped = ledgerRecordFixture({
 })
 const button = name => screen.getByRole('button', { name })
 
+it('reports a restored file as a local write without sharing its path', () => {
+  const record = { ...local, intent: 'Restore file from history', displayNote: '已从历史恢复到工作区，未更改暂存区' }
+  render(createElement(LedgerEntry, { record }))
+  expect(screen.getByText('本地文件操作')).toBeVisible()
+  expect(redactedLedgerSummary(record)).toContain('写入工作区文件')
+  expect(redactedLedgerSummary(record)).not.toMatch(/private|git/i)
+})
+
 it('distinguishes a local write and rejection and keeps paths, body text and operation IDs out of shared summaries', async () => {
   const user = userEvent.setup()
   const { rerender } = render(createElement(LedgerEntry, { record: local }))
