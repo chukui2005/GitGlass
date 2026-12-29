@@ -137,10 +137,15 @@ it('keeps the create draft separate from an existing branch and sends only the r
     kind: 'create', base: 'HEAD', branch: 'team/topic', parent: 'C:/outside', name: 'topic',
   })
   expect(gitglass.executeWorktree).not.toHaveBeenCalled()
+  gitglass.getState.mockClear()
+  await act(async () => gitglass.onRepositoryChanged.mock.lastCall[0]({ reason: 'refs' }))
   await user.click(button('确认新建工作树'))
   expect(await screen.findByText('已创建工作树和本地分支。')).toBeVisible()
   expect(gitglass.executeWorktree).toHaveBeenCalledWith({ operationId: 'first' })
   expect(gitglass.executeWorktree).toHaveBeenCalledTimes(1)
+  await user.keyboard('{Escape}')
+  // The successful write already reread this change; closing must not reread it.
+  expect(gitglass.getState).toHaveBeenCalledTimes(1)
 })
 
 it('requires the exact branch, blocks shortcuts and consumes a failed removal once before reload', async () => {
@@ -208,4 +213,101 @@ it('reports a command with unknown outcome in English and offers no blind retry'
   expect(screen.queryByText('Confirm lock')).toBeNull()
   expect(button('Reload worktrees')).toBeEnabled()
   expect(gitglass.executeWorktree).toHaveBeenCalledTimes(1)
+})
+
+it('reflects a burst of HEAD/refs changes once after closing, never while reviewing worktrees', async () => {
+  const user = userEvent.setup()
+  const { gitglass } = mount()
+  await launch(user)
+  const emit = gitglass.onRepositoryChanged.mock.lastCall[0]
+  gitglass.getState.mockClear()
+  gitglass.getBranches.mockClear()
+  gitglass.getState.mockResolvedValue({ ok: true, path: A, branch: 'external-update', files: [] })
+  await act(async () => {
+    for (const reason of ['refs', 'head', 'index', 'refs']) emit({ reason })
+  })
+  expect(gitglass.getState).not.toHaveBeenCalled()
+  expect(gitglass.getBranches).not.toHaveBeenCalled()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(gitglass.getState).toHaveBeenCalledTimes(1))
+  await screen.findAllByText('external-update')
+  expect(gitglass.getBranches).toHaveBeenCalledTimes(1)
+  await act(async () => emit({ reason: 'index' }))
+  expect(gitglass.getState).toHaveBeenCalledTimes(1)
+})
+
+it.each(['none', 'index'])('keeps a read-only dismissal ledger-only without HEAD/refs (%s)', async reason => {
+  const user = userEvent.setup()
+  const { gitglass } = mount()
+  await launch(user)
+  gitglass.getState.mockClear()
+  gitglass.getLedger.mockClear()
+  if (reason !== 'none') await act(async () => gitglass.onRepositoryChanged.mock.lastCall[0]({ reason }))
+  await user.keyboard('{Escape}')
+  expect(gitglass.getLedger).toHaveBeenCalled()
+  expect(gitglass.getState).not.toHaveBeenCalled()
+})
+
+it('discards pending changes if opening a different worktree replaces the current workbench', async () => {
+  const user = userEvent.setup()
+  const { gitglass } = mount({ openWorktree: path => gitglass.openRepository(path) })
+  await launch(user)
+  const oldListener = gitglass.onRepositoryChanged.mock.lastCall[0]
+  await act(async () => oldListener({ reason: 'refs' }))
+  gitglass.getState.mockClear()
+  await user.click(button('打开工作树 fix'))
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'repair' })).toHaveAttribute('aria-selected', 'true'))
+  await launch(user)
+  await user.keyboard('{Escape}')
+  expect(gitglass.getState).not.toHaveBeenCalled()
+})
+
+it('finishes an already-running refresh before replaying a change held across the dialog', async () => {
+  const user = userEvent.setup()
+  const { gitglass } = mount()
+  await screen.findByRole('button', { name: '选择文件 common.js' })
+  const emit = gitglass.onRepositoryChanged.mock.lastCall[0]
+  let release
+  gitglass.getState.mockClear().mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+  await act(async () => emit({ reason: 'refs' }))
+  expect(gitglass.getState).toHaveBeenCalledTimes(1)
+  await launch(user)
+  await act(async () => emit({ reason: 'head' }))
+  await user.keyboard('{Escape}')
+  expect(gitglass.getState).toHaveBeenCalledTimes(1)
+  await act(async () => release({ ok: true, path: A, branch: 'intermediate', files: [] }))
+  expect(gitglass.getState).toHaveBeenCalledTimes(2)
+})
+
+it('replays a newer refs event arriving during the post-write state read', async () => {
+  const user = userEvent.setup()
+  const { gitglass } = mount()
+  await launch(user)
+  await user.click(button('锁定工作树 fix'))
+  await user.click(button('预览命令'))
+  const emit = gitglass.onRepositoryChanged.mock.lastCall[0]
+  await act(async () => emit({ reason: 'refs' }))
+  let finish
+  gitglass.getState.mockClear().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await user.click(button('确认锁定'))
+  await waitFor(() => expect(gitglass.getState).toHaveBeenCalledTimes(1))
+  // Same reason, different change: the earlier read cannot consume this event.
+  await act(async () => emit({ reason: 'refs' }))
+  await act(async () => finish({ ok: true, path: A, branch: 'intermediate', files: [] }))
+  await screen.findByText('已锁定工作树。')
+  expect(gitglass.getState).toHaveBeenCalledTimes(1)
+  await user.keyboard('{Escape}')
+  expect(gitglass.getState).toHaveBeenCalledTimes(2)
+})
+
+it('still refreshes the ledger on close when the trailing state read fails', async () => {
+  const user = userEvent.setup()
+  const { gitglass } = mount()
+  await launch(user)
+  gitglass.getState.mockClear().mockRejectedValueOnce(new Error('offline'))
+  gitglass.getLedger.mockClear()
+  await act(async () => gitglass.onRepositoryChanged.mock.lastCall[0]({ reason: 'refs' }))
+  await user.keyboard('{Escape}')
+  expect(gitglass.getState).toHaveBeenCalledTimes(1)
+  expect(gitglass.getLedger).toHaveBeenCalled()
 })

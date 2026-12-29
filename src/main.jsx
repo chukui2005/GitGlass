@@ -50,7 +50,7 @@ import { cherryPickReasonText } from "./cherry-pick-reason.js";
 import { revertReasonText } from "./revert-reason.js";
 import { moveRebaseEntry, rebaseReasonText, toggleRebaseFixup } from "./rebase-plan-model.js";
 import { canStartRepositoryContextOperation, resolveRepositoryRefresh } from "./repository-refresh.js";
-import { shouldRefreshOnChange } from "./auto-refresh.js";
+import { QUIET_WINDOW_BYPASS_REASONS, shouldRefreshOnChange } from "./auto-refresh.js";
 import { isBlockingContextOpen, resolveShortcut, shortcutLabel } from "./shortcut-policy.js";
 import { commandAvailability } from "./command-palette-model.js";
 import "./styles.css";
@@ -290,6 +290,8 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     loading: false,
     hasRepository: false,
     refreshing: false,
+    worktreesOpen: false,
+    pendingWorktreeChange: null,
     lastRefreshAt: Date.now(),
   });
   // Last merge/rebase/cherry-pick/revert state we already told the user about,
@@ -587,13 +589,40 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     !commitPaused && staged.length > 0 && message.trim()
       ? displayGitCommand(["commit", "-m", message.trim()])
       : "";
-  // 首屏恢复与自动刷新订阅都只建立一次，两者都要"最新一份" refreshAll：
-  // 每次渲染先把最新的闭包与仓库 / loading 状态放进 ref，effect 里只读 ref。
-  // 这个 effect 必须排在首屏恢复之前，挂载时才能保证 ref 已经就位。
-  useEffect(() => {
+  // This guard belongs to one mounted workbench (one repository generation).
+  // Keep only the newest HEAD/refs signal while reviewing worktrees. Index and
+  // focus events must not arm a trailing read: git status itself can touch index.
+  const triggerAutomaticRefresh = useCallback(async (reason = "") => {
+    const guard = automaticRefresh.current;
+    if (disposed.current) return;
+    if (guard.worktreesOpen && QUIET_WINDOW_BYPASS_REASONS.has(reason)) {
+      guard.pendingWorktreeChange = { reason };
+    }
+    do {
+      if (disposed.current || !shouldRefreshOnChange({
+        ...guard, reason: guard.pendingWorktreeChange?.reason || reason,
+      })) return;
+      guard.pendingWorktreeChange = null;
+      guard.refreshing = true;
+      try {
+        await refreshAllRef.current?.();
+      } catch {
+        // A future watcher event or window focus will retry silently.
+      } finally {
+        guard.refreshing = false;
+        guard.lastRefreshAt = Date.now();
+      }
+      // A dialog may have opened and closed during the in-flight read.
+    } while (guard.pendingWorktreeChange);
+  }, []);
+  useLayoutEffect(() => {
     refreshAllRef.current = refreshAll;
-    automaticRefresh.current.loading = loading || Boolean(worktrees || conflictFile || review || recovery.task);
-    automaticRefresh.current.hasRepository = Boolean(repo);
+    const guard = automaticRefresh.current;
+    guard.worktreesOpen = Boolean(worktrees);
+    guard.loading = loading || Boolean(worktrees || conflictFile || review || recovery.task);
+    guard.hasRepository = Boolean(repo);
+    if (!repo) guard.pendingWorktreeChange = null;
+    else if (guard.pendingWorktreeChange && !guard.loading) triggerAutomaticRefresh();
   });
   // A restart after an update may fall back to another root. Keep the draft
   // under the path recorded by the updater, including when that tab is offline.
@@ -652,32 +681,9 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     }).catch(() => { /* Opening a repository still works without the recent list. */ });
   }, [gitglass]);
   // 窗口重新获得焦点、或主进程在 .git 上看到变化（终端里 commit / 切换分支）
-  // 时静默刷新一次：不弹通知、不打开账本。loading、静默刷新进行中一律丢弃；
-  // 刷新结束后 1 秒内的事件也丢弃，但与 index 无关的 HEAD / refs 变化可以穿过
-  // 静默窗（见 src/auto-refresh.js），这样"终端里连续 add + commit"不会漏掉。
+  // 时静默刷新。工作树管理器里的 HEAD / refs 变化在关闭后补读一次；
+  // 其他忙碌状态不发起新读取，index 和窗口聚焦仍遵守静默窗。
   useEffect(() => {
-    const triggerAutomaticRefresh = async (reason = "") => {
-      const guard = automaticRefresh.current;
-      if (
-        !shouldRefreshOnChange({
-          loading: guard.loading,
-          refreshing: guard.refreshing,
-          hasRepository: guard.hasRepository,
-          lastRefreshAt: guard.lastRefreshAt,
-          reason,
-        })
-      )
-        return;
-      guard.refreshing = true;
-      try {
-        await refreshAllRef.current?.();
-      } catch {
-        // 静默刷新失败不打扰用户：下一次事件或窗口聚焦会再试一次。
-      } finally {
-        guard.refreshing = false;
-        guard.lastRefreshAt = Date.now();
-      }
-    };
     const onRepositoryChanged = (payload) => {
       triggerAutomaticRefresh(payload?.reason || "");
     };
@@ -691,7 +697,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       if (typeof unsubscribe === "function") unsubscribe();
       window.removeEventListener("focus", onWindowFocus);
     };
-  }, [gitglass]);
+  }, [gitglass, triggerAutomaticRefresh]);
   // watcher 状态：挂载时读一次 + 订阅推送。不可用时只提示一次（同一段失败不
   // 重复打扰），恢复可用后重新武装；没有打开仓库时不提示（没有东西可刷新）。
   useEffect(() => {
@@ -1272,7 +1278,11 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     }
     if (execution) setFocusedOperationId(execution.operationId);
     if (execution && !execution.rejected) {
+      const guard = automaticRefresh.current;
+      const pending = guard.pendingWorktreeChange;
       const refreshed = await refreshAll(selected);
+      // This read already covered older events, not ones received during it.
+      if (refreshed?.ok && guard.pendingWorktreeChange === pending) guard.pendingWorktreeChange = null;
       return Boolean(refreshed?.ok);
     }
     await refreshLedger();
