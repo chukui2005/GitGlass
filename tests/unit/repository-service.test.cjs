@@ -1,9 +1,9 @@
 const { RepositoryService, redactRemoteUrl } = require('../../electron/repository-service.cjs')
 const { diffSnapshot, describeHunks } = require('../../electron/patch-hunks.cjs')
 
-function commandsFor(records) {
+function commandsFor(records, overrides = {}) {
   return {
-    run: async (request) => ({ ...request, id: 'record', operationId: request.operationId || 'operation', argv: ['git', ...request.argv], displayCommand: `git ${request.argv.join(' ')}`, stdout: records.shift() ?? '', stderr: '', exitCode: 0, ok: true }),
+    run: async (request) => ({ ...request, id: 'record', operationId: request.operationId || 'operation', argv: ['git', ...request.argv], displayCommand: `git ${request.argv.join(' ')}`, stdout: records.shift() ?? '', stderr: '', exitCode: 0, ok: true, ...overrides }),
     plan: (request) => ({ phase: 'planned', ...request, operationId: request.operationId || 'planned-operation', argv: [...request.argv], displayCommand: `git ${request.argv.join(' ')}` }),
     async runCapturingOutput(request) {
       const record = await this.run(request)
@@ -12,6 +12,14 @@ function commandsFor(records) {
   }
 }
 describe('History search limits', () => {
+  it('keeps complete lines and drops an incomplete commit or branch name', async () => {
+    const complete = ['a'.repeat(40), 'aaaaaaa', '', 'kept', 'tester', '', '', ''].join('\x1f')
+    const commands = commandsFor([complete + '\npartial', 'main\0*\0abcdef0\0\ntopic'], { outputTruncated: true })
+    const repo = new RepositoryService(commands, () => 'D:/repo')
+    expect(await repo.commits()).toMatchObject({ truncated: true, commits: [{ subject: 'kept' }] })
+    expect((await repo.branches()).branches).toMatchObject([{ name: 'main' }])
+  })
+
   it.each([false, true])('preserves complete matches before an oversized summary (split=%s)', async split => {
     const match = ['a'.repeat(40), 'aaaaaaa', '', 'fix one', 'tester', '', '', ''].join('\x1f') + '\0message\0'
     const oversized = 'x'.repeat(1024 * 1024 + 1) + '\0fix\0'

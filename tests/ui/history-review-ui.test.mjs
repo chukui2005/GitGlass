@@ -397,9 +397,10 @@ describe('history review UI (rendered)', () => {
 
   it.each([
     [{ truncated: true }, '历史读取已截断，未能读完第一条提交。'],
-    [{ ok: false, reason: '此仓库还没有提交记录。' }, '此仓库还没有提交记录。'],
+    [{ ok: false, truncated: true, reason: '本地分支清单已截断，无法确认所选分支。请刷新后重试。' }],
+    [{ ok: false, reason: '此仓库还没有提交记录。' }],
     [{ ok: true }, '当前筛选条件下没有匹配的提交。'],
-  ])('preserves the reason when a filter returns no complete rows (%j)', async (result, message) => {
+  ])('preserves the reason when a filter returns no complete rows (%j)', async (result, message = result.reason) => {
     const { stub, user } = await renderHistory({ queryHistory: async () => ({ commits: [], ...result }) })
     await applyKeyword(user, 'fix')
     expect(await screen.findByText(message)).toBeVisible()
