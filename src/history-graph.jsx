@@ -91,6 +91,7 @@ export function HistoryGraphNotice({ graph, available = true, fileFiltered = fal
     return (
       <div className="history-graph-notice list-only" role="note">
         <span>{t("文件筛选仅显示列表")}</span>
+        {graph?.truncated && <span>{t("历史读取已截断")}</span>}
       </div>
     );
   }
