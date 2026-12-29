@@ -7,18 +7,18 @@ const path = require('node:path')
 // 重启后仍能识别，以及中止后原 HEAD 与文件恢复。
 const { buildApplication, runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
-let summary
-function readSummary() {
-  if (summary) return summary
-  buildApplication()
-  summary = JSON.parse(runProbe('rebase-window.cjs', '[REBASE-WINDOW] '))
-  return summary
+beforeAll(() => buildApplication(), 120_000)
+
+function readSummary(scenarios) {
+  return JSON.parse(runProbe('rebase-window.cjs', '[REBASE-WINDOW] ', {
+    env: { GITGLASS_REBASE_SCENARIOS: scenarios },
+  }))
 }
 
 describe('interactive rebase acceptance (real Electron)', () => {
-  // 探针要构建一次 dist、跑两个真实场景（含一次窗口重启），比默认 20 秒长。
+  // 每个用例只运行相关场景，冲突与恢复仍在同一次探针里验证。
   it('rewrites, conflicts, survives a restart and aborts back to the original HEAD', () => {
-    const data = readSummary()
+    const data = readSummary('AB')
     const { fixture, initialPlan, fixupPlan, notice, planGone, after, originalHeadRecoverable, executed } = data.scenarioA
 
     // ---- A. 计划：界面显示的就是主进程按真实范围算出的东西。
@@ -91,7 +91,7 @@ describe('interactive rebase acceptance (real Electron)', () => {
   }, 240_000)
 
   it('blocks an ignored local file and pins the rewrite to the previewed branch', () => {
-    const data = readSummary()
+    const data = readSummary('CD')
 
     // ---- G. 被忽略的本地文件：预览就拒绝，文件与 HEAD 都不动，也没有启动 Git。
     const ignored = data.scenarioC
@@ -116,8 +116,7 @@ describe('interactive rebase acceptance (real Electron)', () => {
   }, 240_000)
 
   it('refuses a rewrite when another commit lands after the write gate', () => {
-    const data = readSummary()
-    const late = data.scenarioE
+    const late = readSummary('E').scenarioE
     // 序列编辑器拒绝：应用报告「放弃这次变基」，绝不报告成功。
     expect(late.notice).toContain('放弃这次变基')
     expect(late.notice).toContain('仓库未改动')
@@ -137,8 +136,7 @@ describe('interactive rebase acceptance (real Electron)', () => {
   }, 240_000)
 
   it('refuses when a pre-rebase hook creates an ignored file', () => {
-    const data = readSummary()
-    const hook = data.scenarioF
+    const hook = readSummary('F').scenarioF
     // 序列编辑器在 Git 接手后拒绝：应用报告「放弃这次变基」，绝不报告成功。
     expect(hook.notice).toContain('放弃这次变基')
     expect(hook.notice).toContain('仓库未改动')
