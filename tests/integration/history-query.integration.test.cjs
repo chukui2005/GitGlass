@@ -114,13 +114,18 @@ describe('V0.5.6 real history query', () => {
     }
   }, 20_000)
 
-  it('does not parse a partial row when the byte budget cuts a scoped query short', async () => {
+  it('drops partial commits and distinguishes a clipped branch list from a missing branch', async () => {
     const { cwd } = await fixture()
     const service = new RepositoryService(new GitCommandService({ defaultMaxOutputBytes: 24 }), () => cwd)
-    const result = await service.queryHistory({ author: 'Ben' })
-    expect(result.ok).toBe(true)
-    expect(result.truncated).toBe(true)
-    expect(result.commits).toEqual([])
+    const [unverified, ...pages] = await Promise.all([
+      service.queryHistory({ branch: 'topic/history' }),
+      service.queryHistory({ author: 'Ben' }),
+      service.queryHistory({}),
+    ])
+    for (const page of pages) expect(page).toMatchObject({ ok: true, truncated: true, commits: [] })
+    expect(unverified).toMatchObject({
+      ok: false, truncated: true, commits: [], reason: '本地分支清单已截断，无法确认所选分支。请刷新后重试。',
+    })
   })
 
   it('filters a unique literal email in Git even when it is older than 200 newer commits', async () => {

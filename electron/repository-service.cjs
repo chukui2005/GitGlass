@@ -48,6 +48,12 @@ const HISTORY_QUERY_LIMIT = 200
 const HISTORY_DEFAULT_LIMIT = 80
 const HISTORY_FIELDS = '%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%D'
 const HISTORY_PRETTY = '--pretty=format:' + HISTORY_FIELDS
+// Both branch listings and history pages terminate every complete row with LF.
+const HISTORY_ROWS = '--pretty=tformat:' + HISTORY_FIELDS
+
+function completeLines({ stdout, outputTruncated }) {
+  return outputTruncated ? stdout.slice(0, stdout.lastIndexOf('\n') + 1) : stdout
+}
 
 // Git combines --grep and --author with AND. Read each scoped commit once
 // instead, preserving topological order and limiting results *after* matching.
@@ -1003,17 +1009,17 @@ class RepositoryService {
     // refs/heads/ prefix so the menu and porcelain inventory agree.
     const format = '%(refname:lstrip=2)%00%(HEAD)%00%(objectname:short)%00%(if)%(worktreepath)%(then)+%(end)'
     return this.run(['branch', '--format=' + format], 'Read local branches')
-      .then(record => ({ record, branches: record.ok ? parseBranches(record.stdout) : [] }))
+      .then(record => ({ record, branches: record.ok ? parseBranches(completeLines(record)) : [] }))
   }
   commits() {
     // Graph layout needs children before their parents even when commit dates
     // are skewed; `--topo-order` guarantees that, unlike plain date ordering.
-    return this.run(['log', '--no-show-signature', `-${HISTORY_DEFAULT_LIMIT}`, '--topo-order', '--date=iso-strict', HISTORY_PRETTY], 'Read recent commits').then((record) => {
+    return this.run(['log', '--no-show-signature', `-${HISTORY_DEFAULT_LIMIT}`, '--topo-order', '--date=iso-strict', HISTORY_ROWS], 'Read recent commits').then((record) => {
       // 空仓库或尚无提交的分支是正常状态，给出中文说明而不是原始 stderr。
       const emptyHistory = !record.ok && /does not have any commits|ambiguous argument|unknown revision|fatal: .*(does not have any commits)/i.test(record.stderr || '')
       return {
         record,
-        commits: record.ok ? parseCommits(record.stdout) : [],
+        commits: record.ok ? parseCommits(completeLines(record)) : [],
         limit: HISTORY_DEFAULT_LIMIT,
         truncated: record.outputTruncated === true,
         reason: record.ok ? '' : emptyHistory ? '此仓库还没有提交记录。' : '无法读取提交历史。请刷新后重试；诊断信息已保留在命令账本。',
@@ -1134,9 +1140,12 @@ class RepositoryService {
       return { ok: defaults.record.ok, commits: defaults.commits, filters, limit: defaults.limit, truncated: defaults.truncated, record: defaults.record, reason: defaults.reason }
     }
     if (filters.branch) {
-      const branchResult = await this.branches()
-      if (!branchResult.record.ok) return { ok: false, commits: [], reason: '无法读取本地分支。请刷新后重试；诊断信息已保留在命令账本。', filters, record: branchResult.record }
-      if (!branchResult.branches.some((branch) => branch.name === filters.branch)) return this.rejectHistoryQuery('所选分支已不存在，请刷新分支列表后重试。', filters)
+      const { record, branches } = await this.branches()
+      if (!record.ok) return { ok: false, commits: [], reason: '无法读取本地分支。请刷新后重试；诊断信息已保留在命令账本。', filters, record }
+      if (!branches.some(branch => branch.name === filters.branch)) {
+        if (record.outputTruncated) return { ok: false, truncated: true, commits: [], reason: '本地分支清单已截断，无法确认所选分支。请刷新后重试。', filters, record }
+        return this.rejectHistoryQuery('所选分支已不存在，请刷新分支列表后重试。', filters)
+      }
     }
     if (filters.filePath) {
       const tracked = await this.run(fileArgs(['ls-files', '--error-unmatch'], [filters.filePath]), 'Verify tracked history query file')
@@ -1146,8 +1155,7 @@ class RepositoryService {
     const argv = ['log', '--no-show-signature', '--topo-order', '--date=iso-strict', '--regexp-ignore-case']
     if (search) argv.push(HISTORY_PRETTY + '%x00%B%x00')
     // Let Git apply its scope first; a single extra match proves there is more.
-    // tformat terminates even the final row, so byte-clipped output can be parsed safely.
-    else argv.push(`-${HISTORY_QUERY_LIMIT + 1}`, '--pretty=tformat:' + HISTORY_FIELDS)
+    else argv.push(`-${HISTORY_QUERY_LIMIT + 1}`, HISTORY_ROWS)
     // Git's --author is regex-based, including email identities. Escape every
     // metacharacter so both names and emails remain literal Git-side filters.
     if (filters.author) argv.push(`--author=${escapeGitRegexLiteral(filters.author)}`)
@@ -1156,8 +1164,7 @@ class RepositoryService {
     const record = await this.commands.run({ argv: scopedArgs, intent: 'Query commit history', source: 'background', cwd: this.cwd,
       ...(search && { filterStdout: search.filter, maxOutputBytes: 1024 * 1024 }) })
     const emptyHistory = !record.ok && /does not have any commits|ambiguous argument|unknown revision|fatal: .*(does not have any commits)/i.test(record.stderr || '')
-    const rows = record.outputTruncated ? record.stdout.slice(0, record.stdout.lastIndexOf('\n') + 1) : record.stdout
-    const commits = record.ok ? parseCommits(rows) : []
+    const commits = record.ok ? parseCommits(completeLines(record)) : []
     const truncated = record.outputTruncated === true || Boolean(search?.truncated) || commits.length > HISTORY_QUERY_LIMIT
     return { ok: record.ok, commits: commits.slice(0, HISTORY_QUERY_LIMIT), filters, limit: HISTORY_QUERY_LIMIT, truncated, record, reason: record.ok ? '' : emptyHistory ? '此仓库还没有提交记录。' : '无法读取提交历史。请检查筛选条件后重试；诊断信息已保留在命令账本。' }
   }
