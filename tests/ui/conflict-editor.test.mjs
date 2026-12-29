@@ -38,7 +38,12 @@ async function mount(overrides = {}, english = false) {
   })
   const trigger = await screen.findByRole('button', { name: english ? /Resolve .*three-pane editor/ : /在三栏编辑器中解决/ })
   await user.click(trigger)
-  await waitFor(() => expect(gitglass.readConflict).toHaveBeenCalledWith({ path }))
+  // The read can start before React has replaced the loading state.
+  await waitFor(() => {
+    const panel = dialog()
+    expect(panel.queryByRole('combobox') ?? panel.queryByRole('alert')).toBeVisible()
+  })
+  expect(gitglass.readConflict).toHaveBeenCalledWith({ path })
   return { user, gitglass, trigger }
 }
 
@@ -99,7 +104,8 @@ it('keeps the rejected result available to copy and requires explicit confirmati
   expect(gitglass.readConflict).toHaveBeenCalledTimes(1)
   await user.click(button('重新读取冲突'))
   await user.click(button('放弃并重新读取'))
-  await waitFor(() => expect(gitglass.readConflict).toHaveBeenCalledTimes(2))
+  await dialog().findByRole('combobox')
+  expect(gitglass.readConflict).toHaveBeenCalledTimes(2)
   expect(preview()).toBeDisabled()
   await user.click(button('保留当前'))
   await user.keyboard('{Escape}')
