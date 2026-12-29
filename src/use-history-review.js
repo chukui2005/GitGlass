@@ -198,8 +198,10 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
     const nextCommits = nextResult?.commits || [];
     const hashes = new Set(nextCommits.map((commit) => commit.hash));
     setCommits(nextCommits);
-    setCommitsReason(nextResult?.reason || "");
-    if (Number.isSafeInteger(nextResult?.limit) && nextResult.limit > 0) setListLimit(nextResult.limit);
+    setCommitsReason(nextResult?.reason || (!nextCommits.length && nextResult?.truncated
+      ? "历史读取已截断，未能读完第一条提交。" : ""));
+    // Only the default read cannot tell if another matching row exists.
+    setListLimit(sameHistoryFilters(nextResult?.filters, emptyHistoryFilters) ? nextResult?.limit : undefined);
     setListTruncated(nextResult?.truncated === true);
     if (!preserveOutsideSelection) outsideSelection.current = "";
     const keepExplicitOutside = preserveOutsideSelection && selected && outsideSelection.current === selected.hash;

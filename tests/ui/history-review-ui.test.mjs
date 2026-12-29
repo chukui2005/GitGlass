@@ -390,21 +390,30 @@ describe('history review UI (rendered)', () => {
     expect(await screen.findByText('打开仓库后可查看提交历史。')).toBeInTheDocument()
   })
 
-  it('reports an applied filter with no matches and offers a reset', async () => {
-    const { stub, user } = await renderHistory({
-      getCommits: vi.fn(async () => ({ commits: [] })),
-      queryHistory: vi.fn(async () => ({ commits: [] })),
-    })
-
-    await user.type(screen.getByRole('textbox', { name: '搜索提交历史' }), 'nothing-matches')
+  it.each([
+    [{ truncated: true }, '历史读取已截断，未能读完第一条提交。'],
+    [{ ok: false, reason: '此仓库还没有提交记录。' }, '此仓库还没有提交记录。'],
+    [{ ok: true }, '当前筛选条件下没有匹配的提交。'],
+  ])('preserves the reason when a filter returns no complete rows (%j)', async (result, message) => {
+    const { stub, user } = await renderHistory({ queryHistory: async () => ({ commits: [], ...result }) })
+    await user.type(screen.getByRole('textbox', { name: '搜索提交历史' }), 'fix')
     await user.click(screen.getByRole('button', { name: '应用筛选' }))
-
-    expect(await screen.findByText('当前筛选条件下没有匹配的提交。')).toBeInTheDocument()
+    expect(await screen.findByText(message)).toBeVisible()
     expect(screen.getByText('可以调整条件后再次应用，或重置筛选查看最近提交。')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '重置筛选' }))
-    await waitFor(() => {
-      expect(stub.getCommits).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull())
+    expect(stub.getCommits).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not infer truncation when the last match fills the filtered page', async () => {
+    const { user } = await renderHistory({
+      queryHistory: async filters => ({ commits: [HEAD_COMMIT], filters, limit: 1, truncated: false }),
     })
+    await user.type(screen.getByRole('textbox', { name: '搜索提交历史' }), 'fix')
+    await user.click(screen.getByRole('button', { name: '应用筛选' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: `查看提交 ${PREVIOUS_COMMIT.subject}` })).toBeNull())
+    expect(screen.getByRole('button', { name: `查看提交 ${HEAD_COMMIT.subject}` })).toBeVisible()
+    expect(screen.queryByText('仅显示部分提交')).toBeNull()
   })
 
   it('explains a binary diff instead of printing unreadable content', async () => {

@@ -300,6 +300,23 @@ it('replays a newer refs event arriving during the post-write state read', async
   expect(gitglass.getState).toHaveBeenCalledTimes(2)
 })
 
+it.each(['getBranches', 'getRemoteBranches'])('keeps the queued read if %s fails after locking', async method => {
+  const user = userEvent.setup()
+  const { gitglass } = mount()
+  const read = gitglass[method]
+  await launch(user)
+  await user.click(button('锁定工作树 fix'))
+  await user.click(button('预览命令'))
+  await act(async () => gitglass.onRepositoryChanged.mock.lastCall[0]({ reason: 'refs' }))
+  read.mockClear().mockResolvedValueOnce({ branches: [], record: { ok: false } })
+  await user.click(button('确认锁定'))
+  expect(await dialog().findByRole('alert')).toHaveTextContent('工作树操作已完成，但工作台刷新失败')
+  expect(read).toHaveBeenCalledTimes(1)
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+  expect(gitglass.executeWorktree).toHaveBeenCalledTimes(1)
+})
+
 it('still refreshes the ledger on close when the trailing state read fails', async () => {
   const user = userEvent.setup()
   const { gitglass } = mount()

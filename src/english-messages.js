@@ -957,6 +957,7 @@ export const MESSAGES = {
   "正在读取提交历史…": "Reading commit history…",
   "此文件没有可读取的历史提交。": "This file has no readable history.",
   "当前筛选条件下没有匹配的提交。": "No commits match the current filters.",
+  "历史读取已截断，未能读完第一条提交。": "History was truncated before the first complete commit could be read.",
   "可以调整条件后再次应用，或重置筛选查看最近提交。": "Adjust the filters and apply them again, or reset them to see recent commits.",
   "重置筛选": "Reset filters",
   "查询提交历史": "Query commit history",
