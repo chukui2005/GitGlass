@@ -650,13 +650,14 @@ async function runScenarioF(repo) {
 
 app.whenReady().then(async () => {
   try {
-    const scenarioA = await runScenarioA(path.join(temporaryRoot, 'work-a'))
-    const scenarioB = await runScenarioB(path.join(temporaryRoot, 'work-b'))
-    const scenarioC = await runScenarioC(path.join(temporaryRoot, 'work-c'))
-    const scenarioD = await runScenarioD(path.join(temporaryRoot, 'work-d'))
-    const scenarioE = await runScenarioE(path.join(temporaryRoot, 'work-e'))
-    const scenarioF = await runScenarioF(path.join(temporaryRoot, 'work-f'))
-    console.log('[REBASE-WINDOW] ' + JSON.stringify({ scenarioA, scenarioB, scenarioC, scenarioD, scenarioE, scenarioF, screenshots: screenshotRoot }))
+    // Each test runs just its own scenarios under the probe's existing deadline.
+    // Running this probe standalone still captures the whole workflow.
+    const scenarios = { A: runScenarioA, B: runScenarioB, C: runScenarioC, D: runScenarioD, E: runScenarioE, F: runScenarioF }
+    const result = { screenshots: screenshotRoot }
+    for (const id of process.env.GITGLASS_REBASE_SCENARIOS || Object.keys(scenarios)) {
+      result['scenario' + id] = await scenarios[id](path.join(temporaryRoot, 'work-' + id.toLowerCase()))
+    }
+    console.log('[REBASE-WINDOW] ' + JSON.stringify(result))
     finish(0)
   } catch (error) {
     fail(error)
