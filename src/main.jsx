@@ -859,7 +859,10 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     if (stagedOverviewOpen) {
       await refreshStagedOverview({ silent: true, repoPath: next.path || repo });
     }
-    return resolved;
+    const branchesComplete = [branchResult, remoteBranchResult].every(
+      result => result?.record?.ok !== false && !result?.record?.outputTruncated,
+    );
+    return { ...resolved, branchesComplete };
   }
   // 所有刷新（启动、手动、切换仓库、操作成功后、自动刷新）都经这里：结束时
   // 记录时间戳，作为自动刷新 1 秒静默窗的起点。
@@ -1282,8 +1285,9 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       const pending = guard.pendingWorktreeChange;
       const refreshed = await refreshAll(selected);
       // This read already covered older events, not ones received during it.
-      if (refreshed?.ok && guard.pendingWorktreeChange === pending) guard.pendingWorktreeChange = null;
-      return Boolean(refreshed?.ok);
+      const complete = refreshed?.ok && refreshed.branchesComplete;
+      if (complete && guard.pendingWorktreeChange === pending) guard.pendingWorktreeChange = null;
+      return Boolean(complete);
     }
     await refreshLedger();
     return true;
@@ -2320,7 +2324,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                     ) : !commits.length && historyApplied ? (
                       <div className="history-empty">
                         <MagnifyingGlass size={22} aria-hidden="true" />
-                        <p>{t("当前筛选条件下没有匹配的提交。")}</p>
+                        <p role="status">{t(commitsReason || "当前筛选条件下没有匹配的提交。")}</p>
                         <span>{t("可以调整条件后再次应用，或重置筛选查看最近提交。")}</span>
                         <button type="button" className="secondary-action" onClick={() => applyHistoryFilters(undefined, true)} disabled={loading}>
                           {t("重置筛选")}
