@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { AUTO_REFRESH_QUIET_MS, shouldRefreshOnChange } from '../../src/auto-refresh.js'
 
 describe('automatic refresh policy', () => {
+  it('can replay an earlier change while the same workbench has no valid status', () => {
+    const guard = { hasRepository: false, pendingWorktreeChange: { reason: 'head' } }
+    expect(shouldRefreshOnChange({ ...guard, refreshing: true })).toBe(false)
+    expect(shouldRefreshOnChange({ ...guard, loading: true })).toBe(false)
+    expect(shouldRefreshOnChange(guard)).toBe(true)
+    expect(shouldRefreshOnChange({ ...guard, pendingWorktreeChange: { reason: 'index' } })).toBe(false)
+  })
+
   it('refreshes when the repository changed outside the app and nothing is busy', () => {
     expect(shouldRefreshOnChange({ hasRepository: true, lastRefreshAt: 0, now: 10_000 })).toBe(true)
     expect(shouldRefreshOnChange({ loading: false, refreshing: false, lastRefreshAt: 0, now: 10_000 })).toBe(true)

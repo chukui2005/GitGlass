@@ -82,6 +82,11 @@ async function renderHistory(overrides = {}) {
   return { ...view, stub, user }
 }
 
+async function applyKeyword(user, keyword) {
+  await user.type(screen.getByRole('textbox', { name: '搜索提交历史' }), keyword)
+  await user.click(screen.getByRole('button', { name: '应用筛选' }))
+}
+
 // 把两条提交都放进双提交比较（base 是较早的 PREVIOUS_COMMIT）。
 async function pinBothCommits(user) {
   await user.click(screen.getByRole('button', { name: `将提交 ${HEAD_COMMIT.shortHash} 加入双提交比较` }))
@@ -396,8 +401,7 @@ describe('history review UI (rendered)', () => {
     [{ ok: true }, '当前筛选条件下没有匹配的提交。'],
   ])('preserves the reason when a filter returns no complete rows (%j)', async (result, message) => {
     const { stub, user } = await renderHistory({ queryHistory: async () => ({ commits: [], ...result }) })
-    await user.type(screen.getByRole('textbox', { name: '搜索提交历史' }), 'fix')
-    await user.click(screen.getByRole('button', { name: '应用筛选' }))
+    await applyKeyword(user, 'fix')
     expect(await screen.findByText(message)).toBeVisible()
     expect(screen.getByText('可以调整条件后再次应用，或重置筛选查看最近提交。')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '重置筛选' }))
@@ -409,8 +413,7 @@ describe('history review UI (rendered)', () => {
     const { user } = await renderHistory({
       queryHistory: async filters => ({ commits: [HEAD_COMMIT], filters, limit: 1, truncated: false }),
     })
-    await user.type(screen.getByRole('textbox', { name: '搜索提交历史' }), 'fix')
-    await user.click(screen.getByRole('button', { name: '应用筛选' }))
+    await applyKeyword(user, 'fix')
     await waitFor(() => expect(screen.queryByRole('button', { name: `查看提交 ${PREVIOUS_COMMIT.subject}` })).toBeNull())
     expect(screen.getByRole('button', { name: `查看提交 ${HEAD_COMMIT.subject}` })).toBeVisible()
     expect(screen.queryByText('仅显示部分提交')).toBeNull()

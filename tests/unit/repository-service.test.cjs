@@ -11,7 +11,31 @@ function commandsFor(records) {
     },
   }
 }
+describe('History search limits', () => {
+  it.each([false, true])('preserves complete matches before an oversized summary (split=%s)', async split => {
+    const match = ['a'.repeat(40), 'aaaaaaa', '', 'fix one', 'tester', '', '', ''].join('\x1f') + '\0message\0'
+    const oversized = 'x'.repeat(1024 * 1024 + 1) + '\0fix\0'
+    const commands = {
+      run: async ({ filterStdout }) => {
+        const chunks = split ? [match, oversized] : [match + oversized]
+        return { ok: true, stdout: [...chunks, match].map(filterStdout).join('') }
+      },
+    }
+    const repo = new RepositoryService(commands, () => 'D:/repo')
+    expect(await repo.queryHistory({ keyword: 'fix' })).toMatchObject({
+      ok: true, truncated: true, commits: [{ subject: 'fix one' }],
+    })
+  })
+})
+
 describe('Working tree status limits', () => {
+  it.each([{ ok: false }, { ok: true, outputTruncated: true }])('distinguishes failed branch reads from detached HEAD (%j)', async branch => {
+    const commands = commandsFor([''])
+    commands.run = vi.fn(commands.run).mockResolvedValueOnce({ ...branch, stdout: '' })
+    const repo = new RepositoryService(commands, () => 'D:/repo')
+    expect(await repo.state()).toMatchObject({ ok: false, branch: '', files: [] })
+  })
+
   it('never accepts partial output from a failed status command', async () => {
     const commands = {
       run: async () => ({ ok: true, stdout: 'main\n' }),
