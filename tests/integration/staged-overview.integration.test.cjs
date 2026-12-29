@@ -1,4 +1,5 @@
 const fs = require('node:fs')
+const { execFileSync } = require('node:child_process')
 const os = require('node:os')
 const path = require('node:path')
 const { GitCommandService } = require('../../electron/git-command-service.cjs')
@@ -45,6 +46,42 @@ describe('v0.6.9 staged overview (real Git)', () => {
     // 数据来自真实命令，账本里能查到统计读取。
     expect(overview.record.argv).toEqual(['git', 'diff', '--cached', '--numstat', '-z'])
     expect(commands.history().some((record) => record.intent === 'Read staged overview')).toBe(true)
+  }, 20_000)
+
+  it('still commits only the actual index when the complete status is readable', async () => {
+    const { run, repository } = await setup()
+    write('note.txt', 'staged\n')
+    await run(['add', '--', 'note.txt'])
+    write('note.txt', 'staged and then edited again\n')
+    write('local-only.txt', 'untracked\n')
+
+    expect(await repository.commit('first commit')).toMatchObject({ ok: true })
+    expect((await run(['ls-tree', '--name-only', 'HEAD'])).stdout.trim()).toBe('note.txt')
+    expect((await run(['show', 'HEAD:note.txt'])).stdout).toBe('staged\n')
+    expect(fs.readFileSync(path.join(cwd, 'note.txt'), 'utf8')).toBe('staged and then edited again\n')
+  }, 20_000)
+
+  it('rejects a commit if external staging outgrows the readable status after review', async () => {
+    const { commands, run, repository } = await setup()
+    write('note.txt', 'base\n')
+    await run(['add', '--', 'note.txt'])
+    await run(['commit', '-m', 'seed'])
+    write('note.txt', 'reviewed\n')
+    await run(['add', '--', 'note.txt'])
+    expect((await repository.stagedOverview()).files.map(file => file.path)).toEqual(['note.txt'])
+
+    const git = (argv, input) => execFileSync('git', argv, { cwd, input, encoding: 'utf8' }).trimEnd()
+    const head = git(['rev-parse', 'HEAD'])
+    const blob = git(['rev-parse', ':note.txt'])
+    // Add real entries to the temporary index without creating thousands of working files.
+    const entries = Array.from({ length: 6000 }, (_, i) => `100644 ${blob}\tp-${String(i).padStart(4, '0')}-${'x'.repeat(172)}\0`).join('')
+    git(['update-index', '-z', '--index-info'], entries)
+    const stagedTree = git(['write-tree'])
+    const execution = await repository.commit('incomplete status')
+    expect(execution).toMatchObject({ ok: false, rejected: true, userMessage: expect.stringContaining('截断') })
+    expect(commands.history().some(record => record.argv?.[1] === 'commit' && record.argv.includes('incomplete status'))).toBe(false)
+    expect(git(['rev-parse', 'HEAD'])).toBe(head)
+    expect(git(['write-tree'])).toBe(stagedTree)
   }, 20_000)
 
   it('marks binary files and missing statistics instead of showing zero', async () => {

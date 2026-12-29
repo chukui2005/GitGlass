@@ -46,11 +46,14 @@ describe('Working tree status limits', () => {
 
   it('never accepts partial output from a failed status command', async () => {
     const commands = {
-      run: async () => ({ ok: true, stdout: 'main\n' }),
+      run: vi.fn(async () => ({ ok: true, stdout: 'main\n' })),
       runCapturingOutput: async () => ({ record: { ok: false }, stdout: ' M a.txt\0' }),
+      recordRejection: request => ({ ...request, rejected: true }),
     }
     const repo = new RepositoryService(commands, () => 'D:/repo')
     expect(await repo.state()).toMatchObject({ ok: false, files: [], error: expect.stringContaining('无法读取') })
+    expect(await repo.commit('do not run')).toMatchObject({ rejected: true, userMessage: expect.stringContaining('无法读取') })
+    expect(commands.run).not.toHaveBeenCalledWith(expect.objectContaining({ argv: expect.arrayContaining(['commit']) }))
   })
 
   it('redacts omitted status output per path without losing subsequent rows or leaking raw text', async () => {

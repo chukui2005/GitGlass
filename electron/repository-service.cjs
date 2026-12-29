@@ -993,14 +993,16 @@ class RepositoryService {
       state,
     }
   }
-  commit(message) {
-    if (this.operationInProgress()) {
-      const reason = '请先处理当前 Git 操作或未合并文件。'
-      return Promise.resolve(this.commands.recordRejection({ argv: ['commit'], intent: 'Create commit', cwd: this.cwd, source: 'user', userMessage: reason, stderr: reason }))
+  async commit(message) {
+    if (typeof message !== 'string' || !message.trim() || message.length > 4096) return this.invalid('Create commit', 'A commit message is required.')
+    const cwd = this.cwd
+    // External staging can outgrow the readable status after the last UI refresh.
+    const state = await this.state(cwd)
+    if (!state.ok || state.operation || state.files.some(file => file.status === 'conflicted')) {
+      const reason = !state.ok ? state.error : '请先处理当前 Git 操作或未合并文件。'
+      return this.commands.recordRejection({ argv: ['commit'], intent: 'Create commit', cwd, source: 'user', userMessage: reason, stderr: reason })
     }
-    return typeof message === 'string' && message.trim() && message.length <= 4096
-      ? this.run(['commit', '-m', message.trim()], 'Create commit', 'user')
-      : Promise.resolve(this.invalid('Create commit', 'A commit message is required.'))
+    return this.runIn(cwd, ['commit', '-m', message.trim()], 'Create commit', 'user')
   }
   branches() {
     // Ask for occupancy only. Full paths can contain newlines and belong to
