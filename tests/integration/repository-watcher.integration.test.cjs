@@ -176,11 +176,16 @@ describe('repository watcher against real Git (integration)', () => {
     const { watcher, events } = startWatcher(gitDirectory)
     try {
       const startedAt = Date.now()
-      await run(['fetch', 'origin'])
+      // Measure the ref updates from fetch. Automatic maintenance may then
+      // repack all refs in a separate burst across another debounce window.
+      await run(['fetch', '--no-auto-maintenance', 'origin'])
       await waitFor(() => events.length > 0, 'fetch 触发一次 repo:changed')
       expect(events[0].at - startedAt).toBeLessThan(1500)
       await waitForQuiet(events)
       expect(events.length).toBeLessThanOrEqual(3)
+      expect(events.some(({ reason }) => reason === 'refs')).toBe(true)
+      const refs = await run(['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/remote-*'])
+      expect(refs.stdout.trim().split(/\r?\n/)).toHaveLength(remoteLines.length)
     } finally {
       watcher.close()
     }
