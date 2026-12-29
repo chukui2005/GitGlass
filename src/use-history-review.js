@@ -88,10 +88,19 @@ import { t } from "./i18n.js";
  */
 
 /**
+ * @typedef {object} HistoryPage
+ * @property {HistoryCommit[]} [commits]
+ * @property {HistoryFilters} [filters]
+ * @property {string} [reason]
+ * @property {number} [limit]
+ * @property {boolean} [truncated]
+ */
+
+/**
  * `useHistoryReview` 依赖的 IPC 子集（`electron/preload.cjs` 暴露）。
  * @typedef {object} HistoryIpc
- * @property {(filters: HistoryFilters) => Promise<{ commits?: HistoryCommit[], reason?: string, limit?: number }>} queryHistory
- * @property {() => Promise<{ commits?: HistoryCommit[], reason?: string, limit?: number }>} getCommits
+ * @property {(filters: HistoryFilters) => Promise<HistoryPage>} queryHistory
+ * @property {() => Promise<HistoryPage>} getCommits
  * @property {() => Promise<{ ok?: boolean, refs?: Array<Record<string, unknown>>, head?: Record<string, unknown> | null, truncated?: boolean, reason?: string }>} getRefs
  * @property {(hash: string) => Promise<{ ok?: boolean, commit?: HistoryCommit | null, reason?: string }>} getCommit
  * @property {(hash: string) => Promise<HistoryDetail>} getCommitDetail
@@ -235,7 +244,7 @@ export function useHistoryReview({ gitglass, repo, loading, setLoading, refreshL
   /**
    * 只在序号仍是最新时落地结果。
    * @param {number} token `beginQuery()` 的返回值
-   * @param {{ commits?: HistoryCommit[], reason?: string }} nextResult
+   * @param {HistoryPage} nextResult
    * @returns {boolean} 是否被采纳
    */
   function applyQueryResultIfCurrent(token, nextResult) {

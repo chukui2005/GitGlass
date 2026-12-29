@@ -59,15 +59,21 @@ function historySearch(keyword) {
   let tail = ''
   let match = false
   let count = 0
+  let truncated = false
   const filter = (chunk) => {
-    if (count > HISTORY_QUERY_LIMIT) return ''
+    if (truncated) return ''
     const parts = decoder.write(chunk).split('\0')
     let output = ''
     for (const [index, part] of parts.entries()) {
       const complete = index < parts.length - 1
       if (!body) {
         header += part
-        if (header.length > 1024 * 1024) throw new Error('History summary too large')
+        // Preserve earlier complete matches, including those received in this chunk.
+        if (header.length > 1024 * 1024) {
+          header = ''
+          truncated = true
+          break
+        }
         if (!complete) continue
         header = header.trimStart()
         const [hash, , , subject, author, email] = header.split('\x1f')
@@ -82,7 +88,10 @@ function historySearch(keyword) {
         }
         if (!complete) continue
         if (match) {
-          if (++count > HISTORY_QUERY_LIMIT) break
+          if (++count > HISTORY_QUERY_LIMIT) {
+            truncated = true
+            break
+          }
           output += header + '\n'
         }
         header = tail = ''
@@ -91,7 +100,7 @@ function historySearch(keyword) {
     }
     return output
   }
-  return { filter, get truncated() { return count > HISTORY_QUERY_LIMIT } }
+  return { filter, get truncated() { return truncated } }
 }
 // eslint-disable-next-line no-control-regex -- strips control characters from git output on purpose
 const controlCharacter = /[\u0000-\u001f\u007f]/
@@ -400,8 +409,9 @@ class RepositoryService {
     ])
     const operation = this.operationInProgress(cwd)
     const records = [branchRecord, record]
-    if (!record.ok || record.outputTruncated) {
-      const error = record.outputTruncated
+    const truncated = records.some(result => result.outputTruncated)
+    if (truncated || records.some(result => !result.ok)) {
+      const error = truncated
         ? '工作区状态超出可读取上限（输出被截断），请先精简改动后重试。'
         : '无法读取工作区状态。请确认仓库仍可访问后刷新。'
       return { ok: false, error, path: cwd, branch: '', files: [], operation, records }

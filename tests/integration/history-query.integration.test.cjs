@@ -6,8 +6,9 @@ const { RepositoryService } = require('../../electron/repository-service.cjs')
 
 async function fixture() {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-history-query-'))
+  globalThis.onTestFinished(() => fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }))
   const commands = new GitCommandService()
-  const run = (argv) => commands.run({ argv, intent: 'Fixture', source: 'background', cwd })
+  const run = (argv, input) => commands.run({ argv, input, intent: 'Fixture', source: 'background', cwd })
   await run(['init', '-b', 'main'])
   await run(['config', 'user.name', 'Ada'])
   await run(['config', 'user.email', 'ada@example.test'])
@@ -19,7 +20,17 @@ async function fixture() {
   await run(['switch', '-c', 'topic/history'])
   fs.appendFileSync(path.join(cwd, 'alpha.txt'), 'topic\n')
   await run(['add', '--', 'alpha.txt']); await run(['commit', '-m', 'topic: author filter'])
-  return { cwd, commands, repository: new RepositoryService(commands, () => cwd) }
+  return { cwd, commands, run, repository: new RepositoryService(commands, () => cwd) }
+}
+
+// Populate a real branch in one Git process. Distinct file revisions keep path queries meaningful.
+async function importHistory(run, count, email, parent) {
+  const input = Array.from({ length: count }, (_, i) => {
+    const n = String(i + 1)
+    const from = !i && parent ? `from ${parent}\n` : ''
+    return `commit refs/heads/boundary\ncommitter Tester <${email}> ${1700000000 + i} +0000\ndata ${n.length}\n${n}\n${from}M 100644 inline count.txt\ndata ${n.length}\n${n}\n\n`
+  }).join('')
+  expect((await run(['fast-import', '--quiet'], input)).ok).toBe(true)
 }
 
 describe('V0.5.6 real history query', () => {
@@ -42,8 +53,7 @@ describe('V0.5.6 real history query', () => {
   }, 20_000)
 
   it('uses the exact file for tracking checks and history searches with pathspec characters', async () => {
-    const { repository, cwd, commands } = await fixture()
-    const run = argv => commands.run({ argv, cwd, intent: 'Fixture', source: 'background' })
+    const { repository, cwd, run } = await fixture()
     for (const file of ['note1.txt', 'note[1].txt']) {
       fs.writeFileSync(path.join(cwd, file), file)
       await run(['--literal-pathspecs', 'add', '--', file])
@@ -57,8 +67,8 @@ describe('V0.5.6 real history query', () => {
   }, 20_000)
 
   it('searches identity, message body and SHA inside the chosen scope without duplicating commits', async () => {
-    const { repository, cwd, commands } = await fixture()
-    await commands.run({ argv: ['commit', '--allow-empty', '-F', '-'], input: 'Ben test\n\n' + '长'.repeat(30000) + '测试正文', cwd, source: 'background', intent: 'Fixture' })
+    const { repository, run, commands } = await fixture()
+    await run(['commit', '--allow-empty', '-F', '-'], 'Ben test\n\n' + '长'.repeat(30000) + '测试正文')
     const search = async (keyword, scope = {}) => (await repository.queryHistory({ keyword, ...scope })).commits
     const matches = await search('BEN')
     expect(matches.map(c => c.subject)).toEqual(['Ben test', 'topic: author filter', 'feat: beta history'])
@@ -88,55 +98,37 @@ describe('V0.5.6 real history query', () => {
   }, 20_000)
 
   it('reports a clipped result only after 200 matching commits in the Git scope', async () => {
-    const { cwd, commands, repository } = await fixture()
-    const run = (argv, input) => commands.run({ argv, input, intent: 'Fixture', source: 'background', cwd })
-    try {
-      // One fast-import creates real, distinct file revisions without 201 commit processes.
-      const input = Array.from({ length: 201 }, (_, i) => {
-        const n = String(i + 1)
-        return `commit refs/heads/boundary\ncommitter Cap <cap@example.test> ${1700000000 + i} +0000\ndata ${n.length}\n${n}\nM 100644 inline count.txt\ndata ${n.length}\n${n}\n\n`
-      }).join('')
-      expect((await run(['fast-import', '--quiet'], input)).ok).toBe(true)
-      for (const count of [199, 200, 201]) {
-        const branch = `limit-${count}`
-        expect((await run(['switch', '-c', branch, `boundary~${201 - count}`])).ok).toBe(true)
-        for (const filters of [{ author: 'cap@example.test' }, { filePath: 'count.txt' }, { branch }]) {
-          const result = await repository.queryHistory(filters)
-          expect(result.ok).toBe(true)
-          expect(result.truncated).toBe(count > 200)
-          expect(result.commits.map(commit => commit.subject)).toEqual(
-            Array.from({ length: Math.min(count, 200) }, (_, i) => String(count - i)),
-          )
-        }
+    const { run, repository } = await fixture()
+    await importHistory(run, 201, 'cap@example.test')
+    for (const count of [199, 200, 201]) {
+      const branch = `limit-${count}`
+      expect((await run(['switch', '-c', branch, `boundary~${201 - count}`])).ok).toBe(true)
+      for (const filters of [{ author: 'cap@example.test' }, { filePath: 'count.txt' }, { branch }]) {
+        const result = await repository.queryHistory(filters)
+        expect(result.ok).toBe(true)
+        expect(result.truncated).toBe(count > 200)
+        expect(result.commits.map(commit => commit.subject)).toEqual(
+          Array.from({ length: Math.min(count, 200) }, (_, i) => String(count - i)),
+        )
       }
-    } finally {
-      fs.rmSync(cwd, { recursive: true, force: true })
     }
   }, 20_000)
 
   it('does not parse a partial row when the byte budget cuts a scoped query short', async () => {
     const { cwd } = await fixture()
-    try {
-      const service = new RepositoryService(new GitCommandService({ defaultMaxOutputBytes: 24 }), () => cwd)
-      const result = await service.queryHistory({ author: 'Ben' })
-      expect(result.ok).toBe(true)
-      expect(result.truncated).toBe(true)
-      expect(result.commits).toEqual([])
-    } finally {
-      fs.rmSync(cwd, { recursive: true, force: true })
-    }
+    const service = new RepositoryService(new GitCommandService({ defaultMaxOutputBytes: 24 }), () => cwd)
+    const result = await service.queryHistory({ author: 'Ben' })
+    expect(result.ok).toBe(true)
+    expect(result.truncated).toBe(true)
+    expect(result.commits).toEqual([])
   })
 
   it('filters a unique literal email in Git even when it is older than 200 newer commits', async () => {
-    const { cwd, commands, repository } = await fixture()
-    const run = (argv) => commands.run({ argv, intent: 'Fixture', source: 'background', cwd })
+    const { run, repository } = await fixture()
     const specialEmail = 'only+tag[one].old@example.test'
-    await run(['config', 'user.name', 'Older Email'])
-    await run(['config', 'user.email', specialEmail])
-    await run(['commit', '--allow-empty', '-m', 'test: unique older email'])
-    await run(['config', 'user.name', 'Newer'])
-    await run(['config', 'user.email', 'newer@example.test'])
-    for (let index = 0; index < 205; index += 1) await run(['commit', '--allow-empty', '-m', `test: newer ${index}`])
+    expect((await run(['commit', '--allow-empty', '--author=Older Email <' + specialEmail + '>', '-m', 'test: unique older email'])).ok).toBe(true)
+    await importHistory(run, 205, 'newer@example.test', 'refs/heads/topic/history')
+    expect((await run(['switch', 'boundary'])).ok).toBe(true)
     const result = await repository.queryHistory({ keyword: '', author: specialEmail, branch: '', filePath: '' })
     expect(result.ok).toBe(true)
     expect(result.commits.map((commit) => commit.authorEmail)).toContain(specialEmail)

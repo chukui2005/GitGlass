@@ -19,13 +19,16 @@ export function shouldRefreshOnChange({
   loading = false,
   refreshing = false,
   hasRepository = true,
+  pendingWorktreeChange = null,
   lastRefreshAt = 0,
   now = Date.now(),
   quietMs = AUTO_REFRESH_QUIET_MS,
   reason = "",
 } = {}) {
-  if (!hasRepository) return false;
   if (loading || refreshing) return false;
+  // 状态读取失败会清空界面。当前工作台仍要补读已排队的引用，切库时队列随组件销毁。
+  if (QUIET_WINDOW_BYPASS_REASONS.has(pendingWorktreeChange?.reason)) return true;
+  if (!hasRepository) return false;
   if (QUIET_WINDOW_BYPASS_REASONS.has(reason)) return true;
   return now - lastRefreshAt >= quietMs;
 }

@@ -599,9 +599,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       guard.pendingWorktreeChange = { reason };
     }
     do {
-      if (disposed.current || !shouldRefreshOnChange({
-        ...guard, reason: guard.pendingWorktreeChange?.reason || reason,
-      })) return;
+      if (disposed.current || !shouldRefreshOnChange({ ...guard, reason })) return;
       guard.pendingWorktreeChange = null;
       guard.refreshing = true;
       try {
@@ -621,8 +619,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     guard.worktreesOpen = Boolean(worktrees);
     guard.loading = loading || Boolean(worktrees || conflictFile || review || recovery.task);
     guard.hasRepository = Boolean(repo);
-    if (!repo) guard.pendingWorktreeChange = null;
-    else if (guard.pendingWorktreeChange && !guard.loading) triggerAutomaticRefresh();
+    if (guard.pendingWorktreeChange && !guard.loading) triggerAutomaticRefresh();
   });
   // A restart after an update may fall back to another root. Keep the draft
   // under the path recorded by the updater, including when that tab is offline.
