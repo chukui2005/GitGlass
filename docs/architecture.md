@@ -309,6 +309,14 @@ V0.4 retains the same `GitCommandService` execution boundary. New state-changing
 
 The recovery reader uses `git reflog -20 --date=iso --pretty=format:%H%x1f%h%x1f%gd%x1f%gs` as a background record. Reflog entries can only be used to create a new branch; V0.4 deliberately exposes no reset, force checkout, history rewrite, `git clean`, `restore --source`, `checkout .`, `reset --hard`, or `branch -D` route. Branch names and commit SHA values are validated before becoming argv entries, and file paths retain Git's `--` separator.
 
+### Task checkpoints
+
+The main process keeps one [task checkpoint](../electron/checkpoint-service.cjs) per canonical open root, up to four at once. Switching roots only carries a boolean into the new renderer generation. Closing the tab drops the entry. Neither snapshots nor task titles enter session recovery. A review and its one-use staging plan live on the active service.
+
+[Snapshot reads](../electron/checkpoint-files.cjs) include both sides of renames and ignore paths outside the complete Git status. The baseline stores bounded regular files for pre-existing changes. Other paths are compared against the pinned commit using literal tree lookups and one size-checked blob batch. Command records exclude blob bytes. The main process masks credentials in URL text before returning diff blocks to the renderer. Special checkout conversions and unsafe files are ineligible. Text comparison shares the bounded change-block algorithm with historical restore. The comparison is between two observed working copies and cannot establish authorship.
+
+Grouping by package, feature and test names is a renderer suggestion. Before staging, the main process rechecks the generation, worktree, branch, commit, status, attributes and selected file identities. Any staged path blocks the entire group. Paths already changed at the checkpoint and file/directory replacements are excluded from group staging. A change to the index alone does not count as a new worktree edit. The ordinary commit editor keeps its draft. To continue after a commit, the new tip must have exactly the old tip as its parent and its raw mode and object changes must match those captured after the approved add. A failed verification never repeats a successful write.
+
 ## Branches and remotes
 
 ### Remote and upstream boundary (0.6.10 PR 2)
