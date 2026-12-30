@@ -85,9 +85,9 @@ tests/
 | 场景 | 命令 |
 | --- | --- |
 | 提交前并行检查代码规范、类型和相关用例 | `npm run check` |
-| 先看自动选中的测试文件 | `npm run test:changed -- --list` |
+| 先看自动选中的测试文件 | `node scripts/test-changed.mjs --list` |
 | 只跑相关测试，补一个真实窗口用例 | `npm run test:changed -- tests/ui/github-window.test.cjs` |
-| 把当前分支已提交的改动也纳入选例 | `npm run test:changed -- --branch` |
+| 把当前分支已提交的改动也纳入选例 | `node scripts/test-changed.mjs --branch` |
 | 只复现一个失败文件 | `npm test -- tests/unit/file-labels.test.mjs` |
 | 在本地复现完整回归和覆盖率 | `npm run test:coverage` |
 
