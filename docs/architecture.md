@@ -243,6 +243,12 @@ The Fetch action opens a plan. GitGlass runs the planned fetch only after the us
 
 The status panel keeps the complete list from Git. Each area with more than 100 files renders one page, filters by repository-relative path and computes duplicate labels across the whole area. Checking a page adds its visible paths to the selection. Refresh drops entries that left the unstaged area. Only the reviewed file persists across tab switches. [Batch limits](../electron/file-args.mjs) apply to the entire selection and the main process revalidates every path. For filenames containing Git pathspec syntax, staging, unstaging, discard, file history and single-file commit diffs use `--literal-pathspecs` so a filename cannot match a second file on another page.
 
+### Changed-file navigation and previews
+
+The command palette indexes the active status snapshot only while the file finder is open. Matches retain their area and exact path, including both rows of a partially staged file. A rename can match either path. Selection resolves the current entry again before changing view or focus. The list renders at most 60 results per page. It can reveal a result outside the current status page without mutating the stage selection or commit draft. The finder never sends search terms to Git or saves them in a session.
+
+For an unstaged addition, [workspaceDiff](../electron/untracked-preview.cjs) checks the exact literal path with a NUL-delimited, read-only status command. A tracked intent-to-add entry uses the normal patch path. For a new file it rechecks the repository identity and path, applies the regular-file and link checks, and limits UTF-8 input to 512 KiB and 4,096 lines. Only the renderer receives the added lines. The ledger retains the check, excluding file text. A preview has no patch snapshot, so it cannot authorize hunk or line writes.
+
 ### Diff hunk boundary (0.6.9)
 
 Staging and unstaging a single hunk are the first operations whose *input* is a patch instead of a path. The renderer never builds or supplies that patch, and it never names a file outside a diff the main process itself produced:
@@ -441,6 +447,8 @@ The main process retains up to four comparison IDs with their exact paths. It re
 `history:query(filters)` accepts only `{ keyword, author, branch, filePath }`. The main process rejects unknown keys, non-string fields, control characters and overlong text, and records a background validation failure. It verifies the local branch and checks the tracked relative path with `ls-files --error-unmatch`. Both that check and the scoped log use `fileArgs` to treat brackets and other pathspec characters literally. Git applies the branch, file and escaped author conditions together.
 
 The default view reads 80 commits. Filtered queries show up to 200 matches in topological order. For keyword searches, the main process decodes NUL-delimited summaries and message bodies incrementally, matching the subject, body, author, email or SHA prefix before counting results. Only matching summaries reach the bounded command output. The keyword and commit bodies stay out of the command arguments and the bodies stay out of the ledger.
+
+The 201st complete keyword hit is evidence of further results. The stream filter can stop the background log at that point and still deliver complete matches already read. A successful stop request counts as a bounded read only if the child closes with the expected signal and no timeout. The command record keeps the actual exit result. Ordinary failures still fail the query. A sparse search may scan the full scoped history. See the [reproducible benchmark](../scripts/report-history.mjs).
 
 ### Refs and bounded history graph boundary (0.6.10 PR 3)
 

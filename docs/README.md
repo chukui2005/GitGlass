@@ -12,12 +12,14 @@
 | 找到引入回归的提交 | [二分排查](design.md#排查回归) · [隔离工作树保护](../openspec/specs/isolated-bisection/spec.md) |
 | 保留当前改动并在另一条分支工作 | [创建和打开工作树](design.md#并行处理同一仓库的两个任务) · [锁定和移除](design.md#锁定和移除工作树) |
 | 审阅 AI 或其他工具运行期间的修改 | [记录检查点和分组提交](design.md#审阅一次任务的改动) · [任务检查点规范](../openspec/specs/task-checkpoints/spec.md) |
+| 从大量改动中找到一个文件 | [按路径查找和预览新文件](design.md#查找改动文件) · [快捷键](design.md#键盘操作) |
 | 只提交文件中的一处修改 | [第一次提交](design.md#第一次提交) · [部分暂存的边界](../openspec/specs/staging/spec.md) |
 | 找回历史代码或检查图像变化 | [搜索代码变更](design.md#搜索代码变更) · [对比图片](design.md#对比图片) · [恢复文件或选中的块](design.md#从历史恢复文件) |
 | 临时切换任务或处理冲突 | [搁置与恢复](design.md#临时切换任务) · [三栏冲突编辑器](design.md#处理冲突) · [恢复遴选或变基](design.md#恢复遴选或变基) |
 | 从分支进入 PR 或追踪工作流 | [连接 GitHub 和查看发布](design.md#github-协作) · [提交与重跑的保护](architecture.md#github-collaboration) |
 | 排查 Git 操作失败 | [查看命令账本](design.md#查看命令账本) · [命令执行与诊断](architecture.md#commandrecord-is-the-audit-boundary) |
 | 本地启动并修改代码 | [开发环境](../README.zh-CN.md#开发) · [架构](architecture.md) · [工作台交互](design.md) · [工程规范](conventions.md) |
+| 复测长历史、窗口交互和恢复 | [0.11.0 开发分支验收](size-and-performance.md#0110-开发分支验收) · [改动文件定位](design.md#查找改动文件) |
 | 检查安装包与启动速度 | [性能测量](size-and-performance.md) · [更新验证](updates.md#validation) · [0.7.0 线上升级](archive/qa-0.7.0.md#正式发布与跨版本升级) · [0.7.1 候选包验收](archive/qa-0.7.1.md#windows-候选包) |
 | 复测分支比较与冲突恢复 | [中英文操作流程](archive/qa-0.7.2-beta.1.md#工作流复测) · [规范与代码对照](archive/qa-0.7.2-beta.1.md#openspec-对照) · [文件与操作边界](archive/qa-0.7.2-beta.1.md#文件与操作边界) |
 | 复测大仓库、失效目录与草稿恢复 | [两版实测](size-and-performance.md#多仓库与大改动列表) · [场景与代码对照](archive/qa-0.7.1.md#openspec-对照) · [退出保存](archive/qa-0.7.1.md#退出保存回归) |
@@ -35,6 +37,7 @@
 | [仓库诊断](../openspec/specs/repository-diagnostics/spec.md) | [只读范围](architecture.md#repository-diagnostics) | [合并预测](../electron/merge-prediction.cjs) · [本地文件](../electron/repository-assets.cjs) | [集成测试](../tests/integration/diagnostics.integration.test.cjs) |
 | [二分排查](../openspec/specs/isolated-bisection/spec.md) | [候选与隔离](architecture.md#isolated-bisection) | [二分服务](../electron/isolated-bisection.cjs) | [集成测试](../tests/integration/bisection.integration.test.cjs) |
 | [并行工作树](../openspec/specs/linked-worktrees/spec.md) | [清单与操作](architecture.md#linked-worktrees) | [worktree-service](../electron/worktree-service.cjs) · [worktree-removal](../electron/worktree-removal.cjs) | [创建](../tests/integration/worktree-create.integration.test.cjs) · [移除](../tests/integration/worktree-manage.integration.test.cjs) · [窗口联调](../tests/ui/worktree-window.test.cjs) |
+| [工作台导航](../openspec/specs/workbench-navigation/spec.md) | [定位与预览](architecture.md#changed-file-navigation-and-previews) | [未跟踪文件预览](../electron/untracked-preview.cjs) · [查找模型](../src/command-palette-model.js) | [真实窗口](../tests/ui/workbench-navigation-window.test.cjs) · [文件边界](../tests/integration/untracked-preview.integration.test.cjs) |
 | [命令账本](../openspec/specs/command-ledger/spec.md) | [命令记录](architecture.md#commandrecord-is-the-audit-boundary) | [git-command-service](../electron/git-command-service.cjs) | [输出和超时](../tests/unit/git-command-service.test.cjs) · [操作指引](../tests/ui/recovery-ledger.test.mjs) |
 | [任务检查点](../openspec/specs/task-checkpoints/spec.md) | [区间差异与提交接续](architecture.md#task-checkpoints) | [checkpoint-service](../electron/checkpoint-service.cjs) | [真实 Git 回归](../tests/integration/checkpoints.integration.test.cjs) |
 | [暂存与提交](../openspec/specs/staging/spec.md) | [行与块](architecture.md#line-staging-inside-one-hunk) | [repository-service](../electron/repository-service.cjs) · [patch-hunks](../electron/patch-hunks.cjs) | [按块](../tests/integration/hunk-stage.integration.test.cjs) · [按行](../tests/integration/line-stage.integration.test.cjs) · [撤销](../tests/integration/line-unstage.integration.test.cjs) |

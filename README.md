@@ -68,6 +68,15 @@ If neither value fits, type a new one in the middle pane. Choose **Preview resul
 
 </details>
 
+### On the development branch
+
+These tools are in the [0.11.0 development roadmap](openspec/roadmap.md). Check the release notes for the features included in your download.
+
+- Press **Ctrl+P** to [find a changed file](docs/design.md#查找改动文件) across pages. Choose the staged or unstaged copy to open its diff without losing your draft or checked files.
+- Set a [task checkpoint](docs/design.md#审阅一次任务的改动) before a refactor. Compare the changes, preview a group of files and stage it for a separate commit. Checkpoints last only for the current session.
+- [Connect to GitHub.com](docs/design.md#github-协作) to inspect pull requests, follow an Actions run or browse releases. Creating or merging a pull request and rerunning failed jobs require permission, a preview and confirmation.
+- [Check a repository](docs/design.md#检查仓库) for potential merge conflicts, Git LFS files and submodule changes. [Bisect a regression](docs/design.md#排查回归) in a separate worktree while keeping your current files in place.
+
 <!-- section:download -->
 
 ## Download and install
@@ -129,7 +138,7 @@ npm run dev
 <!-- section:security -->
 ## Security boundaries
 
-GitGlass runs Git locally without a GitGlass account. Fetch, pull, and push communicate with your configured remote. Check paths, remote URLs, and command output for sensitive information before sharing diagnostics.
+GitGlass runs Git locally without a GitGlass account. Fetch, pull, and push communicate with your configured remote. The optional GitHub integration contacts GitHub.com after you connect. Its access token stays in memory and is cleared on disconnect, repository switch or exit. Check paths, remote URLs, and command output for sensitive information before sharing diagnostics.
 
 Session restore is off by default. In Settings, enable **Restore repository tabs and views at startup** to save open paths, tab order and views. To keep commit drafts too, select **Also restore protected commit drafts**. Windows protects draft text for your current account. Keep the original GitGlass profile. Copying the session file alone to a new profile can leave drafts unreadable. Paths and views stay readable in the [local session file](docs/architecture.md#startup-and-workspace-state). Turning off draft restore removes saved session drafts and keeps your current edits in the window.
 
