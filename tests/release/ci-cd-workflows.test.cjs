@@ -16,17 +16,36 @@ describe('GitHub CI/CD workflow configuration', () => {
     const release = load(publish)
     expect(checks.permissions).toEqual({ contents: 'read' })
     expect(checks.jobs.quality.permissions).toBeUndefined()
-    expect(checks.jobs.quality.steps.filter((step) => step.run).map((step) => step.run))
-      .toEqual([
-        'npm ci',
-        'npm run lint',
-        'npm run typecheck',
-        'npm run test:coverage',
-        'npm run build',
-        'npm run dist:win',
-        'npm run verify:release',
-        'npx vitest run tests/ui/electron-shell.test.cjs',
-      ])
+    const { tests, quality } = checks.jobs
+    expect(tests.permissions).toBeUndefined()
+    expect(tests['runs-on']).toBe('windows-2022')
+    expect(tests.strategy['fail-fast']).toBe(false)
+    const parts = tests.strategy.matrix.part
+    expect(parts).toEqual([1, 2, 3, 4])
+    const commands = job => job.steps.filter(step => step.run).map(step => step.run)
+    expect(commands(tests)).toEqual([
+      'npm ci',
+      'npm run test:coverage -- --config tests/support/vitest-shard.config.mjs --shard=${{ matrix.part }}/${{ strategy.job-total }} ' +
+        '--reporter=default --reporter=blob --outputFile.blob=output/reports/part-${{ matrix.part }}.json',
+    ])
+    const upload = tests.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'))
+    expect(upload.with).toMatchObject({
+      name: 'vitest-${{ matrix.part }}', path: 'output/reports/part-${{ matrix.part }}.json',
+      'if-no-files-found': 'error', 'retention-days': 1,
+    })
+    expect(quality.needs).toBe('tests')
+    expect(quality.if).toBe('${{ always() }}')
+    expect(quality.steps[0]).toMatchObject({ if: "${{ needs.tests.result != 'success' }}", run: 'exit 1' })
+    const download = quality.steps.find(step => step.uses?.startsWith('actions/download-artifact@'))
+    expect(download.with).toEqual({ pattern: 'vitest-*', path: 'output/reports', 'merge-multiple': true })
+    expect(commands(quality)).toEqual([
+      'exit 1', 'npm ci', 'npm run lint', 'npm run typecheck',
+      'npm run test:coverage -- --mergeReports=output/reports --reporter=default --reporter=./tests/support/complete-suite.mjs',
+      'npm run dist:win', 'npm run verify:release',
+      'npx vitest run tests/ui/electron-shell.test.cjs',
+    ])
+    expect(packageJson.scripts['test:coverage']).toBe('vitest run --coverage')
+    expect(packageJson.scripts['dist:win']).toMatch(/^npm run build && /)
     expect(release.jobs['build-windows-release'].steps.find((step) => step.run === 'npm run verify:release').env)
       .toEqual({ TAG_NAME: '${{ github.ref_name }}' })
     expect(release.jobs['create-github-release'].needs).toBe('build-windows-release')
@@ -42,13 +61,14 @@ describe('GitHub CI/CD workflow configuration', () => {
     expect(ci).toContain('cancel-in-progress: true')
     expect(ci).toContain('name: Quality (test and build)')
     expect(ci).toContain('runs-on: windows-2022')
-    expect(ci).toContain('node-version: 22.12.0')
+    expect(read('.node-version').trim()).toBe('22.12.0')
+    for (const job of Object.values(load(ci).jobs)) {
+      const setup = job.steps.find(step => step.uses?.startsWith('actions/setup-node@'))
+      expect(setup.with['node-version-file']).toBe('.node-version')
+    }
     expect(ci).toContain('run: npm ci')
     expect(ci).toContain('run: npm run lint')
     expect(ci).toContain('run: npm run typecheck')
-    // `test:coverage` runs the same suite as `npm test`; CI runs it once.
-    expect(ci).toContain('run: npm run test:coverage')
-    expect(ci).toContain('run: npm run build')
   })
 
   it('releases from a maintainer-chosen version and a pushed tag, without a release bot', () => {
