@@ -8,7 +8,7 @@
 | v0.7.4 | 历史与工作树反馈 | 分清没有匹配和读取不完整，工作树写入成功后若刷新失败可以补读 | [实现已归档](changes/archive/2026-12-29-clarify-incomplete-repository-reads/tasks.md) |
 | v0.8.0 | GitHub 授权与仓库关联、PR、CI、Release 和后台通知 | 从当前分支发起审查，确认合并条件，追踪检查，定位失败并按权限重跑，查看发布结果 | [实现已归档](changes/archive/2026-12-29-add-github-collaboration/tasks.md) |
 | v0.9.0 | 本地检查点、AI 修改审阅、智能分组提交 | 开始任务前保存检查点，对比期间新增的修改，保留原有工作，分组复核并提交 | [实现已归档](changes/archive/2026-12-30-add-task-checkpoints/tasks.md) |
-| v0.10.0 | 图形化二分排查、Git LFS、子模块、合并冲突预测 | 在隔离工作树定位引入回归的提交，检查大文件、子模块指针和合并风险 | 待提案 |
+| v0.10.0 | 图形化二分排查、Git LFS、子模块、合并冲突预测 | 在隔离工作树定位引入回归的提交，检查大文件、子模块指针和合并风险 | [实现已归档](changes/archive/2026-12-30-add-repository-diagnostics/tasks.md) |
 | v0.11.0 | 工作台交互、性能、稳定性与跨平台支持评估 | 复测典型工作流、升级与恢复，公布性能对照、支持平台和已知限制，完成工作台视觉验收 | 待评估 |
 
 ## 推进方式
