@@ -15,14 +15,15 @@ app.disableHardwareAcceleration()
 delete process.env.GITGLASS_REPOSITORY
 delete process.env.VITE_DEV_SERVER_URL
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
-async function wait(check, description) {
+async function wait(check, description, accept = Boolean) {
   const timeout = Date.now() + 16000
+  let result
   while (Date.now() < timeout) {
-    const result = await check()
-    if (result) return result
+    result = await check()
+    if (accept(result)) return result
     await pause(40)
   }
-  throw new Error('Timeout waiting for ' + description)
+  throw new Error('Timeout waiting for ' + description + ', last value: ' + String(result).slice(0, 120))
 }
 
 app.on('browser-window-created', (_event, win) => {
@@ -294,6 +295,8 @@ async function exercise() {
     await require('./history-tools-flow.cjs')({ stage, win, wait, js, ready, click, shot })
   } else if (stage.startsWith('review-')) {
     await require('./review-flow.cjs')({ stage, directory, win, wait, js, ready, click, view, shot })
+  } else if (stage.startsWith('checkpoint-')) {
+    await require('./checkpoint-flow.cjs')({ stage, directory, win, wait, js, ready, click, edit, view, shot })
   } else if (stage.startsWith('worktree-')) {
     await require('./worktree-flow.cjs')({ stage, directory, win, wait, js, ready, click, edit, view, shot })
   } else if (stage.startsWith('privacy-')) {

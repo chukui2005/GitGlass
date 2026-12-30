@@ -8,6 +8,8 @@
 .app-shell.has-tabs.has-banner {
   grid-template-rows: var(--appbar-height) var(--tab-strip-height) auto minmax(0, 1fr) var(--session-ledger-height);
 }
+.panel-heading .checkpoint-launch { min-width: 0; }
+.checkpoint-launch span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .workspace-load-error { display: grid; place-content: center; height: 100vh; }
 .restore-session, .restore-drafts { display: flex; align-items: center; gap: 8px; font-size: var(--font-body); }
 .restore-drafts { margin-top: 10px; }

@@ -1,8 +1,10 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { isUtf8 } = require('node:buffer')
+const { attributes, textAttributes } = require('./text-attributes.cjs')
+const { changedBlocks, maxFileBytes: fileLimit, textProblem } = require('./text-changes.cjs')
 const { waitForGitReads } = require('./git-command-service.cjs')
-const { resolveGitDirectory } = require('./repository-service.cjs')
+const { resolveGitDirectory, hasPendingSequence } = require('./repository-service.cjs')
 const { INDEX_VERIFY_MAX_BYTES } = require('./index-transaction.cjs')
 const {
   digest, identity, localPath, metadata, operationKey, readConflictFile, readRegular,
@@ -25,8 +27,6 @@ const invalid = '请选择预览中的改动块。缺失文件只能整份恢复
 const writeFailed = '无法恢复文件，请检查文件权限和磁盘空间。'
 const unverified = '文件已创建，但未能核实写入结果。请检查工作区。'
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
-const attributes = ['binary', 'diff', 'text', 'filter', 'working-tree-encoding', 'ident', 'eol']
-const fileLimit = 512 * 1024
 const lifetime = 5 * 60 * 1000
 
 function requireValid(ok, reason = unsafe) {
@@ -62,76 +62,12 @@ function entry(raw, name, index = false) {
   return { mode, id }
 }
 
-function eolAttribute(raw, name) {
-  const fields = raw.split('\0')
-  requireValid(fields.pop() === '' && fields.length === attributes.length * 3, incomplete)
-  const values = new Map()
-  for (let i = 0; i < fields.length; i += 3) {
-    requireValid(fields[i] === name && attributes.includes(fields[i + 1]), incomplete)
-    values.set(fields[i + 1], fields[i + 2])
-  }
-  requireValid(values.size === attributes.length, incomplete)
-  const off = key => ['unset', 'unspecified'].includes(values.get(key))
-  requireValid(['binary', 'filter', 'working-tree-encoding', 'ident'].every(off) &&
-    !['diff', 'text'].some(key => values.get(key) === 'unset'), unsupported)
-  return values.get('eol')
-}
-
 function asText(bytes) {
-  requireValid(bytes.length <= fileLimit, incomplete)
-  requireValid(isUtf8(bytes) && !bytes.includes(0), unsupported)
+  const problem = textProblem(bytes)
+  requireValid(!problem, problem === 'limit' ? incomplete : unsupported)
   const text = bytes.toString('utf8')
   requireValid(!/\r(?!\n)/.test(text) && !(text.includes('\r\n') && /(^|[^\r])\n/.test(text)), unsupported)
-  let lines = Number(text.length > 0 && !text.endsWith('\n'))
-  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) {
-    requireValid(++lines <= 30000, incomplete)
-  }
   return text
-}
-
-// Keep line terminators as part of their line. A missing final newline must
-// travel with the selected edit. Limit the anchor search to a small window:
-// when edits are too far apart to realign, show the remaining change as one
-// block rather than allocating a quadratic table or writing a temporary diff.
-function changedBlocks(current, historical) {
-  const lines = text => text.match(/[^\n]*\n|[^\n]+$/g) || []
-  const a = lines(current)
-  const b = lines(historical)
-  let endA = a.length
-  let endB = b.length
-  while (endA && endB && a[endA - 1] === b[endB - 1]) { endA--; endB-- }
-  const blocks = []
-  let i = 0
-  let j = 0
-  let offset = 0
-  while (i < endA || j < endB) {
-    if (i < endA && j < endB && a[i] === b[j]) { offset += a[i++].length; j++; continue }
-    let nextA = endA
-    let nextB = endB
-    if (blocks.length < 199) {
-      search: for (let distance = 1; distance <= 64; distance++) {
-        for (let skip = 0; skip <= distance; skip++) {
-          const x = i + skip
-          const y = j + distance - skip
-          if (x < endA && y < endB && a[x] === b[y]) {
-            nextA = x
-            nextB = y
-            break search
-          }
-        }
-      }
-    }
-    const before = a.slice(i, nextA).join('')
-    const after = b.slice(j, nextB).join('')
-    const header = '@@ -' + (i + Number(nextA > i)) + ',' + (nextA - i) +
-      ' +' + (j + Number(nextB > j)) + ',' + (nextB - j) + ' @@'
-    blocks.push({ index: blocks.length, header, before, after, offset })
-    offset += before.length
-    i = nextA
-    j = nextB
-  }
-  if (!blocks.length) blocks.push({ index: 0, header: '@@ -0,0 +0,0 @@', before: '', after: '', offset: 0 })
-  return blocks
 }
 
 function assemble(view, selection) {
@@ -184,8 +120,7 @@ class HistoryRestore {
 
   async readBytes(cwd, argv, label, maxOutputBytes) {
     const { record, stdout } = await this.commands.runCapturingBytes({
-      cwd, argv, intent: label, source: 'background', retainOutput: false, maxOutputBytes,
-      env: { GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' },
+      cwd, argv, intent: label, source: 'background', maxOutputBytes,
     })
     requireValid(record.ok && !record.outputTruncated, record.outputTruncated ? incomplete : readFailed)
     return stdout
@@ -201,8 +136,7 @@ class HistoryRestore {
     requireValid(!name.split('/').some(part => /^(?:git~1|con|nul|aux|prn|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)))
     const git = resolveGitDirectory(root)
     requireValid(git)
-    requireValid(!this.repository.operationInProgress(root) &&
-      !['BISECT_START', 'BISECT_LOG', 'sequencer'].some(marker => fs.existsSync(path.join(git, marker))), busy)
+    requireValid(!this.repository.operationInProgress(root) && !hasPendingSequence(git), busy)
     const directory = directoryKey(root, name)
     const operation = operationKey(root)
     const index = indexKey(git)
@@ -230,7 +164,10 @@ class HistoryRestore {
     ])
     requireValid(!conflicts, busy)
     const stagedEntry = entry(indexed, name, true)
-    const attr = eolAttribute(attrs, name)
+    const text = textAttributes(attrs, [name])
+    requireValid(text, incomplete)
+    const attr = text.get(name)
+    requireValid(attr != null, unsupported)
     const [base, blob] = await waitForGitReads([
       head === sha ? raw : read(tree(head)),
       this.readBytes(root, ['cat-file', 'blob', historicalEntry.id], source, fileLimit),
@@ -281,6 +218,8 @@ class HistoryRestore {
     }
     if (request !== this.request) return this.reject(expired)
     const blocks = changedBlocks(view.current, view.historical)
+    // Restoring a missing empty file is a real creation with no changed lines.
+    if (!blocks.length) blocks.push({ index: 0, header: '@@ -0,0 +0,0 @@', before: '', after: '', offset: 0 })
     const operationId = this.commands.createOperationId()
     const timer = setTimeout(() => this.cancel(operationId), lifetime)
     timer.unref?.()

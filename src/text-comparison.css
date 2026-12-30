@@ -1,0 +1,18 @@
+.restore-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.restore-side { padding: 9px 12px; }
+.restore-side + .restore-side { border-left: 1px solid var(--line); }
+.restore-side:only-child { grid-column: 1 / -1; }
+.restore-columns[data-highlighted="true"] [data-side="before"] { background: var(--red-wash); }
+.restore-columns[data-highlighted="true"] [data-side="after"] { background: var(--green-wash); }
+.restore-side span, .restore-side em, .restore-side small {
+  display: block;
+  color: var(--muted);
+  font: var(--font-secondary)/1.5 system-ui, sans-serif;
+}
+.restore-side pre {
+  font: var(--font-diff)/var(--line-diff) var(--mono);
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}

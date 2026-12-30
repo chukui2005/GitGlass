@@ -9,6 +9,7 @@
 | 安装或升级 GitGlass | [下载安装](../README.zh-CN.md#下载与安装) · [安装版和便携版的更新差异](updates.md) |
 | 切换多个仓库或重启后继续工作 | [仓库标签](design.md#在仓库之间切换) · [本地会话恢复](design.md#重启后继续工作) · [更新后恢复](updates.md#restoring-a-workspace-after-an-update) |
 | 保留当前改动并在另一条分支工作 | [创建和打开工作树](design.md#并行处理同一仓库的两个任务) · [锁定和移除](design.md#锁定和移除工作树) |
+| 审阅 AI 或其他工具运行期间的修改 | [记录检查点和分组提交](design.md#审阅一次任务的改动) · [任务检查点规范](../openspec/specs/task-checkpoints/spec.md) |
 | 只提交文件中的一处修改 | [第一次提交](design.md#第一次提交) · [部分暂存的边界](../openspec/specs/staging/spec.md) |
 | 找回历史代码或检查图像变化 | [搜索代码变更](design.md#搜索代码变更) · [对比图片](design.md#对比图片) · [恢复文件或选中的块](design.md#从历史恢复文件) |
 | 临时切换任务或处理冲突 | [搁置与恢复](design.md#临时切换任务) · [三栏冲突编辑器](design.md#处理冲突) · [恢复遴选或变基](design.md#恢复遴选或变基) |
@@ -31,6 +32,7 @@
 | [仓库标签与会话](../openspec/specs/workspace-sessions/spec.md) | [启动与会话](architecture.md#startup-and-workspace-state) | [repository-context](../electron/repository-context.cjs) · [workspace-session](../electron/workspace-session.cjs) | [仓库隔离](../tests/integration/repository-context.integration.test.cjs) · [窗口重启](../tests/ui/workspace-main.test.cjs) |
 | [并行工作树](../openspec/specs/linked-worktrees/spec.md) | [清单与操作](architecture.md#linked-worktrees) | [worktree-service](../electron/worktree-service.cjs) · [worktree-removal](../electron/worktree-removal.cjs) | [创建](../tests/integration/worktree-create.integration.test.cjs) · [移除](../tests/integration/worktree-manage.integration.test.cjs) · [窗口联调](../tests/ui/worktree-window.test.cjs) |
 | [命令账本](../openspec/specs/command-ledger/spec.md) | [命令记录](architecture.md#commandrecord-is-the-audit-boundary) | [git-command-service](../electron/git-command-service.cjs) | [输出和超时](../tests/unit/git-command-service.test.cjs) · [操作指引](../tests/ui/recovery-ledger.test.mjs) |
+| [任务检查点](../openspec/specs/task-checkpoints/spec.md) | [区间差异与提交接续](architecture.md#task-checkpoints) | [checkpoint-service](../electron/checkpoint-service.cjs) | [真实 Git 回归](../tests/integration/checkpoints.integration.test.cjs) |
 | [暂存与提交](../openspec/specs/staging/spec.md) | [行与块](architecture.md#line-staging-inside-one-hunk) | [repository-service](../electron/repository-service.cjs) · [patch-hunks](../electron/patch-hunks.cjs) | [按块](../tests/integration/hunk-stage.integration.test.cjs) · [按行](../tests/integration/line-stage.integration.test.cjs) · [撤销](../tests/integration/line-unstage.integration.test.cjs) |
 | [历史与逐行追溯](../openspec/specs/history-review/spec.md) | [历史查询](architecture.md#history-and-review) · [分支比较](design.md#比较分支) | [repository-service](../electron/repository-service.cjs) · [git-blame](../electron/git-blame.cjs) | [筛选](../tests/integration/history-query.integration.test.cjs) · [比较提交](../tests/integration/history-review.integration.test.cjs) · [比较分支](../tests/integration/branch-comparison.integration.test.cjs) · [逐行追溯](../tests/integration/blame.integration.test.cjs) |
 | [分支与远程同步](../openspec/specs/remote-sync/spec.md) | [同步检查](architecture.md#branches-and-remotes) | [repository-service](../electron/repository-service.cjs) | [同步](../tests/integration/remote-sync.integration.test.cjs) · [上游](../tests/integration/remote-upstream.integration.test.cjs) |

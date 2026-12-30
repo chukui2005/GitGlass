@@ -2,6 +2,7 @@ import { githubMessages } from "./github-messages.js";
 import { imageMessages } from "./image-messages.js";
 import { historyCodeSearchMessages } from "./history-code-search-messages.js";
 import { historyRestoreReasons } from "./history-restore-reasons.js";
+import { checkpointMessages } from "./checkpoint-messages.js";
 
 // A tiny, dependency-free message catalog. The Chinese source string is also
 // the lookup key: every screen keeps its original wording in the code, and a
@@ -13,6 +14,7 @@ export const MESSAGES = {
   ...imageMessages,
   ...historyCodeSearchMessages,
   ...historyRestoreReasons,
+  ...checkpointMessages,
   "核对图片版本": "Resolve image versions",
   "结果不完整": "Partial results",
   "读取图片内容": "Read image data",

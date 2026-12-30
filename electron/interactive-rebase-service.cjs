@@ -26,6 +26,7 @@ const os = require('node:os')
 const { CommitSafetyService, CONTROL_CHARACTERS, MAX_AFFECTED_PATHS, COMMIT_READ_BYTES, isCommitId, parseNameOnly } = require('./commit-safety-service.cjs')
 const { parseCommits, parseNameStatusZ } = require('./git-parsers.cjs')
 const { resolveGitDirectory } = require('./repository-service.cjs')
+const { fileDirectoryPairs } = require('./file-args.mjs')
 
 const REBASE_INTENT = 'Start interactive rebase'
 const PREVIEW_EXPIRED = '这份预览已过期，请重新预览后再执行。'
@@ -157,13 +158,7 @@ function shellSingleQuote(value) {
  * @returns {string} 冲突的路径，没有冲突时返回空字符串
  */
 function fileDirectoryCollision(paths) {
-  const entries = new Set(paths)
-  for (const entry of entries) {
-    for (let slash = entry.lastIndexOf('/'); slash > 0; slash = entry.lastIndexOf('/', slash - 1)) {
-      const parent = entry.slice(0, slash)
-      if (entries.has(parent)) return parent
-    }
-  }
+  for (const [parent] of fileDirectoryPairs(new Set(paths))) return parent
   return ''
 }
 

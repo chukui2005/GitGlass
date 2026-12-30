@@ -23,6 +23,7 @@ const { StashService } = require('./stash-service.cjs')
 const { MergeService } = require('./merge-service.cjs')
 const { ConflictService } = require('./conflict-service.cjs')
 const { BranchComparison } = require('./branch-comparison.cjs')
+const { CheckpointService } = require('./checkpoint-service.cjs')
 const { searchHistoryCode } = require('./history-code-search.cjs')
 const { compareImages } = require('./image-comparison.cjs')
 const { HistoryRestore } = require('./history-restore.cjs')
@@ -60,7 +61,7 @@ const WATCH_SILENCE_MS = 1500
 // events still are, so reads silence only `index` instead of everything.
 const WATCH_INDEX_SILENCE_MS = 1000
 const REPOSITORY_WRITE_CHANNELS = new Set([
-  'history:restore:execute',
+  'history:restore:execute', 'checkpoint:execute',
   'worktree:execute',
   'git:operate',
   'hunk:apply',
@@ -101,6 +102,7 @@ const REPOSITORY_WRITE_CHANNELS = new Set([
 
 let mainWindow
 let workspace
+const checkpoints = new Map()
 let context
 let recentRepositories = null
 let watcher = null
@@ -174,6 +176,7 @@ function startWatching(repositoryPath) {
 const EXCLUSIVE_CHANNELS = new Set([
   'history:restore:preview',
   'github:connect', 'github:disconnect', 'github:prepare', 'github:execute', 'github:open',
+  'checkpoint:start', 'checkpoint:end', 'checkpoint:inspect', 'checkpoint:prepare', 'checkpoint:cancel',
   'worktree:open', 'worktree:choose-parent',
   ...REPOSITORY_WRITE_CHANNELS, 'repo:choose', 'repo:open', 'workspace:close', 'workspace:restore', 'editor:open',
 ])
@@ -307,6 +310,7 @@ function createServices(root) {
     repository, commandService, merge,
     conflict: new ConflictService(repository),
     comparison: new BranchComparison(repository),
+    checkpoint: new CheckpointService(repository, checkpoints),
     historyRestore: new HistoryRestore(repository),
     github,
     dispose: () => github.disconnect(),
@@ -321,7 +325,10 @@ function createServices(root) {
 }
 
 function workspaceSnapshot(includeDrafts = false) {
-  return { ...workspace.snapshot(includeDrafts), generation: context.generation, updateProblem: updateRecovery.status }
+  return {
+    ...workspace.snapshot(includeDrafts), generation: context.generation, updateProblem: updateRecovery.status,
+    ...(context.active.checkpoint.point && { checkpointActive: true }),
+  }
 }
 
 handleUpdate('workspace:get', () => ({
@@ -349,6 +356,7 @@ handleScoped('workspace:close', async (_scope, root) => {
     result = await context.closeActive([...workspace.tabs.keys()], beforeActivate)
     if (!result.ok) return result
   } else updateRecovery.acknowledge(root)
+  checkpoints.delete(root)
   workspace.forget(root)
   return { ...result, workspace: workspaceSnapshot() }
 })
@@ -358,6 +366,16 @@ async function chooseRepository() {
   if (choice.canceled || !choice.filePaths[0]) return { canceled: true }
   return openRepository(choice.filePaths[0])
 }
+
+handleRepository('checkpoint:status', ({ checkpoint }) => checkpoint.status())
+handleRepository('checkpoint:start', ({ checkpoint }, title) => checkpoint.start(title))
+handleRepository('checkpoint:end', ({ checkpoint }, id) => checkpoint.end(id))
+handleRepository('checkpoint:inspect', ({ checkpoint }, id) => checkpoint.inspect(id))
+handleRepository('checkpoint:release', ({ checkpoint }, id) => checkpoint.release(id))
+handleRepository('checkpoint:detail', ({ checkpoint }, id, file) => checkpoint.detail(id, file))
+handleRepository('checkpoint:prepare', ({ checkpoint }, id, paths) => checkpoint.prepare(id, paths))
+handleRepository('checkpoint:cancel', ({ checkpoint }, id) => checkpoint.cancel(id))
+handleRepository('checkpoint:execute', ({ checkpoint }, id) => checkpoint.execute(id))
 
 handleRepository('repo:choose', chooseRepository)
 handleRepository('repo:open', (_scope, candidate) => openRepository(candidate, true))

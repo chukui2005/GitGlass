@@ -284,7 +284,8 @@ class GitCommandService {
   // out of the ledger, including on errors. Never return a partial file.
   async runCapturingBytes(request) {
     let stdout = Buffer.alloc(0)
-    const { record } = await this.execute({ ...request, retainOutput: false, filterStdout: null }, bytes => { stdout = bytes })
+    const env = { ...request.env, GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' }
+    const { record } = await this.execute({ ...request, env, retainOutput: false, filterStdout: null }, bytes => { stdout = bytes })
     return { record, stdout }
   }
 

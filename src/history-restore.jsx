@@ -1,19 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { WorkspaceDialog } from "./workspace-tabs.jsx";
 import { useI18n } from "./i18n.js";
+import { TextComparison } from "./text-comparison.jsx";
 import "./history-restore.css";
-
-function TextSide({ label, text }) {
-  const { t } = useI18n();
-  return (
-    <div className="restore-side">
-      <span>{label}</span>
-      {text ? (
-        <pre dir="ltr">{text}{!text.endsWith("\n") && <small>{t("末尾没有换行")}</small>}</pre>
-      ) : <em>{t("无内容")}</em>}
-    </div>
-  );
-}
 
 export default function HistoryRestore({ api, request, onClose, onRestored }) {
   const { t } = useI18n();
@@ -113,10 +102,8 @@ export default function HistoryRestore({ api, request, onClose, onRestored }) {
                     onChange={() => toggle(block.index)} />
                   <code>{block.header}</code>
                 </label>
-                <div className="restore-columns">
-                  <TextSide label={t("当前工作区")} text={block.before} />
-                  <TextSide label={t("历史版本")} text={block.after} />
-                </div>
+                <TextComparison before={block.before} after={block.after} highlighted={selected.includes(block.index)}
+                  left={t("当前工作区")} right={t("历史版本")} />
               </section>
             ))}
           </div>
