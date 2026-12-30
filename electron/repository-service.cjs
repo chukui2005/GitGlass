@@ -55,6 +55,16 @@ function completeLines({ stdout, outputTruncated }) {
   return outputTruncated ? stdout.slice(0, stdout.lastIndexOf('\n') + 1) : stdout
 }
 
+// Only the hash prefix and the subject/author/email fields are searchable.
+// Most sparse queries can skip allocating a field array for this commit.
+function matchesHistoryHeader(header, needle) {
+  if (header.startsWith(needle)) return true
+  const lower = header.toLowerCase()
+  if (!lower.includes(needle)) return false
+  const [, , , subject, author, email] = lower.split('\x1f', 6)
+  return subject?.includes(needle) || author?.includes(needle) || email?.includes(needle)
+}
+
 // Git combines --grep and --author with AND. Read each scoped commit once
 // instead, preserving topological order and limiting results *after* matching.
 function historySearch(keyword) {
@@ -65,48 +75,49 @@ function historySearch(keyword) {
   let tail = ''
   let match = false
   let count = 0
-  let truncated = false
-  const filter = (chunk) => {
-    if (truncated) return ''
+  let skipped = false
+  const atLimit = () => count > HISTORY_QUERY_LIMIT
+  const filter = (chunk, stopReading) => {
+    if (atLimit()) return ''
     const parts = decoder.write(chunk).split('\0')
     let output = ''
-    for (const [index, part] of parts.entries()) {
+    for (let index = 0; index < parts.length; index++) {
+      const part = parts[index]
       const complete = index < parts.length - 1
       if (!body) {
-        header += part
-        // Preserve earlier complete matches, including those received in this chunk.
-        if (header.length > 1024 * 1024) {
-          header = ''
-          truncated = true
-          break
+        // Drop just the oversized record and resume at the next NUL-delimited pair.
+        if (header !== null) {
+          if (header.length + part.length > 1024 * 1024) {
+            header = null
+            skipped = true
+          } else header += part
         }
         if (!complete) continue
-        header = header.trimStart()
-        const [hash, , , subject, author, email] = header.split('\x1f')
-        match = hash.startsWith(needle) || [subject, author, email].some(value => value?.toLowerCase().includes(needle))
+        if (header !== null) header = header.trimStart()
+        match = header !== null && matchesHistoryHeader(header, needle)
         body = true
       } else {
         // Keep only enough overlap to match text spanning two UTF-8 chunks.
-        if (!match) {
+        if (header !== null && !match) {
           const text = tail + part.toLowerCase()
           match = text.includes(needle)
-          tail = text.slice(-needle.length)
+          if (!complete) tail = text.slice(-needle.length)
         }
         if (!complete) continue
         if (match) {
-          if (++count > HISTORY_QUERY_LIMIT) {
-            truncated = true
-            break
-          }
+          count++
+          if (atLimit()) break
           output += header + '\n'
         }
         header = tail = ''
         body = false
       }
     }
+    // Collect the complete rows from this chunk even if the reader stops.
+    if (atLimit() && typeof stopReading === 'function') stopReading()
     return output
   }
-  return { filter, get truncated() { return truncated } }
+  return { filter, get truncated() { return skipped || atLimit() }, get limitReached() { return atLimit() } }
 }
 // eslint-disable-next-line no-control-regex -- strips control characters from git output on purpose
 const controlCharacter = /[\u0000-\u001f\u007f]/
@@ -1181,9 +1192,10 @@ class RepositoryService {
     const record = await this.commands.run({ argv: scopedArgs, intent: 'Query commit history', source: 'background', cwd: this.cwd,
       ...(search && { filterStdout: search.filter, maxOutputBytes: 1024 * 1024 }) })
     const emptyHistory = !record.ok && /does not have any commits|ambiguous argument|unknown revision|fatal: .*(does not have any commits)/i.test(record.stderr || '')
-    const commits = record.ok ? parseCommits(completeLines(record)) : []
+    const ok = record.ok || (search?.limitReached && record.stoppedAtLimit === true && !record.timedOut)
+    const commits = ok ? parseCommits(completeLines(record)) : []
     const truncated = record.outputTruncated === true || Boolean(search?.truncated) || commits.length > HISTORY_QUERY_LIMIT
-    return { ok: record.ok, commits: commits.slice(0, HISTORY_QUERY_LIMIT), filters, limit: HISTORY_QUERY_LIMIT, truncated, record, reason: record.ok ? '' : emptyHistory ? '此仓库还没有提交记录。' : '无法读取提交历史。请检查筛选条件后重试；诊断信息已保留在命令账本。' }
+    return { ok: Boolean(ok), commits: commits.slice(0, HISTORY_QUERY_LIMIT), filters, limit: HISTORY_QUERY_LIMIT, truncated, record, reason: ok ? '' : emptyHistory ? '此仓库还没有提交记录。' : '无法读取提交历史。请检查筛选条件后重试；诊断信息已保留在命令账本。' }
   }
 
   async verifyHistoryCommit(hash) {
