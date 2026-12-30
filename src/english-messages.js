@@ -1,4 +1,5 @@
 import { githubMessages } from "./github-messages.js";
+import { diagnosticsMessages } from "./diagnostics-messages.js";
 import { imageMessages } from "./image-messages.js";
 import { historyCodeSearchMessages } from "./history-code-search-messages.js";
 import { historyRestoreReasons } from "./history-restore-reasons.js";
@@ -11,6 +12,7 @@ import { checkpointMessages } from "./checkpoint-messages.js";
 // keys — they are never translated.
 export const MESSAGES = {
   ...githubMessages,
+  ...diagnosticsMessages,
   ...imageMessages,
   ...historyCodeSearchMessages,
   ...historyRestoreReasons,
@@ -318,9 +320,9 @@ export const MESSAGES = {
   "无法读取完整的工作树和分支清单。请检查 Git 版本、仓库和命令账本后重试。": "Couldn’t read the full list of worktrees and branches. Check your Git version, repository and command ledger.",
   "无法确认工作树目录与仓库的关联。请检查路径或在 Git 中修复后重试。": "Couldn’t verify the link to this repository. Check the path or repair the registration in Git.",
   "工作树有改动、未跟踪或忽略的内容。请先在该目录核对并处理。": "This worktree contains changes, untracked or ignored content. Review the folder before removing it.",
-  "无法完整核实工作树中的文件和索引，已阻止移除。": "Couldn’t verify every file and index entry. Removal blocked.",
+  "无法完整核实工作树中的文件和索引，已停止操作。": "Couldn’t verify every file and index entry. Operation stopped.",
   "工作树有未完成的 Git 操作或锁文件，请先处理。": "Finish the Git operation or resolve the lock file before continuing.",
-  "工作树包含子模块、链接、特殊索引标记或过滤器，无法安全移除。": "Submodules, links, special index flags or filters prevent safe removal.",
+  "工作树包含子模块、链接、特殊索引标记或过滤器，无法安全继续。": "Submodules, links, special index flags or filters prevent this operation.",
   "工作树的目录、分支或提交已变化，请重新预览。": "The worktree location, branch or commit changed. Preview again.",
   "工作树仍在标签中打开。请先关闭对应标签。": "This worktree is still open. Close its tab first.",
   "工作树已锁定，请先解锁。": "Unlock this worktree before removing it.",

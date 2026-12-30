@@ -8,6 +8,7 @@ const UNAVAILABLE = '无法确认工作树目录与仓库的关联。请检查�
 const OID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const LOCAL = 'refs/heads/'
 const INVENTORY_LIMIT = 2 * 1024 * 1024
+const REMOTE = 'refs/remotes/'
 const BRANCHES = ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(objecttype)%00%(symref)%00', 'refs/heads']
 
 class WorktreeError extends Error {}
@@ -29,10 +30,10 @@ function absolutePath(value) {
   return path.resolve(value)
 }
 
-function localBranch(ref) {
-  check(ref?.startsWith(LOCAL) && ref.length > LOCAL.length && !/[ ~^:?*[\\]/.test(ref) &&
+function branchName(ref, prefix = LOCAL) {
+  check(typeof ref === 'string' && ref.startsWith(prefix) && ref.length > prefix.length && !/[ ~^:?*[\\]/.test(ref) &&
     !/[\r\n\t]/.test(ref) && !ref.includes('..') && !ref.includes('@{') && !ref.includes('//'))
-  return ref.slice(LOCAL.length)
+  return ref.slice(prefix.length)
 }
 
 // -z leaves spaces, quotes, tabs and even newlines in paths and lock reasons
@@ -60,7 +61,7 @@ function parseWorktrees(raw) {
     const bare = attributes.has('bare')
     const detached = attributes.has('detached')
     const head = attributes.get('HEAD') || ''
-    const branch = attributes.has('branch') ? localBranch(attributes.get('branch')) : ''
+    const branch = attributes.has('branch') ? branchName(attributes.get('branch')) : ''
     if (bare) check(index === 0 && attributes.size === 1)
     else check(OID.test(head) && detached !== Boolean(branch))
     return {
@@ -71,30 +72,44 @@ function parseWorktrees(raw) {
   })
 }
 
-function parseLocalBranches(raw, trees) {
+function parseBranchRefs(raw, remotes = false) {
   check(typeof raw === 'string' && !raw.includes('\ufffd'))
+  if (!raw) return []
+  check(raw.endsWith('\0\n'))
+  const seen = new Set()
+  return raw.slice(0, -2).split('\0\n').map(line => {
+    const values = line.split('\0')
+    const [ref, oid, type, symref] = values
+    const name = branchName(ref, remotes && ref.startsWith(REMOTE) ? REMOTE : LOCAL)
+    check(values.length === 4 && OID.test(oid) && type === 'commit' && !seen.has(ref))
+    seen.add(ref)
+    return { ref, oid, name, symbolic: Boolean(symref) }
+  })
+}
+
+function parseLocalBranches(raw, trees) {
   const occupation = new Map()
   for (const tree of trees) {
     if (!tree.branch) continue
     if (!occupation.has(tree.branch)) occupation.set(tree.branch, [])
     occupation.get(tree.branch).push(tree.path)
   }
-  const seen = new Set()
-  if (!raw) return []
-  check(raw.endsWith('\0\n'))
-  return raw.slice(0, -2).split('\0\n').map(line => {
-    const values = line.split('\0')
-    const [ref, head, type, symref] = values
-    const name = localBranch(ref)
-    check(values.length === 4 && OID.test(head) && type === 'commit' && !seen.has(name))
-    seen.add(name)
-    return { name, head, symbolic: Boolean(symref), occupied: occupation.get(name) || [] }
-  })
+  return parseBranchRefs(raw).map(({ name, oid, symbolic }) => ({
+    name, head: oid, symbolic, occupied: occupation.get(name) || [],
+  }))
+}
+
+function localGitEnvironment(cwd) {
+  return {
+    GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1',
+    GIT_LFS_SKIP_SMUDGE: '1', GIT_OPTIONAL_LOCKS: '0', GIT_CEILING_DIRECTORIES: path.dirname(cwd),
+  }
 }
 
 async function readGit(repository, cwd, argv, intent, reason = INCOMPLETE, input = null) {
   const { record, stdout } = await repository.commands.runCapturingOutput({
     cwd, argv, intent, source: 'background', maxOutputBytes: INVENTORY_LIMIT, retainOutput: false, input,
+    env: localGitEnvironment(cwd),
   })
   check(record.ok && !record.outputTruncated && !stdout.includes('\ufffd'), reason)
   return stdout
@@ -184,7 +199,31 @@ async function inspectWorktrees(repository, isOpen) {
   return { trees: entries, branches, commonId, common, active, identities }
 }
 
+const MAX_AGE_MS = 5 * 60 * 1000
+
+function failure(error, fallback) {
+  return { ok: false, reason: error instanceof WorktreeError ? error.message : fallback }
+}
+
+async function removedTree(trees, root) {
+  if (trees.some(tree => keyOf(tree.path) === keyOf(root))) return false
+  try {
+    await fs.lstat(root)
+    return false
+  } catch (error) { return error.code === 'ENOENT' }
+}
+
+async function verifyTarget(repository, inventory, root, reason = UNAVAILABLE) {
+  const tree = inventory.trees.find(entry => entry.path === root)
+  check(tree?.available, reason)
+  const { gitDir, common } = await resolveTree(repository, tree.path)
+  check(keyOf(common) === keyOf(inventory.common) &&
+    keyOf(gitDir) === keyOf(inventory.identities.get(tree.path).gitDir), reason)
+  return tree
+}
+
 module.exports = {
+  BRANCHES, OID, parseBranchRefs, branchName, REMOTE, localGitEnvironment, verifyTarget, removedTree, failure, MAX_AGE_MS,
   inspectWorktrees, parseWorktrees, parseLocalBranches, resolveTree, identifyTree,
-  readGit, identifyDirectory, keyOf, WorktreeError, check, INCOMPLETE, UNAVAILABLE,
+  readGit, identifyDirectory, readPointer, keyOf, WorktreeError, check, INCOMPLETE, UNAVAILABLE,
 }
