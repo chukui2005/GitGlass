@@ -12,6 +12,16 @@ describe('GitHub connection boundary', () => {
     expect(await runDetail(client, run.id)).toMatchObject({ run: { id: run.id }, jobsDenied: true })
   })
 
+  it('finds timeout steps for a timed-out run without reading other attempts', async () => {
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ ...run, conclusion: 'timed_out' }))
+      .mockResolvedValueOnce(Response.json({ total_count: 1, jobs: [
+        { id: 21, name: 'Build', conclusion: 'timed_out', steps: [{ name: 'Tests', conclusion: 'timed_out' }] },
+      ] }))
+    const client = new GitHubClient('test/repo', '', request)
+    expect((await runDetail(client, run.id)).jobs).toEqual([{ id: 21, name: 'Build', steps: ['Tests'] }])
+    expect(request.mock.calls[1][0]).toContain('/attempts/1/jobs')
+  })
+
   it('never enables merging when a successful first run is only part of the checks', async () => {
     const request = vi.fn().mockResolvedValueOnce(Response.json({
       number: 3, state: 'open', mergeable: true, mergeable_state: 'clean', head: { ref: 'topic', sha, repo: { full_name: 'test/repo' } },
@@ -61,6 +71,13 @@ describe('GitHub connection boundary', () => {
     expect(request.mock.calls[0][1].headers).not.toHaveProperty('Authorization')
     client.close()
     await expect(client.call('')).rejects.toThrow('session')
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats an unreadable success response to a write as uncertain', async () => {
+    const request = vi.fn(async () => new Response('ok', { headers: { 'content-length': '9000000' } }))
+    const client = new GitHubClient('test/repo', '', request)
+    await expect(client.call('/pulls', 'POST')).rejects.toThrow('uncertain')
     expect(request).toHaveBeenCalledTimes(1)
   })
 

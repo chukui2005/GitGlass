@@ -79,7 +79,9 @@ class GitHubClient {
         const reasons = { 401: 'auth', 403: 'denied', 404: 'missing', 405: 'blocked', 409: 'stale', 422: 'invalid' }
         throw new GitHubFault(reasons[status] || (method === 'GET' ? 'network' : 'uncertain'))
       }
-      return await readJson(response)
+      if (method === 'GET') return await readJson(response)
+      // An unreadable success response cannot establish the outcome of a write.
+      return readJson(response).catch(() => { throw new GitHubFault('uncertain') })
     } catch (error) {
       if (error instanceof GitHubFault) throw error
       // Never propagate headers, response bodies or the request URL to IPC.

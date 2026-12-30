@@ -1,12 +1,18 @@
 const { isDeepStrictEqual } = require('node:util')
 const { GitHubClient, GitHubFault, githubSlug, check } = require('./github-client.cjs')
-const { githubPage, readView, sha, text } = require('./github-views.cjs')
+const { githubPage, readView, repositoryInfo, sha, text } = require('./github-views.cjs')
 const { prepareAction, executeAction } = require('./github-actions.cjs')
 
 const intent = { create: 'Create pull request', merge: 'Merge pull request', rerun: 'Rerun failed jobs' }
 
 function failed(error) {
   return { ok: false, reason: error instanceof GitHubFault ? error.message : 'unavailable' }
+}
+
+function auditTarget(slug, action, target) {
+  if (action.kind === 'rerun') return slug + '/actions/runs/' + action.id + '/attempts/' + action.attempt
+  const number = target?.id || action.id
+  return number ? slug + '#' + number : slug + '@' + action.sha.slice(0, 10)
 }
 
 function hasRemote(remotes, { remote, slug }) {
@@ -76,14 +82,11 @@ class GitHubService {
       const local = await this.local()
       check(hasRemote(local.remotes, { remote, slug }), 'local')
       client = new GitHubClient(slug, token, this.request)
-      const [meta, account] = await Promise.all([client.call(''), token ? client.call('/user') : null])
-      check(meta.full_name?.toLowerCase() === slug.toLowerCase(), 'stale')
+      const [repo, account] = await Promise.all([repositoryInfo(client), token ? client.call('/user') : null])
       const login = text(account?.login)
       check(!token || login, 'auth')
-      const mergeMethods = ['rebase', 'squash', 'merge'].filter(method =>
-        login && meta.permissions?.push !== false && meta['allow_' + method + (method === 'merge' ? '_commit' : '_merge')] === true)
       const summary = {
-        slug, remote, login, defaultBranch: text(meta.default_branch), mergeMethods,
+        slug, remote, login, defaultBranch: repo.defaultBranch, mergeMethods: login ? repo.mergeMethods : [],
         id: this.repository.commands.createOperationId(),
       }
       this.session = { client, summary }
@@ -140,8 +143,10 @@ class GitHubService {
       const lifetime = 5 * 60 * 1000
       const timer = setTimeout(() => this.cancel(operationId), lifetime)
       timer.unref?.()
-      this.pending = { action, operationId, expires: Date.now() + lifetime, timer }
-      return { plan: { ...action, operationId, slug: session.summary.slug } }
+      this.pending = { action, operationId, slug: session.summary.slug, expires: Date.now() + lifetime, timer }
+      const plan = { ...action, operationId, slug: session.summary.slug }
+      if ('checks' in plan) delete plan.checks
+      return { plan }
     }, input?.kind === 'create')
   }
 
@@ -155,12 +160,8 @@ class GitHubService {
       reject({ ...request, intent: 'Confirm GitHub action' })
       return { ok: false, reason: 'expired' }
     }
-    const { action } = plan
+    const { action, slug } = plan
     const creating = action.kind === 'create'
-    const audit = {
-      ...request, operationId, intent: intent[action.kind],
-      target: action.id ? '#' + action.id : action.sha.slice(0, 10),
-    }
     let submitted = false
     const result = await this.withSession(sessionId, async (session, local) => {
       check(Date.now() < plan.expires, 'expired')
@@ -177,8 +178,10 @@ class GitHubService {
       const target = await executeAction(session.client, action, () => { submitted = true })
       return { target }
     }, creating)
-    if (submitted) commands.recordOutcome({ ...audit, ok: result.ok, displayNote: 'GitHub API' })
-    else reject(audit)
+    const audit = { ...request, operationId, intent: intent[action.kind], target: auditTarget(slug, action, result.target) }
+    if (submitted) {
+      commands.recordOutcome({ ...audit, ok: result.ok, uncertain: result.reason === 'uncertain', displayNote: 'GitHub API' })
+    } else reject(audit)
     return result
   }
 }

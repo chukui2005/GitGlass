@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { mountWorkspace } from '../support/workspace-fixture.mjs'
 import { LedgerEntry } from '../../src/workbench-ui.jsx'
 import { redactedLedgerSummary } from '../../src/workbench-ledger.js'
-import { GitHubPreview } from '../../src/github-details.jsx'
+import { GitHubPreview, RunDetail } from '../../src/github-details.jsx'
 import GitHubLauncher from '../../src/github-watch.jsx'
 
 const remote = { remote: 'origin', slug: 'example/editor' }
@@ -96,6 +96,13 @@ it('shows which failed run and attempt a rerun will use', () => {
   expect(screen.getByText(/#4/)).toHaveTextContent('第 2 次运行')
 })
 
+it('shows the failed step for a timeout without offering a rerun', () => {
+  const data = { run: { ...run, state: 'completed', conclusion: 'timed_out' }, jobs: [{ id: 4, name: 'Build', steps: ['Lint'] }] }
+  render(createElement(RunDetail, { data, session }))
+  expect(screen.getByText('Lint')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '预览重跑' })).toBeNull()
+})
+
 async function trackAndClose(user) {
   await user.click(await screen.findByRole('button', { name: '工作流' }))
   await user.click(await screen.findByText(/Windows tests/))
@@ -151,24 +158,25 @@ it('shows the GitHub link instead of merge controls for a fork', async () => {
   expect(button('在 GitHub 查看')).toBeEnabled()
 })
 
-it('stops tracking when a foreground refresh hits the rate limit', async () => {
+async function reopenTrackedRun() {
   const { user, gitglass } = mount()
   const trigger = await open(user)
   await trackAndClose(user)
   await open(user)
   await screen.findByRole('button', { name: '停止跟踪' })
-  gitglass.readGitHub.mockResolvedValueOnce({ ok: false, reason: 'limit' })
+  return { user, gitglass, trigger }
+}
+
+it.each([['limit', '已达到 GitHub 请求限制'], ['network', '无法连接 GitHub']])('stops tracking on a foreground %s error', async (reason, message) => {
+  const { user, gitglass, trigger } = await reopenTrackedRun()
+  gitglass.readGitHub.mockResolvedValueOnce({ ok: false, reason })
   await user.click(button('刷新 GitHub'))
-  expect(await screen.findByRole('alert')).toHaveTextContent('已达到 GitHub 请求限制')
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
   expect(trigger).toHaveAttribute('title', 'GitHub 协作')
 })
 
 it('reports a rate limit even if the dialog closed while refreshing', async () => {
-  const { user, gitglass } = mount()
-  await open(user)
-  await trackAndClose(user)
-  await open(user)
-  await screen.findByRole('button', { name: '停止跟踪' })
+  const { user, gitglass } = await reopenTrackedRun()
   let finish
   gitglass.readGitHub.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   await user.click(button('刷新 GitHub'))
@@ -186,6 +194,11 @@ it('distinguishes GitHub requests from index operations and locally rejected con
   expect(screen.getByText('GitHub 目标')).toBeVisible()
   expect(screen.queryByText('索引事务说明')).toBeNull()
   expect(redactedLedgerSummary(record)).toContain('GitHub')
+  const unknown = { ...record, ok: false, uncertain: true, target: 'example/workbench#8' }
+  view.rerender(createElement(LedgerEntry, { record: unknown }))
+  expect(screen.getAllByText('结果待核实')[0]).toBeVisible()
+  expect(screen.getByText(/请先在 GitHub 核对/)).toBeVisible()
+  expect(redactedLedgerSummary(unknown)).not.toContain('example/workbench')
   view.rerender(createElement(LedgerEntry, { record: { ...record, ok: false, rejected: true, displayNote: '未发送 GitHub 写入请求' } }))
   expect(screen.getAllByText('未发送 GitHub 写入请求')[0]).toBeVisible()
 })

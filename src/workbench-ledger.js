@@ -1,3 +1,4 @@
+import { githubProblem } from './github-labels.js'
 import { githubActions } from './github-actions.js'
 import { getActiveLanguage, t } from './i18n.js'
 
@@ -227,13 +228,21 @@ export function recoveryGuide(record, context) {
   }
 }
 
+export function recordStatus(record) {
+  if (!record) return { tone: 'good', label: t('尚无记录') }
+  if (record.rejected) return { tone: 'bad', label: t('已拒绝') }
+  if (record.uncertain) return {
+    tone: 'warn', label: t('结果待核实'),
+    hint: record.provider === 'github' ? t(githubProblem('uncertain')) : '',
+  }
+  if (record.intent === 'Search code changes' && record.outputTruncated && !record.timedOut) return { tone: 'warn', label: t('结果不完整') }
+  if (record.ok === false) return { tone: 'bad', label: t('失败') }
+  if (record.stderr) return { tone: 'warn', label: t('警告') }
+  return { tone: 'good', label: t('成功') }
+}
+
 export function recordStatusLabel(record) {
-  if (!record) return t('尚无记录')
-  // 本地校验拒绝不是一次执行失败的 Git 命令：明确区分，避免误读为已执行。
-  if (record.rejected) return t('已拒绝')
-  if (record.intent === 'Search code changes' && record.outputTruncated && !record.timedOut) return t('结果不完整')
-  if (record.ok === false) return t('失败')
-  return record.stderr ? t('警告') : t('成功')
+  return recordStatus(record).label
 }
 
 export function glanceSummary(record) {

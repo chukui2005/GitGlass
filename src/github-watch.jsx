@@ -4,6 +4,13 @@ import { GithubLogo, CheckCircle, Clock, WarningCircle, X } from "@phosphor-icon
 import { githubProblem, githubState } from "./github-labels.js";
 import { useI18n } from "./i18n.js";
 
+export function watchAfterRead(watch, owner, result, shown = false) {
+  if (!watch || watch.finished || watch.session !== owner.session) return watch;
+  if (watch.id !== owner.id && result.reason !== "limit") return watch;
+  if (result.ok && result.run?.state !== "completed") return watch;
+  return shown ? null : { ...watch, finished: true, conclusion: result.run?.conclusion, reason: result.reason };
+}
+
 function watchStatus(watch, t) {
   if (!watch) return { label: t("GitHub 协作"), Icon: GithubLogo };
   if (!watch.finished) return { label: t("正在跟踪 {name}", watch), Icon: Clock };
@@ -24,11 +31,9 @@ export default function GitHubLauncher({ api, watch, onWatch, disabled, onOpen, 
       const result = await api.readGitHub(watch.session, { view: "run", id: watch.id, summary: true })
         .catch(() => ({ ok: false, reason: "network" }));
       if (stopped) return;
-      if (!result.ok || result.run.state === "completed") {
-        onWatch({ ...watch, finished: true, conclusion: result.run?.conclusion, reason: result.reason });
-      } else {
-        timer = setTimeout(poll, watch.interval);
-      }
+      const next = watchAfterRead(watch, watch, result);
+      if (next === watch) timer = setTimeout(poll, watch.interval);
+      else onWatch(next);
     };
     timer = setTimeout(poll, watch.interval);
     return () => { stopped = true; clearTimeout(timer); };

@@ -12,6 +12,22 @@ function sha(value) {
   return value
 }
 
+function matchesRepo(client, repo) {
+  return repo?.full_name?.toLowerCase() === client.slug.toLowerCase()
+}
+
+async function repositoryInfo(client) {
+  const meta = await client.call('')
+  check(matchesRepo(client, meta), 'stale')
+  const mergeMethods = []
+  if (meta.permissions?.push === true) {
+    if (meta.allow_rebase_merge === true) mergeMethods.push('rebase')
+    if (meta.allow_squash_merge === true) mergeMethods.push('squash')
+    if (meta.allow_merge_commit === true) mergeMethods.push('merge')
+  }
+  return { defaultBranch: text(meta.default_branch), mergeMethods }
+}
+
 function pull(row) {
   return {
     number: id(row.number), title: text(row.title), author: text(row.user?.login),
@@ -61,7 +77,7 @@ function failedJob(job) {
 async function runDetail(client, runId, summary = false) {
   const run = workflow(await client.call('/actions/runs/' + id(runId)))
   check(run.id === runId, 'stale')
-  if (summary || run.conclusion !== 'failure') return { run }
+  if (summary || !isFailed(run)) return { run }
   const path = '/actions/runs/' + run.id + '/attempts/' + run.attempt + '/jobs?per_page=100'
   const response = await optionalActions(client.call(path))
   if (!response) return { run, jobsDenied: true }
@@ -71,21 +87,30 @@ async function runDetail(client, runId, summary = false) {
   return { run, jobs: failed.map(failedJob), more: jobs.length < total_count }
 }
 
-async function pullDetail(client, number, { forMerge = false } = {}) {
+function exactRef(value) {
+  check(value && value === text(value), 'incomplete')
+  return value
+}
+
+async function pullDetail(client, number, mergeMethod = '') {
   const raw = await client.call('/pulls/' + id(number))
   const pr = pull(raw)
-  const matchesRepo = ref => ref?.repo?.full_name?.toLowerCase() === client.slug.toLowerCase()
-  check(pr.number === number && matchesRepo(raw.base), 'stale')
+  check(pr.number === number && matchesRepo(client, raw.base?.repo), 'stale')
   const state = raw.merged ? 'merged' : pr.state !== 'open' ? 'closed' : pr.draft ? 'draft'
     : raw.mergeable === false ? 'dirty' : raw.mergeable !== true ? 'unknown' : text(raw.mergeable_state) || 'unknown'
-  const sameRepository = matchesRepo(raw.head)
+  const sameRepository = matchesRepo(client, raw.head?.repo)
   const mergeable = sameRepository && state === 'clean'
-  if (forMerge) check(mergeable, 'blocked')
+  if (mergeMethod) check(mergeable, 'blocked')
+  // A merge must compare the refs themselves, never shortened display labels.
+  const refs = mergeMethod ? { branch: exactRef(raw.head.ref), base: exactRef(raw.base.ref) } : null
   const details = { ...pr, state, sameRepository, baseSha: sha(raw.base?.sha), files: raw.changed_files, commits: raw.commits }
-  const checks = await optionalActions(runs(client, pr.sha))
+  const [checks, repo] = await Promise.all([
+    optionalActions(runs(client, pr.sha)), mergeMethod ? repositoryInfo(client) : null,
+  ])
+  if (mergeMethod) check(repo.mergeMethods.includes(mergeMethod), 'blocked')
   const green = checks && !checks.more && checks.rows.every(run =>
     run.state === 'completed' && ['success', 'neutral', 'skipped'].includes(run.conclusion))
-  return { pr: details, checks, ready: mergeable && Boolean(green) }
+  return { pr: details, checks, ready: mergeable && Boolean(green), ...(refs && { refs }) }
 }
 
 async function readView(client, input, branch) {
@@ -127,4 +152,4 @@ function githubPage(slug, input) {
   }
 }
 
-module.exports = { githubPage, id, pullDetail, readView, runDetail, sha, text }
+module.exports = { githubPage, id, pullDetail, readView, repositoryInfo, runDetail, sha, text }
