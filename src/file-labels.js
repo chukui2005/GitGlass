@@ -41,7 +41,9 @@ export function stageSelectionKey(area, path) {
  */
 export function fileLabel(path) {
   const title = String(path ?? '');
-  return { name: basename(title), dir: dirSegments(title).join('/'), title };
+  const parts = pathSegments(title);
+  const name = parts.pop() || '';
+  return { name, dir: parts.join('/'), title };
 }
 
 /**
@@ -96,13 +98,4 @@ export function labelFiles(files) {
   }
 
   return entries.map((entry) => entry.label);
-}
-
-/**
- * 面包屑片段：目录逐段显示，最后一段是文件名。
- * @param {string} path
- * @returns {string[]}
- */
-export function breadcrumbSegments(path) {
-  return pathSegments(path);
 }

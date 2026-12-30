@@ -31,9 +31,9 @@ export function BranchMenu({ branch, children, onAction }) {
       const el = event.currentTarget;
       if (el.open) el.style.setProperty("--branch-x", el.getBoundingClientRect().left + "px");
     }}>
-      <summary className="top-branch" title={t("管理分支与远程仓库")} aria-label={t("管理分支与远程仓库")}>
+      <summary className="top-branch" title={t("管理分支与远程仓库")} aria-label={t("管理分支与远程仓库")} aria-description={branch || undefined}>
         <GitBranch size={15} />
-        <code title={branch || ""}>{branch || "—"}</code>
+        <code title={branch || ""}><bdi>{branch || "—"}</bdi></code>
         <CaretDown size={12} />
       </summary>
       <div className="branch-popover" onClick={event => {

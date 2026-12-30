@@ -1,12 +1,12 @@
 const { isUtf8 } = require('node:buffer')
 const maxFileBytes = 512 * 1024
 
-function textProblem(bytes) {
+function textProblem(bytes, maxLines = 30_000) {
   if (bytes.length > maxFileBytes) return 'limit'
   if (!isUtf8(bytes) || bytes.includes(0)) return 'binary'
   let lines = Number(bytes.length > 0 && bytes.at(-1) !== 10)
   for (let at = bytes.indexOf(10); at >= 0; at = bytes.indexOf(10, at + 1)) {
-    if (++lines > 30_000) return 'limit'
+    if (++lines > maxLines) return 'limit'
   }
   return null
 }

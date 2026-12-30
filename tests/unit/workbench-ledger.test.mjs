@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countBySource, filterLedgerRecords, formatLedgerOutput, glanceSummary, groupBackgroundRecords, intentLabel, ledgerGlanceRecord, recordDurationLabel, recordStatusLabel, recordTypeLabel, refreshedRecords, reuseUnchangedRecords } from '../../src/workbench-ledger.js'
+import { countBySource, filterLedgerRecords, formatLedgerOutput, glanceSummary, groupBackgroundRecords, intentLabel, ledgerGlanceRecord, recordDurationLabel, recordStatus, recordStatusLabel, recordTypeLabel, refreshedRecords, reuseUnchangedRecords } from '../../src/workbench-ledger.js'
 import '../support/english-catalog.mjs'
 import { setActiveLanguage } from '../../src/i18n.js'
 
@@ -218,4 +218,12 @@ describe('Ledger record identity across refreshes', () => {
     expect(reuseUnchangedRecords([], next)).toBe(next)
     expect(reuseUnchangedRecords([base], [])).toEqual([])
   })
+})
+
+it('distinguishes a deliberate log limit from a process error', () => {
+  const record = { intent: 'Query commit history', ok: false, outputTruncated: true }
+  expect(recordStatusLabel(record)).toBe('失败')
+  expect(recordStatus({ ...record, stoppedAtLimit: true })).toEqual({ tone: 'warn', label: '结果不完整' })
+  expect(recordStatusLabel({ ...record, ok: true })).toBe('结果不完整')
+  expect(recordStatus({ ...record, stoppedAtLimit: true, timedOut: true })).toEqual({ tone: 'bad', label: '失败' })
 })

@@ -1,16 +1,13 @@
-/* global document, window, KeyboardEvent, innerWidth, innerHeight */
+/* global document, window, innerWidth, innerHeight */
 // The functions passed to js() run inside the real renderer.
 const fs = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
 
-module.exports = async function exerciseWorktrees({ stage, fill, directory, win, wait, js, ready, click, edit, view, shot }) {
+module.exports = async function exerciseWorktrees({ stage, key, fill, directory, win, wait, js, ready, click, edit, view, shot }) {
   const main = path.join(directory, 'app')
   const linked = path.join(directory, 'repair')
   const waitForDraft = text => wait(() => js(value => document.querySelector('#commit-message')?.value === value, text), 'draft ' + text)
-  const key = (name, ctrlKey = false) => js((key, ctrlKey) => {
-    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true }))
-  }, name, ctrlKey)
   const assertDialog = async (name, width, height) => {
     win.setContentSize(width, height)
     await wait(() => js(target => Math.abs(innerWidth - target) <= 1, width), 'window size')

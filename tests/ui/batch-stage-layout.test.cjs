@@ -77,14 +77,14 @@ describe('工作台布局（真实 Electron：1024 / 1280 / 1440）', () => {
     }
   })
 
-  it('keeps one 56px diff title with the path on the left and the status on the right', () => {
+  it('keeps one 44px diff title with the path on the left and the status on the right', () => {
     const data = readLayout()
     for (const entry of data) {
       const title = entry.title
       const label = `${entry.width}px / diff title`
-      // 中央单文件标题条约 56px，且不出现横向滚动。
-      expect(Math.round(title.box.height), label).toBeGreaterThanOrEqual(54)
-      expect(Math.round(title.box.height), label).toBeLessThanOrEqual(58)
+      // 中央单文件标题条约 44px，且不出现横向滚动。
+      expect(Math.round(title.box.height), label).toBeGreaterThanOrEqual(42)
+      expect(Math.round(title.box.height), label).toBeLessThanOrEqual(46)
       expect(title.scrollWidth, label).toBeLessThanOrEqual(title.clientWidth + 1)
       // 路径先省略前面的目录，文件名保持单行。
       expect(title.breadcrumbOverflowX, label).toBeLessThanOrEqual(0)

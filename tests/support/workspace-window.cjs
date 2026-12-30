@@ -64,25 +64,38 @@ async function exercise() {
     const image = await win.webContents.capturePage(undefined, { stayHidden: true })
     fs.writeFileSync(path.join(screenshots, stage + '-' + label + '.png'), image.toPNG())
   }
+  const key = (name, ctrlKey = false) => js((key, ctrlKey) => {
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true }))
+  }, name, ctrlKey)
+  const press = (keyCode, modifiers = []) => {
+    for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode, modifiers })
+  }
+  const verifyTopbar = async () => {
+    const bounds = await js(() =>
+      [...document.querySelectorAll('.topbar-left,.view-switch,.top-actions')].map(el => {
+        const { left, right } = el.getBoundingClientRect()
+        return { left, right }
+      }))
+    assert.equal(bounds.length, 3, JSON.stringify(bounds))
+    assert.ok(bounds.every((box, index) => !index || bounds[index - 1].right <= box.left + 1), JSON.stringify(bounds))
+  }
   const layout = async () => {
+    await verifyTopbar()
     const metrics = await js(() => {
       const shell = document.querySelector('.app-shell')
       const active = document.querySelector('.repository-tabs [aria-selected=true]')
       const main = document.querySelector('#workspace-main')
       const root = document.documentElement
-      const columns = [...document.querySelectorAll('.topbar-left,.view-switch,.top-actions')].map(el => el.getBoundingClientRect())
       return {
         overflow: root.scrollWidth - innerWidth,
         tabs: document.querySelectorAll('.repository-tabs [role=tab]').length,
         selected: active?.innerText,
         direction: getComputedStyle(shell).gridTemplateRows,
-        collision: columns.some((col, index) => index > 0 && columns[index - 1].right > col.left + 1),
         inside: main.getBoundingClientRect().bottom <= innerHeight,
       }
     })
     assert.equal(metrics.overflow, 0, JSON.stringify(metrics))
     assert.equal(metrics.tabs, 2, JSON.stringify(metrics))
-    assert.equal(metrics.collision, false, JSON.stringify(metrics))
     assert.equal(metrics.inside, true, JSON.stringify(metrics))
     assert.match(metrics.selected, /billing\/api/)
   }
@@ -92,6 +105,8 @@ async function exercise() {
   const otherMessage = 'fix: align monthly report'
   if (stage.startsWith('diagnostics-')) {
     await require('./diagnostics-flow.cjs')({ stage, fill, directory, win, wait, js, ready, click, shot })
+  } else if (stage.startsWith('navigation-')) {
+    await require('./navigation-flow.cjs')({ stage, fill, key, press, verifyTopbar, win, wait, js, ready, click, edit, shot })
   } else if (stage === 'catalog') {
     await ready('#commit-message')
     await edit(firstMessage)
@@ -308,7 +323,7 @@ async function exercise() {
   } else if (stage.startsWith('checkpoint-')) {
     await require('./checkpoint-flow.cjs')({ stage, directory, win, wait, js, ready, click, edit, view, shot })
   } else if (stage.startsWith('worktree-')) {
-    await require('./worktree-flow.cjs')({ stage, fill, directory, win, wait, js, ready, click, edit, view, shot })
+    await require('./worktree-flow.cjs')({ stage, key, fill, directory, win, wait, js, ready, click, edit, view, shot })
   } else if (stage.startsWith('privacy-')) {
     const previous = 'app quit\n退出前编辑'
     const newest = 'immediate exit\n中文末次编辑'

@@ -58,6 +58,7 @@ export function resolveShortcut(event, context = {}) {
     return editing && isCommitMessageTarget(event.target) && context.hasStaged && context.hasMessage ? 'commit' : null
   }
   if (editing) return null
+  if (key === 'p' && !event.shiftKey && !event.repeat && context.hasRepository) return 'find-change'
   if (key === 'k') return 'open-palette'
   if (key === 'f') return context.historyMode ? 'focus-history-search' : null
   if (key === 'j') return 'toggle-ledger'

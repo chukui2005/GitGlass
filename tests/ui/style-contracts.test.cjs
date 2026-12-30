@@ -11,15 +11,15 @@ const { declarations } = require(path.join(__dirname, '..', 'support', 'css-insp
 
 describe('workbench style contracts', () => {
   it('keeps the diff body as the only scrolling cell and the ledger body the only scrolling list', () => {
-    // 中央只剩一条 56px 标题 + 一个滚动单元格（原先还有第二行 diff-meta）。
+    // 中央只剩一条与两侧对齐的标题 + 一个滚动单元格（原先还有第二行 diff-meta）。
     expect(declarations(styles, '.diff-view')).toMatchObject({
       display: 'grid',
       'grid-template-rows': 'minmax(0,1fr)',
       'min-height': '0',
     })
     expect(declarations(styles, '.diff-title')).toMatchObject({
-      'min-height': '56px',
-      'padding': '0 20px',
+      'min-height': 'var(--pane-heading-height)',
+      'padding': '0 14px',
     })
     expect(declarations(styles, '.diff-content')).toMatchObject({ 'min-height': '0', overflow: 'auto' })
     expect(declarations(styles, '.command-ledger')).toMatchObject({
@@ -323,7 +323,7 @@ describe('workbench style contracts', () => {
       color: 'var(--text)',
     })
     expect(declarations(styles, '.palette-command.active:not(:disabled)')).toMatchObject({
-      background: 'var(--hover)',
+      background: 'var(--blue-soft)',
       color: 'var(--text)',
       'box-shadow': 'inset 2px 0 var(--blue)',
     })

@@ -29,6 +29,7 @@ const { BranchComparison } = require('./branch-comparison.cjs')
 const { CheckpointService } = require('./checkpoint-service.cjs')
 const { searchHistoryCode } = require('./history-code-search.cjs')
 const { compareImages } = require('./image-comparison.cjs')
+const { workspaceDiff } = require('./untracked-preview.cjs')
 const { HistoryRestore } = require('./history-restore.cjs')
 const { GitHubService } = require('./github-service.cjs')
 // 遴选单个提交（cherry-pick）：只接受完整提交 ID 与已预览的 operationId，
@@ -478,7 +479,7 @@ handleRepository('repo:staged-overview', ({ repository }) => repository.stagedOv
 // Cheap local read (no gate): the renderer polls this once on mount and then
 // follows the watcher:changed pushes to know whether automatic refresh lives.
 handleUpdate('watcher:state', () => ({ active: watcherActive }))
-handleRepository('repo:diff', ({ repository }, file) => repository.diff(file))
+handleRepository('repo:diff', ({ repository }, file) => workspaceDiff(repository, file))
 handleRepository('repo:ledger', ({ commandService }) => commandService.history())
 handleRepository('repo:branches', ({ repository }) => repository.branches())
 handleRepository('repo:commits', ({ repository }) => repository.commits())

@@ -213,7 +213,15 @@ export function presentDiff(diff, options = {}) {
       newLine = Number(newStart)
       const oldEnd = oldLine + Number(oldCount) - 1
       const newEnd = newLine + Number(newCount) - 1
-      rows.push({ type: 'hunk', rawHeader: line, oldLine: null, newLine: null, marker: '…', content: translate('旧版第 {oldStart} 行 → 新版第 {newStart} 行{heading}', { oldStart: `${oldLine}${oldEnd === oldLine ? '' : `–${oldEnd}`}`, newStart: `${newLine}${newEnd === newLine ? '' : `–${newEnd}`}`, heading: heading ? ` · ${heading}` : '' }) })
+      const bounds = {
+        oldStart: oldEnd === oldLine ? String(oldLine) : oldLine + '–' + oldEnd,
+        newStart: newEnd === newLine ? String(newLine) : newLine + '–' + newEnd,
+        heading: heading ? ' · ' + heading : '',
+      }
+      const title = Number(oldCount) === 0 ? '新增第 {newStart} 行{heading}'
+        : Number(newCount) === 0 ? '删除第 {oldStart} 行{heading}'
+          : '旧版第 {oldStart} 行 → 新版第 {newStart} 行{heading}'
+      rows.push({ type: 'hunk', rawHeader: line, oldLine: null, newLine: null, marker: '…', content: translate(title, bounds) })
       inHunk = true
       hunkLine = -1
       continue

@@ -1,6 +1,6 @@
 /* Keep navigation available while reviewing a long status group. */
 .file-paging {
-  position: sticky; top: -10px; z-index: 1; padding: 4px 0;
+  position: sticky; top: var(--pane-heading-height, 0px); z-index: 1; margin-inline: -6px; padding: 4px 6px;
   background: var(--sidebar); border-bottom: 1px solid var(--line);
 }
 .file-query, .file-pages {
@@ -23,7 +23,7 @@
 }
 .file-paging .icon-button { height: 23px; width: 24px; flex: none; }
 .file-paging .icon-button[aria-disabled="true"] { opacity: .45; cursor: default; background: transparent; }
-.file-paging ~ .file-row { scroll-margin-top: 70px; }
-.file-paging + .batch-toolbar .batch-tools-row { flex-wrap: wrap; }
-.file-paging + .batch-toolbar .batch-tool { min-width: max-content; }
+.file-paging ~ .file-row, .file-paging ~ .batch-toolbar { scroll-margin-top: 70px; }
+.file-paging ~ .file-row :is(button, input), .file-paging ~ .batch-toolbar button { scroll-margin-top: 70px; }
+.status-panel .batch-tools-row { flex-wrap: wrap; }
 .batch-limit { margin: 0; color: var(--orange); font-size: 12px; line-height: var(--line-secondary); }

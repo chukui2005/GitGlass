@@ -428,7 +428,7 @@ describe('workbench structure (rendered)', () => {
       return element
     })
     expect(empty).toHaveTextContent('工作区没有未提交的改动')
-    expect(empty).toHaveTextContent('查看提交历史请切换到「历史审查」')
+    const review = within(empty).getByRole('button', { name: '查看提交历史' })
     expect(empty).not.toHaveTextContent('从左侧文件列表选择文件查看差异')
 
     const toolbar = container.querySelector('.main-toolbar')
@@ -438,6 +438,10 @@ describe('workbench structure (rendered)', () => {
     // 死区不再存在：既没有提交图，也没有点不动的 graph-row。
     expect(container.querySelector('.commit-graph')).toBeNull()
     expect(container.querySelectorAll('.graph-row')).toHaveLength(0)
+    await userEvent.setup().click(review)
+    const tab = screen.getByRole('button', { name: '历史审查' })
+    expect(tab).toHaveAttribute('aria-pressed', 'true')
+    expect(tab).toHaveFocus()
   })
 
   it('selects the first changed file automatically after opening a repository', async () => {
