@@ -384,6 +384,16 @@ The window loads [the three-pane editor](../src/conflict-editor.jsx) on demand. 
 
 The command service retains metadata for conflict reads. A working-tree write has its own local outcome, with no invented Git command. Automatic patch refreshes for paths opened by the editor keep the live Diff separate from the ledger. See [the integration tests](../tests/integration/conflict-editor.integration.test.cjs) for failure and recovery cases.
 
+## GitHub collaboration
+
+The [GitHub service](../electron/github-service.cjs) belongs to a repository generation. It resolves fetch remotes locally and associates a single GitHub.com repository after explicit connection. Git remote output is excluded from the ledger. A session holds the token in memory. Switching contexts cancels outstanding requests and invalidates pending actions. The renderer receives a session identifier and public account data. Token entry uses a password field that is cleared on submit.
+
+The [client](../electron/github-client.cjs) connects to the fixed HTTPS API host, refuses redirects and caps response bytes and time. [Views](../electron/github-views.cjs) select display fields and construct fixed GitHub browser destinations. The application does not open response URLs or accept a browser URL from the renderer. A watched run uses a serial timer outside the dialog for the active workspace. A rate limit or lost session ends the watch.
+
+[Action previews](../electron/github-actions.cjs) pin a pushed source branch and base for creation, both exact branch refs, their tips and the workflow run IDs and attempts for merge, or the failed run and attempt for rerun. Fork pull requests stay read-only. Execution consumes the preview, reads the target again and rechecks the local association after those network reads. Changes invalidate the preview. Merge previews and confirmations require a positive push permission and the selected merge method. The ledger records the repository and target, including the returned PR number after creation. A local rejection, an explicit failure and an uncertain outcome have distinct labels. Merge also supplies the expected head SHA to GitHub. Creation and rerun have no server-side compare-and-set parameter. Another actor could move a branch or restart a run between preflight and submission. The app never retries an uncertain write. Ledger entries describe the outcome without copying the token or PR description.
+
+The API boundary follows the GitHub endpoints for [pull requests](https://docs.github.com/en/rest/pulls/pulls), [workflow runs](https://docs.github.com/en/rest/actions/workflow-runs), [jobs](https://docs.github.com/en/rest/actions/workflow-jobs) and [releases](https://docs.github.com/en/rest/releases/releases). The [integration tests](../tests/integration/github-collaboration.integration.test.cjs) use local Git and an isolated HTTP fixture. The [window test](../tests/ui/github-window.test.cjs) uses the production preload and a test-only HTTP fixture.
+
 ## History and review
 
 ### Code search, image review and file restore

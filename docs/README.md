@@ -12,6 +12,7 @@
 | 只提交文件中的一处修改 | [第一次提交](design.md#第一次提交) · [部分暂存的边界](../openspec/specs/staging/spec.md) |
 | 找回历史代码或检查图像变化 | [搜索代码变更](design.md#搜索代码变更) · [对比图片](design.md#对比图片) · [恢复文件或选中的块](design.md#从历史恢复文件) |
 | 临时切换任务或处理冲突 | [搁置与恢复](design.md#临时切换任务) · [三栏冲突编辑器](design.md#处理冲突) · [恢复遴选或变基](design.md#恢复遴选或变基) |
+| 从分支进入 PR 或追踪工作流 | [连接 GitHub 和查看发布](design.md#github-协作) · [提交与重跑的保护](architecture.md#github-collaboration) |
 | 排查 Git 操作失败 | [查看命令账本](design.md#查看命令账本) · [命令执行与诊断](architecture.md#commandrecord-is-the-audit-boundary) |
 | 本地启动并修改代码 | [开发环境](../README.zh-CN.md#开发) · [架构](architecture.md) · [工作台交互](design.md) · [工程规范](conventions.md) |
 | 检查安装包与启动速度 | [性能测量](size-and-performance.md) · [更新验证](updates.md#validation) · [0.7.0 线上升级](archive/qa-0.7.0.md#正式发布与跨版本升级) · [0.7.1 候选包验收](archive/qa-0.7.1.md#windows-候选包) |
@@ -25,6 +26,7 @@
 
 | OpenSpec 规范 | 架构说明 | 主进程入口 | 代表性测试 |
 | --- | --- | --- | --- |
+| [GitHub 协作](../openspec/specs/github-collaboration/spec.md) | [会话与请求](architecture.md#github-collaboration) | [github-service](../electron/github-service.cjs) | [审查与工作流](../tests/integration/github-collaboration.integration.test.cjs) |
 | [打开与克隆](../openspec/specs/repository-access/spec.md) | [打开与克隆](architecture.md#opening-and-refreshing-repositories) | [repository-opener](../electron/repository-opener.cjs) · [repository-cloner](../electron/repository-cloner.cjs) | [本地打开](../tests/integration/recent-repositories.integration.test.cjs) · [克隆](../tests/integration/clone-repository.integration.test.cjs) |
 | [仓库标签与会话](../openspec/specs/workspace-sessions/spec.md) | [启动与会话](architecture.md#startup-and-workspace-state) | [repository-context](../electron/repository-context.cjs) · [workspace-session](../electron/workspace-session.cjs) | [仓库隔离](../tests/integration/repository-context.integration.test.cjs) · [窗口重启](../tests/ui/workspace-main.test.cjs) |
 | [并行工作树](../openspec/specs/linked-worktrees/spec.md) | [清单与操作](architecture.md#linked-worktrees) | [worktree-service](../electron/worktree-service.cjs) · [worktree-removal](../electron/worktree-removal.cjs) | [创建](../tests/integration/worktree-create.integration.test.cjs) · [移除](../tests/integration/worktree-manage.integration.test.cjs) · [窗口联调](../tests/ui/worktree-window.test.cjs) |
