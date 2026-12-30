@@ -7,6 +7,14 @@ import { createTranslator } from '../../src/i18n.js'
 const patch = (...lines) => `${lines.join('\n')}\n`
 
 describe('review-oriented diff presentation', () => {
+  it('describes additions and removals without negative or empty ranges', () => {
+    const rows = presentDiff(patch('@@ -0,0 +1,2 @@', '+abc', '+def'))
+    expect(rows[0].content).toBe('新增第 1–2 行')
+    expect(rows.slice(1).map(row => row.newLine)).toEqual([1, 2])
+    const deleted = presentDiff(patch('@@ -42 +41,0 @@', '-old'))
+    expect(deleted[0].content).toBe('删除第 42 行')
+  })
+
   it('re-translates labels and hunk headers when the caller injects a translator', () => {
     // 界面语言切换后必须重算这些行，否则英文界面会留着中文块头与元信息标签。
     const english = createTranslator('en-US')

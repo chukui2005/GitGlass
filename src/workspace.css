@@ -35,22 +35,28 @@
 }
 .repository-tab-item {
   display: flex; align-items: center; gap: 5px; flex: 0 0 auto;
-  max-width: clamp(200px, 24vw, 310px); padding-right: 7px; border-right: 1px solid var(--line);
+  max-width: clamp(200px, 24vw, 310px); padding-right: 6px; border-right: 1px solid var(--line);
 }
 .repository-tab-item:hover { background: var(--hover); }
-.repository-tab-item[data-active="true"] { background: var(--surface); box-shadow: inset 0 2px var(--blue); }
+.repository-tab-item[data-active="true"] { background: var(--surface); box-shadow: inset 0 -2px var(--blue); }
 .repository-tab-item [role="tab"], .picker-name {
   display: flex; align-items: center; gap: 8px; min-width: 0;
   font-size: var(--font-secondary); color: var(--text);
 }
 .repository-tab-item [role="tab"] {
-  flex: 1; border: 0; height: 100%; padding: 0 3px 0 14px; background: transparent;
+  flex: 1; border: 0; height: 100%; padding: 0 3px 0 12px; background: transparent;
 }
 .repository-tab-item strong, .picker-name strong, .repository-tab-branch bdi {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .repository-tab-item strong, .picker-name strong { font-weight: 550; flex-shrink: 0; max-width: 62%; }
-.repository-tab-item [aria-selected="true"] strong { color: var(--blue); font-weight: 650; }
+.repository-tab-item [aria-selected="true"] strong { color: var(--text); font-weight: 650; }
+.repository-tab-item [aria-selected="true"] .repository-tab-branch svg { color: var(--blue); }
+.repository-tab-item [aria-selected="false"] strong { color: var(--muted); }
+.repository-tab-branch svg, .repository-tab-count, .repository-tab-draft { flex: none; }
+@media (forced-colors: active) {
+  .repository-tab-item [aria-selected="true"] { border-bottom: 2px solid Highlight; }
+}
 .repository-tab-branch {
   display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 44%;
   font: var(--font-aux)/var(--line-aux) var(--mono); color: var(--muted);
@@ -58,7 +64,7 @@
 .repository-tab-count { font-variant-numeric: tabular-nums; color: var(--orange-ink); }
 .repository-tab-draft { color: var(--muted); }
 .tab-close {
-  flex: none; display: grid; place-content: center; width: 21px; height: 21px;
+  flex: none; display: grid; place-content: center; width: 24px; height: 24px;
   border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted);
 }
 .tab-close:hover:not(:disabled) { background: var(--active); color: var(--text); }

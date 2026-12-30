@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   basename,
-  breadcrumbSegments,
   dirSegments,
   fileLabel,
   labelFiles,
@@ -15,7 +14,7 @@ describe('file labels', () => {
     expect(pathSegments('')).toEqual([])
     expect(basename('src\\settings/configuration.ts')).toBe('configuration.ts')
     expect(dirSegments('src\\settings/configuration.ts')).toEqual(['src', 'settings'])
-    expect(breadcrumbSegments('src/settings/configuration.ts')).toEqual(['src', 'settings', 'configuration.ts'])
+    expect(pathSegments('src/settings/configuration.ts')).toEqual(['src', 'settings', 'configuration.ts'])
   })
 
   it('keeps the full relative path as the hover title', () => {

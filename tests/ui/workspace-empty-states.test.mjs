@@ -18,7 +18,7 @@ describe('WorkspaceEmptyState (rendered)', () => {
     const { container } = render(createElement(WorkspaceEmptyState, { hasRepo: true, hasChanges: false }))
     const empty = container.querySelector('.workspace-empty')
     expect(empty).toHaveTextContent('工作区没有未提交的改动')
-    expect(empty).toHaveTextContent('查看提交历史请切换到「历史审查」')
+    expect(empty.querySelector('button')).toHaveTextContent('查看提交历史')
     expect(empty).not.toHaveTextContent('从左侧文件列表选择文件查看差异')
   })
 

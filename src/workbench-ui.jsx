@@ -1,7 +1,7 @@
 // 工作台的展示组件：只接收 props，不做 IPC 调用，所以从 main.jsx 抽出来单独成文件。
 // 结构与类名由真渲染测试（tests/ui/*.test.mjs）、Electron 探针（tests/support/*.cjs）和
 // 样式契约（tests/ui/style-contracts.test.cjs）按 DOM 断言——改结构时同步更新这三处。
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowClockwise,
   CaretDown,
@@ -23,7 +23,8 @@ import {
 import { fullLocalTime, isHeadCommit, relativeTime } from "./history-search.js";
 import { CommitGraph } from "./history-graph.jsx";
 import { presentDiff } from "./diff-presentation.js";
-import { basename, breadcrumbSegments, labelFiles, stageSelectionKey } from "./file-labels.js";
+import { matchingCommands, matchingChanges, indexChanges, FILE_MATCH_PAGE } from "./command-palette-model.js";
+import { basename, fileLabel, labelFiles, stageSelectionKey } from "./file-labels.js";
 import { riskLabel } from "./plan-risk.js";
 import { redactedLedgerSummary, formatLedgerOutput, glanceSummary, intentLabel, localFileWrite, recordDurationLabel, recordStatus, recordTypeLabel, recoveryCommand, recoveryGuide } from "./workbench-ledger.js";
 import { shortcutLabel } from "./shortcut-policy.js";
@@ -461,6 +462,7 @@ export function FileRow({
       <button
         type="button"
         className="file-select"
+        aria-current={selected || undefined}
         aria-label={t("选择文件 {path}", { path: file.path })}
         title={file.path}
         onClick={() => onSelect(file)}
@@ -502,6 +504,8 @@ export function FileSection({
   onToggleCheck,
   busy,
   emptyText,
+  reveal = false,
+  onRevealed,
 }) {
   // 同名文件按需补父目录尾段；分组内比较，跨分组（未暂存 / 已暂存）各自独立。
   const paged = files.length > FILE_PAGE_SIZE;
@@ -522,7 +526,7 @@ export function FileSection({
   const last = Math.max(0, Math.ceil(matches.length / FILE_PAGE_SIZE) - 1);
   // Follow the reviewed file on tab restore and refresh. Explicit browsing
   // takes precedence until another file is opened or the search is cleared.
-  const manual = browsing && browsing.anchor === selectedPath;
+  const manual = !reveal && browsing && browsing.anchor === selectedPath;
   const page = manual ? Math.min(browsing.page, last) : Math.floor(Math.max(0, selectedIndex) / FILE_PAGE_SIZE);
   const start = page * FILE_PAGE_SIZE;
   const visible = paged ? matches.slice(start, start + FILE_PAGE_SIZE) : rows;
@@ -533,9 +537,22 @@ export function FileSection({
   }, [browsing, filter, last, manual, paged, selectedPath]);
   useEffect(() => {
     if (selectedIndex >= 0 && !manual) {
-      section.current?.querySelector(".file-row.selected")?.scrollIntoView?.({ block: "nearest" });
+      const row = section.current?.querySelector(".file-row.selected");
+      if (!row?.contains(document.activeElement)) row?.scrollIntoView?.({ block: "nearest" });
     }
   }, [selectedIndex, selectedPath, manual]);
+
+  useLayoutEffect(() => {
+    if (!reveal) return;
+    if (query && selectedIndex === -1) {
+      setFilter("");
+      return;
+    }
+    const row = section.current?.querySelector(".file-row.selected .file-select");
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: "nearest" });
+    onRevealed();
+  }, [reveal, query, selectedIndex, onRevealed]);
 
   function changeFilter(value) {
     setFilter(value);
@@ -891,7 +908,7 @@ export const RefreshGroup = memo(function RefreshGroup({ group }) {
 });
 // 工作区中间栏在「没有选中文件」时的空态。历史审查有自己的可交互提交行，
 // 这里绝不能退化成一列点不动的提交记录（0.6.5 验收反馈 #20）。
-export function WorkspaceEmptyState({ hasRepo = true, hasChanges = false }) {
+export function WorkspaceEmptyState({ hasRepo = true, hasChanges = false, onHistory }) {
   if (!hasRepo) {
     return (
       <div className="workspace-empty workspace-empty-first-run" role="status" aria-live="polite">
@@ -903,10 +920,10 @@ export function WorkspaceEmptyState({ hasRepo = true, hasChanges = false }) {
   }
   if (!hasChanges) {
     return (
-      <div className="workspace-empty" role="status" aria-live="polite">
-        <CheckCircle size={28} />
-        <p>{t("工作区没有未提交的改动")}</p>
-        <span>{t("查看提交历史请切换到「历史审查」。")}</span>
+      <div className="workspace-empty">
+        <CheckCircle size={28} aria-hidden="true" />
+        <p role="status">{t("工作区没有未提交的改动")}</p>
+        <button type="button" className="text-action" onClick={onHistory}>{t("查看提交历史")}</button>
       </div>
     );
   }
@@ -1257,25 +1274,18 @@ export function SafetyContext({
     </PlannedContext>
   );
 }
-// 面包屑：目录逐段省略前面的、文件名永远完整。悬停提示给出完整相对路径。
+// Keep the filename visible even when a deeply nested folder path must be abbreviated.
 export function PathBreadcrumb({ path, className = "" }) {
-  const segments = breadcrumbSegments(path);
-  if (!segments.length) return <span className={`path-breadcrumb ${className}`.trim()} />;
+  const { dir, name } = fileLabel(path);
   return (
     <span className={`path-breadcrumb ${className}`.trim()} title={path}>
-      {segments.map((segment, index) => {
-        const last = index === segments.length - 1;
-        return (
-          <Fragment key={`${segment}-${index}`}>
-            {index > 0 && (
-              <span className="path-separator" aria-hidden="true">
-                /
-              </span>
-            )}
-            <span className={last ? "path-name" : "path-dir"}>{segment}</span>
-          </Fragment>
-        );
-      })}
+      {dir && (
+        <>
+          <span className="path-dir"><bdi>{dir}</bdi></span>
+          <span className="path-separator" aria-hidden="true">/</span>
+        </>
+      )}
+      <span className="path-name"><bdi>{name}</bdi></span>
     </span>
   );
 }
@@ -1314,7 +1324,7 @@ export function FileInspector({ file, label, stagedCount, loading, onStage, onDi
           {isStaged ? <Minus size={15} /> : <Plus size={15} />}
           {stageLabel}
         </button>
-        {!isStaged && (
+        {!isStaged && onDiscard && (
           <button
             type="button"
             className="text-action danger-text"
@@ -2034,19 +2044,28 @@ export function CopyButton({ value, label }) {
   );
 }
 
-export function CommandPalette({ commands, platform, onClose, onExecute }) {
+export function CommandPalette({ commands = [], platform, onClose, onExecute, files = null }) {
+  const locating = files !== null;
+  const [page, setPage] = useState(0);
   const [query, setQuery] = useState("");
-  const [activeIndex, setActiveIndex] = useState(() => commands.findIndex((command) => command.available));
+  const [activeIndex, setActiveIndex] = useState(() => locating ? 0 : commands.findIndex((command) => command.available));
   const inputRef = useRef(null);
   const dialogRef = useRef(null);
   const listRef = useRef(null);
+  const entries = useMemo(() => files ? indexChanges(files) : null, [files]);
+  const matches = useMemo(() => entries ? matchingChanges(entries, query) : [], [entries, query]);
+  const lastPage = Math.max(0, Math.ceil(matches.length / FILE_MATCH_PAGE) - 1);
+  const start = Math.min(page, lastPage) * FILE_MATCH_PAGE;
   const filtered = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return commands;
-    return commands.filter((command) =>
-      `${command.label} ${command.keywords || ""}`.toLowerCase().includes(normalized),
-    );
-  }, [commands, query]);
+    if (!locating) return matchingCommands(commands, query);
+    return matches.slice(start, start + FILE_MATCH_PAGE);
+  }, [commands, query, matches, start, locating]);
+  const active = filtered[activeIndex];
+  function turnPage(delta) {
+    setPage(Math.max(0, Math.min(lastPage, page + delta)));
+    setActiveIndex(0);
+    inputRef.current?.focus();
+  }
   const availableIndexes = useMemo(
     () => filtered.reduce((indexes, command, index) => {
       if (command.available) indexes.push(index);
@@ -2092,8 +2111,14 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
     setActiveIndex(availableIndexes[next]);
   }
   function onKeyDown(event) {
-    // The modal owns every key while open; no page-level shortcut may leak through.
+    // IME candidates own arrows, Enter and Escape while composing.
     event.stopPropagation();
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (locating && (event.key === "PageUp" || event.key === "PageDown")) {
+      event.preventDefault();
+      turnPage(event.key === "PageUp" ? -1 : 1);
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
@@ -2113,12 +2138,11 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
         event.target.click();
         return;
       }
-      const command = activeIndex >= 0 ? filtered[activeIndex] : null;
-      if (command?.available) execute(command);
+      execute(active);
       return;
     }
     if (event.key === "Tab") {
-      const focusable = [...(dialogRef.current?.querySelectorAll('input, button:not(:disabled)') || [])];
+      const focusable = [...(dialogRef.current?.querySelectorAll(':is(input, button):not(:disabled):not([tabindex="-1"])') || [])];
       if (!focusable.length) return;
       const current = focusable.indexOf(document.activeElement);
       const next = event.shiftKey ? (current <= 0 ? focusable.length - 1 : current - 1) : (current === focusable.length - 1 ? 0 : current + 1);
@@ -2138,10 +2162,10 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
       >
         <div className="palette-heading">
           <div>
-            <span>{t("快捷操作")}</span>
-            <h2 id="command-palette-title">{t("命令面板")}</h2>
+            <span>{t(locating ? "工作区" : "快捷操作")}</span>
+            <h2 id="command-palette-title">{t(locating ? "查找改动文件" : "命令面板")}</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t("关闭命令面板")} title={t("关闭（Esc）")}>
+          <button type="button" className="icon-button" onClick={onClose} aria-label={t(locating ? "关闭文件查找" : "关闭命令面板")} title={t("关闭（Esc）")}>
             <X size={16} />
           </button>
         </div>
@@ -2150,20 +2174,39 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
           <input
             ref={inputRef}
             value={query}
-            onChange={(event) => { setQuery(event.target.value); setActiveIndex(-1); }}
-            placeholder={t("搜索操作…")}
-            aria-label={t("搜索命令")}
+            onChange={(event) => { setQuery(event.target.value); setPage(0); setActiveIndex(locating ? 0 : -1); }}
+            placeholder={t(locating ? "输入文件名或路径片段…" : "搜索操作…")}
+            aria-label={t(locating ? "搜索改动路径" : "搜索命令")}
+            aria-controls="palette-options"
+            aria-autocomplete="list"
+            aria-activedescendant={active?.available ? "palette-option-" + activeIndex : undefined}
+            spellCheck={false}
             name="command-search"
             autoComplete="off"
           />
-          <kbd>{shortcutLabel("K", platform)}</kbd>
+          <kbd>{shortcutLabel(locating ? "P" : "K", platform)}</kbd>
         </div>
-        <div className="palette-list" ref={listRef} role="listbox" aria-label={t("可用命令")}>
+        {locating && (
+          <div className="palette-count">
+            <span role="status">{matches.length ? t("第 {first}–{last} 项，共 {total} 项", {
+              first: start + 1, last: start + filtered.length, total: matches.length,
+            }) : t("没有匹配的改动。请调整文件名或路径。")}</span>
+            {lastPage > 0 && <>
+              <button type="button" className="text-action" disabled={!start} onClick={() => turnPage(-1)}>{t("上一页")}</button>
+              <button type="button" className="text-action" disabled={page >= lastPage} onClick={() => turnPage(1)}>{t("下一页")}</button>
+            </>}
+          </div>
+        )}
+        <div className="palette-list" id="palette-options" ref={listRef} role="listbox" aria-label={t(locating ? "匹配的改动" : "可用命令")}>
           {filtered.length ? filtered.map((command, index) => (
             <button
               type="button"
               role="option"
+              tabIndex={-1}
+              aria-posinset={locating ? start + index + 1 : undefined}
+              aria-setsize={locating ? matches.length : undefined}
               key={command.id}
+              id={"palette-option-" + index}
               className={`palette-command ${command.available && index === activeIndex ? "active" : ""}`}
               aria-selected={command.available && index === activeIndex}
               disabled={!command.available}
@@ -2171,16 +2214,26 @@ export function CommandPalette({ commands, platform, onClose, onExecute }) {
               onMouseMove={command.available ? () => setActiveIndex(index) : undefined}
               onClick={() => execute(command)}
             >
+              {command.file && <span className={`status ${command.file.status}`} aria-hidden="true">
+                {iconFor[command.file.status] || "!"}
+              </span>}
               <span className="palette-command-main">
-                <strong>{command.label}</strong>
+                <strong><bdi>{command.label}</bdi></strong>
+                {command.file && <small className="palette-path" title={command.file.path}>
+                  <bdi>{command.file.oldPath ? command.file.oldPath + " → " + command.file.path
+                    : command.file.path === command.label ? t("仓库根目录") : command.file.path}</bdi>
+                </small>}
                 {!command.available && <small>{command.reason}</small>}
               </span>
+              {command.file && <span className="palette-file-area">
+                {t(command.file.area === "staged" ? "已暂存" : "未暂存")} · {t(titleFor[command.file.status] || "冲突")}
+              </span>}
               {command.shortcut && <kbd>{command.shortcut}</kbd>}
             </button>
-          )) : <p className="palette-empty">{t("没有匹配的操作。")}</p>}
+          )) : !locating && <p className="palette-empty" role="status">{t("没有匹配的操作。")}</p>}
         </div>
         {/* U+3000 keeps the full-width gap between the three shortcuts. */}
-        <p className="palette-hint">{t("↑↓ 选择　Enter 执行　Esc 关闭")}</p>
+        <p className="palette-hint">{t(locating ? "↑↓ 选择　Enter 查看　PgUp/PgDn 翻页　Esc 关闭" : "↑↓ 选择　Enter 执行　Esc 关闭")}</p>
       </section>
     </div>
   );
@@ -2225,6 +2278,8 @@ const LedgerPanel = memo(function LedgerPanel({
   shortcut,
 }) {
   useI18n();
+  const source = recordTypeLabel(latestRecord?.source);
+  const intent = intentLabel(latestRecord);
   const status = recordStatus(latestRecord);
   return (
     <section className="command-ledger" aria-label={t("命令账本")}>
@@ -2252,12 +2307,8 @@ const LedgerPanel = memo(function LedgerPanel({
               <>
                 <StatusIcon tone={status.tone} size={14} />
                 {/* 来源先出现：摘要可能是用户操作，也可能是回退的系统读取。 */}
-                <span className="ledger-glance-source">
-                  {recordTypeLabel(latestRecord.source)}
-                </span>
-                <span className="ledger-glance-text">
-                  {intentLabel(latestRecord)}
-                </span>
+                {source !== intent && <span className="ledger-glance-source">{source}</span>}
+                <span className="ledger-glance-text">{intent}</span>
                 <span className="ledger-glance-status">
                   · {status.label}
                 </span>
@@ -2270,27 +2321,19 @@ const LedgerPanel = memo(function LedgerPanel({
         )}
         {open && (
           <div className="ledger-filter">
-            <button
-              type="button"
-              className={filter === "user" ? "active" : ""}
-              onClick={() => onFilter("user")}
-            >
-              {t("用户操作 {count}", { count: counts.user })}
-            </button>
-            <button
-              type="button"
-              className={filter === "background" ? "active" : ""}
-              onClick={() => onFilter("background")}
-            >
-              {t("系统读取 {count}", { count: counts.background })}
-            </button>
-            <button
-              type="button"
-              className={filter === "all" ? "active" : ""}
-              onClick={() => onFilter("all")}
-            >
-              {t("全部 {count}", { count: totalRecords })}
-            </button>
+            {[
+              ["user", t("用户操作 {count}", { count: counts.user })],
+              ["background", t("系统读取 {count}", { count: counts.background })],
+              ["all", t("全部 {count}", { count: totalRecords })],
+            ].map(([id, label]) => {
+              const pressed = filter === id;
+              return (
+                <button key={id} type="button" className={pressed ? "active" : ""}
+                  aria-pressed={pressed} onClick={() => onFilter(id)}>
+                  {label}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -2316,7 +2359,12 @@ const LedgerPanel = memo(function LedgerPanel({
               ) : (
                 <div className="ledger-empty">
                   <TerminalWindow size={20} />
-                  {t("没有符合筛选条件的命令")}
+                  {totalRecords ? t("没有符合筛选条件的命令") : t("尚无命令记录")}
+                  {totalRecords > 0 && filter !== "all" && (
+                    <button type="button" className="text-action" onClick={() => onFilter("all")}>
+                      {t("查看全部 {count} 条记录", { count: totalRecords })}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

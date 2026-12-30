@@ -37,9 +37,17 @@ function localPath(root, name) {
   return path.join(directory, parts.at(-1))
 }
 
-function readRegular(file, budget) {
+async function observeWorktreeFile(root, name) {
+  const target = localPath(root, name)
+  const observed = await fs.promises.lstat(target, { bigint: true })
+  return { target, observed }
+}
+
+function readVerifiedFile(file, budget, expected) {
   const stat = fs.lstatSync(file, { bigint: true })
-  if (!stat.isFile() || stat.nlink !== 1n || !stat.ino || stat.size > budget) throw new Error(unsafe)
+  if (!stat.isFile() || stat.nlink !== 1n || !stat.ino) throw new Error(unsafe)
+  if (expected && (!matchesHandle(expected, stat) || expected.size !== stat.size || expected.mtimeNs !== stat.mtimeNs)) throw new Error(stale)
+  if (stat.size > budget) throw Object.assign(new Error(unsafe), { code: 'EFBIG' })
   const fd = fs.openSync(file, 'r')
   try {
     const opened = fs.fstatSync(fd, { bigint: true })
@@ -54,10 +62,19 @@ function readRegular(file, budget) {
     const after = fs.fstatSync(fd, { bigint: true })
     if (stat.mtimeNs !== after.mtimeNs || stat.size !== after.size || after.nlink !== 1n ||
         !matchesHandle(fs.lstatSync(file, { bigint: true }), after)) throw new Error(stale)
-    const mode = Number(stat.mode) & 0o777
-    const id = identity(opened)
-    return { bytes, mode, id, key: [id, mode, stat.mtimeNs, digest(bytes)].join(':') }
+    return { bytes, stat, opened }
   } finally { fs.closeSync(fd) }
+}
+
+function readRegularBytes(file, budget, expected) {
+  return readVerifiedFile(file, budget, expected).bytes
+}
+
+function readRegular(file, budget) {
+  const { bytes, stat, opened } = readVerifiedFile(file, budget)
+  const mode = Number(stat.mode) & 0o777
+  const id = identity(opened)
+  return { bytes, mode, id, key: [id, mode, stat.mtimeNs, digest(bytes)].join(':') }
 }
 
 function readConflictFile(root, name) {
@@ -69,7 +86,7 @@ function readConflictFile(root, name) {
 
 // Never follow operation metadata out of the Git directory.
 function metadata(git, name, budget = 8192) {
-  try { return readRegular(localPath(git, name), budget).bytes }
+  try { return readRegularBytes(localPath(git, name), budget) }
   catch (error) {
     if (error.code === 'ENOENT') return null
     throw error
@@ -140,4 +157,4 @@ function replaceConflictFile({ root, name, expected, operation, result }) {
   }
 }
 
-module.exports = { digest, identity, localPath, metadata, operationKey, readConflictFile, readRegular, replaceConflictFile, safeRelative, stale, unsafe, writeFailed }
+module.exports = { digest, identity, localPath, metadata, observeWorktreeFile, operationKey, readConflictFile, readRegular, readRegularBytes, replaceConflictFile, safeRelative, stale, unsafe, writeFailed }

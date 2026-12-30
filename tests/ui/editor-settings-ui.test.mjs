@@ -208,6 +208,18 @@ describe('editor settings and open-in-editor (rendered)', () => {
     })
   })
 
+  it('offers whole-file opening without a line jump for an untracked preview', async () => {
+    const view = await renderWorkspace({
+      getEditor: async () => editorState({ kind: 'vscode', path: '' }),
+      getState: async () => repositoryState({ files: [fileFixture({ path: 'src/main.jsx', status: 'added' })] }),
+      getDiff: async () => ({ ok: true, untracked: true, stdout: '@@ -0,0 +1,1 @@\n+untracked text\n' }),
+    })
+    expect(await screen.findByText('untracked text')).toBeInTheDocument()
+    expect(screen.queryByTitle(/双击在编辑器中打开/)).toBeNull()
+    await view.user.click(screen.getByRole('button', { name: '在编辑器中打开当前文件' }))
+    expect(view.gitglass.openInEditor).toHaveBeenCalledWith({ area: 'unstaged', path: 'src/main.jsx', line: null })
+  })
+
   it('opens a line only from its explicit line-number double click, never a single code click', async () => {
     const view = await renderWorkspace({
       getEditor: async () => editorState({ kind: 'vscode', path: '' }),

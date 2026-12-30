@@ -1,3 +1,4 @@
+import { basename, stageSelectionKey } from "./file-labels.js";
 import { t } from "./i18n.js";
 
 function enabled() {
@@ -40,4 +41,51 @@ export function commandAvailability({ hasRepository, loading, historyMode, selec
         ? enabled()
         : disabled("请先选择一个未暂存文件。"),
   };
+}
+
+const normalize = value => value.replace(/\\/g, "/").toLowerCase();
+
+function terms(query) {
+  return normalize(query).trim().split(/\s+/).filter(Boolean);
+}
+
+export function matchingCommands(commands, query) {
+  const words = terms(query);
+  if (!words.length) return commands;
+  return commands.filter(command => {
+    const text = normalize([command.label, command.keywords, command.shortcut].join(" "));
+    return words.every(word => text.includes(word));
+  });
+}
+
+export const FILE_MATCH_PAGE = 60;
+
+// Built only while the picker is open. Keep both areas when the path is
+// identical. The old name is searchable but never becomes an action target.
+export function indexChanges(files) {
+  return files.map(file => {
+    const name = basename(file.path);
+    const location = normalize(file.path);
+    return {
+      id: stageSelectionKey(file.area, file.path), file, label: name, available: true,
+      filename: normalize(name), location,
+      pathText: file.oldPath ? location + "\n" + normalize(file.oldPath) : location,
+    };
+  });
+}
+
+export function matchingChanges(entries, query) {
+  const words = terms(query);
+  if (!words.length) return entries;
+  const exact = normalize(query.trim());
+  const groups = [[], [], [], []];
+  for (const item of entries) {
+    if (!words.every(word => item.pathText.includes(word))) continue;
+    let rank = 3;
+    if (item.location === exact) rank = 0;
+    else if (item.filename === exact) rank = 1;
+    else if (words.some(word => item.filename.startsWith(word))) rank = 2;
+    groups[rank].push(item);
+  }
+  return groups.flat();
 }

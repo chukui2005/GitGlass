@@ -111,6 +111,11 @@ import {
   titleFor,
 } from "./workbench-ui.jsx";
 
+function restoreFocus(previous, fallback) {
+  if (previous?.isConnected && !previous.matches(":disabled")) previous.focus();
+  if (!previous || previous === document.body || document.activeElement !== previous) fallback?.focus();
+}
+
 // 命令面板条目：纯函数，输入是这次渲染的可用性与动作，输出 CommandPalette 要的数组。
 // 刻意不做 useMemo：每个 run 都闭包住最新的动作，依赖每帧都会变，
 // memo 只会白算一次，还会让 exhaustive-deps 需要一份永远不完整的依赖表。
@@ -229,9 +234,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   const [stageSelection, setStageSelection] = useState(() => new Set());
   const [diff, setDiff] = useState("");
   const [diffMessage, setDiffMessage] = useState("");
-  // 当前 Diff 的块信息：{ area, path, snapshot, support }。只有它与 selected 指向
-  // 同一个文件时才允许按块操作，避免用旧 Diff 的标识去改新的暂存内容。
-  const [diffHunks, setDiffHunks] = useState(null);
+  const [diffReview, setDiffReview] = useState(null);
   // 按行暂存只在「未暂存文本 Diff 的某一个块」里选择行：
   // { path, area: 'unstaged', snapshot, hunkIndex, range, lines: Set<块体内行下标> }。
   // 它绑定读取时的快照；重新读取 Diff、切换文件或仓库都会清空，旧行号不会拿去改新索引。
@@ -272,7 +275,9 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   const [records, setRecords] = useState([]);
   const [ledgerFilter, setLedgerFilter] = useState(initial.view.ledgerFilter || "user");
   const [ledgerOpen, setLedgerOpen] = useState(Boolean(initial.view.ledgerOpen));
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [palette, setPalette] = useState(null);
+  const paletteOpen = palette !== null;
+  const [revealArea, setRevealArea] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editorOpening, setEditorOpening] = useState(false);
   const [focusedOperationId, setFocusedOperationId] = useState(null);
@@ -316,6 +321,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       onExpire: () => setNotice((current) => (current && !current.pinned ? null : current)),
     });
   }
+  const historyTabRef = useRef(null);
   const paletteTriggerRef = useRef(null);
   const paletteReturnFocusRef = useRef(null);
   const settingsTriggerRef = useRef(null);
@@ -557,6 +563,12 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   );
   const checkedCount = checkedForStaging.length;
   // 批量操作后若还留有勾选，保留工具条直到用户清空或处理完。
+  // 限定到当前区域与路径，旧补丁不能用于新文件，未跟踪预览不提供写入标识。
+  const reviewed = diffReview && diffReview.path === selected?.path && diffReview.area === selected.area ? diffReview : null;
+  const diffHunks = reviewed?.kind === "patch" ? reviewed : null;
+  const previewingNew = reviewed?.kind === "untracked";
+  const canDiscard = selected?.status !== "added" || reviewed?.kind === "patch";
+  const openEditorTitle = t("在{editor}中打开当前文件", { editor: editor.availability?.[editor.editor.kind]?.label || t("编辑器") });
   const selectedConflict = selected && (selected.status === "conflicted" || merge.conflicts.files.some(file => file.path === selected.path));
   const commitPaused = Boolean(state.operation || merge.conflicts.unmergedCount || state.files.some(file => file.status === "conflicted"));
   const showBatch = unstaged.length > 1 || checkedCount > 0;
@@ -781,7 +793,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     else {
       setDiff("");
       setDiffMessage("");
-      setDiffHunks(null);
+      setDiffReview(null);
     }
   }
   async function refreshLedger(cycle) {
@@ -794,9 +806,11 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     setRepo(null);
     setState(failure.state);
     setSelected(null);
+    setPalette(null);
+    setRevealArea(null);
     setDiff("");
     setDiffMessage("");
-    setDiffHunks(null);
+    setDiffReview(null);
     setLineSelection(null);
     setStagedOverview({ status: "idle", repoPath: null, files: [], totals: null, reason: "" });
     setStagedOverviewOpen(false);
@@ -891,7 +905,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     const sequence = ++diffSequence.current;
     setSelected(file);
     setDiff("");
-    setDiffHunks(null);
+    setDiffReview(null);
     setLineSelection(null);
     setDiffMessage("正在读取文件差异…");
     const result = await gitglass.getDiff(file);
@@ -900,7 +914,9 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       if (!cycle) await refreshLedger();
       return;
     }
-    if (!result.ok) {
+    if (result.previewMessage) {
+      setDiffMessage(result.previewMessage);
+    } else if (!result.ok) {
       setDiffMessage("无法读取此文件的差异。请刷新工作区后重试；诊断信息已保留在命令账本。");
     } else if (binaryDiffPattern.test(result.stdout || "")) {
       setDiffMessage("这是二进制文件，Git 无法显示文本差异。请在命令账本查看诊断信息。");
@@ -915,16 +931,17 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     }
     // 只有读取成功、且主进程下发了块清单时才允许按块操作；按行入口另有
     // lineSupport（符号链接等普通文件以外的类型在界面上直接不提供）。
-    setDiffHunks(
+    setDiffReview(
       result.ok && result.snapshot
         ? {
+            kind: "patch",
             area: result.area || file.area,
             path: result.path || file.path,
             snapshot: result.snapshot,
             support: result.hunkSupport || { ok: false, reason: "", hunks: [] },
             lineSupport: result.lineSupport || { ok: false, reason: result.hunkSupport?.reason || "" },
           }
-        : null,
+        : result.untracked ? { kind: "untracked", area: file.area, path: file.path } : null,
     );
     // A complete refresh already fetches the ledger once all reads settle.
     if (!cycle || !result.ok) await refreshLedger(cycle);
@@ -943,12 +960,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       path: selected.path,
       line: Number.isSafeInteger(line) ? line : null,
     };
-    if (
-      Number.isSafeInteger(line)
-      && diffHunks
-      && diffHunks.path === selected.path
-      && diffHunks.area === selected.area
-    ) {
+    if (Number.isSafeInteger(line) && diffHunks) {
       request.snapshot = diffHunks.snapshot;
     }
     setEditorOpening(true);
@@ -1329,6 +1341,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   }, [initial]);
   const shortcutPlatform = navigator.userAgent;
   const commandShortcut = shortcutLabel("K", shortcutPlatform);
+  const findShortcut = shortcutLabel("P", shortcutPlatform);
   const historySearchShortcut = shortcutLabel("F", shortcutPlatform);
   const ledgerShortcut = shortcutLabel("J", shortcutPlatform);
   // 合并的三份确认面（计划 / 中止 / 合并工具）与会话级弹窗同类：打开时阻断页面快捷键。
@@ -1450,16 +1463,28 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     const previous = settingsReturnFocusRef.current;
     if (settingsOpen || !previous) return;
     settingsReturnFocusRef.current = null;
-    if (previous.isConnected && !previous.matches(":disabled")) previous.focus();
-    if (document.activeElement !== previous) settingsTriggerRef.current?.focus();
+    restoreFocus(previous, settingsTriggerRef.current);
   }, [settingsOpen]);
-  function openCommandPalette(trigger = document.activeElement) {
-    paletteReturnFocusRef.current = trigger instanceof HTMLElement ? trigger : paletteTriggerRef.current;
-    setPaletteOpen(true);
+  function openCommandPalette(trigger = document.activeElement, mode = "commands") {
+    const source = trigger instanceof HTMLElement ? trigger : paletteTriggerRef.current;
+    paletteReturnFocusRef.current = source?.closest("details")?.querySelector("summary") || source;
+    setPalette(mode);
+  }
+  function revealChange({ file: entry }) {
+    if (loading) return;
+    const file = state.files.find(item => item.area === entry.area && item.path === entry.path);
+    if (!file) return;
+    setPalette(null);
+    setHistoryMode(false);
+    if (file.status === "conflicted") {
+      setWorkspaceFocus({ repo, target: "conflict", path: file.path });
+    } else setRevealArea(file.area);
+    loadDiff(file);
   }
   function closeCommandPalette() {
-    setPaletteOpen(false);
-    requestAnimationFrame(() => paletteReturnFocusRef.current?.focus?.());
+    setPalette(null);
+    const previous = paletteReturnFocusRef.current;
+    requestAnimationFrame(() => restoreFocus(previous, paletteTriggerRef.current));
   }
   // 设置是原生模态：打开时记录来源控件，关闭后回到它；从命令面板进入时来源
   // 是顶栏命令按钮，因为面板本身会先卸载。
@@ -1486,13 +1511,18 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       document.getElementById("commit-message")?.focus();
       return;
     }
+    if (workspaceFocus.path) {
+      const button = workspaceRef.current?.querySelector(".conflict-row.selected .conflict-select:not(:disabled)");
+      (button?.title === workspaceFocus.path ? button : workspaceRef.current)?.focus();
+      return;
+    }
     const target = document.querySelector(".conflict-panel .conflict-select:not(:disabled)")
       || document.querySelector(".operation-recovery button:not(:disabled)")
       || document.querySelector(".conflict-panel .conflict-actions button:not(:disabled)")
       || document.querySelector(".operation-recovery")
       || document.querySelector('.view-tab[aria-pressed="true"]');
     target?.focus();
-  }, [workspaceFocus, repo, loading, historyMode, modalOpen]);
+  }, [workspaceFocus, repo, loading, historyMode, modalOpen, workspaceRef]);
   const reviewLedgerState = useCallback(async navigate => {
     if (automaticRefresh.current.loading || currentRepository.current !== repo) return;
     setLoading(true);
@@ -1559,6 +1589,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       const action = resolveShortcut(event, {
         paletteOpen,
         settingsOpen,
+        hasRepository: Boolean(repo),
         blockingContextOpen,
         historyMode,
         loading,
@@ -1571,6 +1602,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       else if (action === "previous-tab") tabs.cycle(-1);
       else if (action === "close-tab") tabs.requestClose(repo || workspace.activePath);
       else if (action === "reopen-tab") tabs.reopen();
+      else if (action === "find-change") openCommandPalette(document.activeElement, "files");
       else if (action === "open-palette") openCommandPalette(document.activeElement);
       else if (action === "close-palette") closeCommandPalette();
       else if (action === "focus-history-search") {
@@ -1650,6 +1682,13 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       available: !loading, reason: "", run: () => openReview(paletteTriggerRef.current, "checkpoint"),
     });
   }
+  if (repo) {
+    paletteCommands.push({
+      id: "find-change", opensDialog: true, label: t("查找改动文件"), keywords: "查找 路径 暂存 变更 search change file path",
+      available: !loading, reason: "", shortcut: findShortcut,
+      run: () => setPalette("files"),
+    });
+  }
   if (worktreesAvailable) {
     paletteCommands.push({
       id: "worktrees", opensDialog: true, label: t("管理工作树"), keywords: "新建 打开 工作树 分支 worktree branch checkout",
@@ -1678,14 +1717,11 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   function executePaletteCommand(command) {
     if (!command.available) return;
     // 对话框自己接管焦点，避免在过渡时把焦点抢回顶栏。
-    if (command.opensDialog) setPaletteOpen(false);
+    if (command.opensDialog) setPalette(null);
     else closeCommandPalette();
     command.run();
   }
-  // 块操作的入口数据：只有「当前 Diff 的块信息」与「当前选中文件」指向同一区域
-  // 同一个文件时才下发按钮，旧 Diff 的标识永远不会被用来改新的暂存内容。
-  const hunkActions =
-    diffHunks && selected && diffHunks.path === selected.path && diffHunks.area === selected.area
+  const hunkActions = diffHunks
       ? {
           direction: diffHunks.area === "staged" ? "unstage" : "stage",
           hunks: diffHunks.support?.hunks || [],
@@ -1856,7 +1892,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
               path: file.path,
             })
           }
-          onDiscard={requestDiscard}
+          onDiscard={canDiscard ? requestDiscard : null}
         />
       ) : (
         <section className="inspector-flow current-file current-file-empty">
@@ -2049,6 +2085,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
           <button
             type="button"
             className="view-tab"
+            ref={historyTabRef}
             onClick={() => setHistoryMode(true)}
             aria-label={t("历史审查")}
             title={t("历史审查")}
@@ -2080,7 +2117,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
           </button>
           <button
             type="button"
-            className="toolbar-button"
+            className="toolbar-button command-trigger"
             ref={paletteTriggerRef}
             onClick={(event) => openCommandPalette(event.currentTarget)}
             aria-label={t("命令面板")}
@@ -2091,6 +2128,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
           >
             <MagnifyingGlass size={15} />
             <span className="top-action-label">{t("命令")}</span>
+            <kbd aria-hidden="true">{commandShortcut}</kbd>
           </button>
           <button
             type="button"
@@ -2289,7 +2327,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                 type="button"
                 className="secondary-action"
                 aria-label={t("在编辑器中打开当前文件")}
-                title={`在${editor.availability?.[editor.editor.kind]?.label || t("编辑器")}中打开当前文件`}
+                title={openEditorTitle}
                 onClick={openHistoryInEditor}
                 disabled={editorOpening}
               >
@@ -2631,8 +2669,15 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
         </aside>
       </div> : <div ref={workspaceRef} id="workspace-main" className="workspace" style={{ "--left-panel-width": `${panelWidths.left}px`, "--right-panel-width": `${panelWidths.right}px` }} tabIndex="-1">
         <aside className="status-panel">
-          <div className="panel-heading">
+          <div className="panel-heading change-heading">
             <h2>{t("工作区")}</h2>
+            {repo && <button type="button" className="text-action change-finder" disabled={loading || blockingContextOpen}
+              aria-label={t("查找改动文件")} aria-keyshortcuts={isDarwin ? "Meta+P" : "Control+P"} aria-haspopup="dialog"
+              title={t("查找改动文件（{shortcut}）", { shortcut: findShortcut })}
+              onClick={event => openCommandPalette(event.currentTarget, "files")}>
+              <MagnifyingGlass size={15} aria-hidden="true" /><span>{t("查找")}</span>
+              <kbd aria-hidden="true">{findShortcut}</kbd>
+            </button>}
             {checkpointAvailable && (
               <button type="button" className="text-action checkpoint-launch" data-active={checkpointActive || undefined}
                 aria-label={checkpointLabel} title={checkpointLabel}
@@ -2662,6 +2707,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                 <FileSection
                   title={t("未暂存改动")}
                   files={unstaged}
+                  reveal={revealArea === "unstaged"} onRevealed={() => setRevealArea(null)}
                   emptyText={t("没有未暂存的改动。")}
                   selected={selected}
                   onSelect={loadDiff}
@@ -2691,6 +2737,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                 <FileSection
                   title={t("已暂存改动")}
                   files={staged}
+                  reveal={revealArea === "staged"} onRevealed={() => setRevealArea(null)}
                   emptyText={t("没有已暂存的改动。")}
                   selected={selected}
                   onSelect={loadDiff}
@@ -2756,7 +2803,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                 <PathBreadcrumb path={selected.path} className="diff-title-path" />
                 <div className="diff-title-meta">
                   <span className={selected.area === "staged" ? "staged-diff-label" : ""}>
-                    {selectedConflict ? t("冲突差异") : selected.area === "staged" ? t("已暂存差异") : t("未暂存差异")}
+                    {selectedConflict ? t("冲突差异") : previewingNew ? t("未跟踪文件预览") : selected.area === "staged" ? t("已暂存差异") : t("未暂存差异")}
                   </span>
                   <span className={`file-kind ${selected.status}`}>
                     {selectedConflict ? t("未合并") : t(titleFor[selected.status])}
@@ -2776,7 +2823,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                   className="secondary-action diff-open-button"
                   onClick={() => openSelectedInEditor()}
                   disabled={editorOpening}
-                  title={`在${editor.availability?.[editor.editor.kind]?.label || t("编辑器")}中打开当前文件`}
+                  title={openEditorTitle}
                   aria-label={t("在编辑器中打开当前文件")}
                 >
                   <ArrowSquareOut size={14} aria-hidden="true" />
@@ -2794,11 +2841,15 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                   <p>{t(diffMessage)}</p>
                 </div>
               ) : (
-                <DiffContent diff={diff} titlePath={selected.path} hunkActions={hunkActions} lineActions={lineActions} onOpenLine={editor.supportsLine ? openSelectedInEditor : null} />
+                <DiffContent diff={diff} titlePath={selected.path} hunkActions={hunkActions} lineActions={lineActions} onOpenLine={editor.supportsLine && !previewingNew ? openSelectedInEditor : null} />
               )}
             </div>
           ) : (
-            <WorkspaceEmptyState hasRepo={Boolean(repo)} hasChanges={staged.length + unstaged.length > 0} />
+            <WorkspaceEmptyState hasRepo={Boolean(repo)} hasChanges={staged.length + unstaged.length > 0}
+              onHistory={() => {
+                setHistoryMode(true);
+                historyTabRef.current?.focus();
+              }} />
           )}
         </section>
         <PanelSplitter side="right" value={panelWidths.right} limits={getPanelLimits("right")} onPointerDown={startPanelResize} onDoubleClick={resetPanelWidth} onKeyDown={resizePanelWithKeyboard} />
@@ -2830,11 +2881,12 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
         />
       )}
       {paletteOpen && (
-        <CommandPalette
+        <CommandPalette key={palette}
+          files={palette === "files" ? state.files : null}
           commands={paletteCommands}
           platform={shortcutPlatform}
           onClose={closeCommandPalette}
-          onExecute={executePaletteCommand}
+          onExecute={palette === "files" ? revealChange : executePaletteCommand}
         />
       )}
       {settingsOpen && (

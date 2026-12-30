@@ -92,7 +92,10 @@ const intentText = {
   'Read current branch': '读取当前分支',
   'Read working tree status': '读取工作区状态',
   'Read staged overview': '读取暂存总览',
+  'Check untracked file for preview': '核对未跟踪文件',
   'Read file diff': '读取文件差异',
+  'Read index entry mode': '核对索引文件类型',
+  'Read HEAD for staged diff': '核对已暂存差异的基准提交',
   'Read hunk patch': '读取块补丁',
   'Read diff': '读取文件差异',
   'Stage file': '暂存文件',
@@ -250,6 +253,11 @@ export function recoveryGuide(record, context) {
   }
 }
 
+function incompleteRead(record) {
+  return !record.timedOut && (record.stoppedAtLimit ||
+    (record.outputTruncated && (record.intent === 'Search code changes' || (record.intent === 'Query commit history' && record.ok))))
+}
+
 export function recordStatus(record) {
   if (!record) return { tone: 'good', label: t('尚无记录') }
   if (record.rejected) return { tone: 'bad', label: t('已拒绝') }
@@ -257,7 +265,7 @@ export function recordStatus(record) {
     tone: 'warn', label: t('结果待核实'),
     hint: record.provider === 'github' ? t(githubProblem('uncertain')) : '',
   }
-  if (record.intent === 'Search code changes' && record.outputTruncated && !record.timedOut) return { tone: 'warn', label: t('结果不完整') }
+  if (incompleteRead(record)) return { tone: 'warn', label: t('结果不完整') }
   if (record.ok === false) return { tone: 'bad', label: t('失败') }
   if (record.stderr) return { tone: 'warn', label: t('警告') }
   return { tone: 'good', label: t('成功') }
