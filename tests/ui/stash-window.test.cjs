@@ -3,12 +3,11 @@ const path = require('node:path')
 // 真 Electron 窗口 + 真实临时仓库：保存 Stash（含未跟踪文件）→ 切到另一条分支
 // → 切回 → 应用。探针复用生产 GitCommandService / RepositoryService / StashService，
 // 因此界面走的是真实的校验、argv 构造与命令账本。
-const { buildApplication, runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 let summary
 function readSummary() {
   if (summary) return summary
-  buildApplication()
   summary = JSON.parse(runProbe('stash-window.cjs', '[STASH-WINDOW] '))
   return summary
 }

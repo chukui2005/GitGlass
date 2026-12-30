@@ -5,9 +5,7 @@ const path = require('node:path')
 // 探针（tests/support/rebase-window.cjs）走生产 InteractiveRebaseService，因此这里
 // 断言的是「界面 → 服务 → 真实 Git」整条链路：计划、fixup、真实改写结果、冲突、
 // 重启后仍能识别，以及中止后原 HEAD 与文件恢复。
-const { buildApplication, runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
-
-beforeAll(() => buildApplication(), 120_000)
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 function readSummary(scenarios) {
   return JSON.parse(runProbe('rebase-window.cjs', '[REBASE-WINDOW] ', {

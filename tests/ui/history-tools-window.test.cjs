@@ -1,10 +1,9 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { temporaryWorktrees } = require('../support/worktree-repo.cjs')
-const { buildApplication, runProbe } = require('../support/probe-runner.cjs')
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 it.each(['zh-CN', 'en-US'])('finds a historical change, compares images and restores one block in a real window (%s)', async locale => {
-  buildApplication()
   const repo = temporaryWorktrees()
   try {
     await repo.init()

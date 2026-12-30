@@ -4,8 +4,8 @@
 // 1. 探针偶尔整进程退出。负载高时 Chromium 的 GPU / utility 子进程会崩，日志里只有一行
 //    `GPU process exited unexpectedly`，stdout 里也就没有标记行，测试于是报出
 //    "expected undefined to be truthy" 这种与被测代码无关的失败（0.6.5 发版 CI 撞过一次）。
-// 2. 探针加载的是 `dist/`，所以好几个测试会先跑一次 `vite build`。Windows 上 Electron
-//    退出后偶尔还占着 `dist/` 的句柄，嵌套 build 会以 EBUSY 失败。
+// 2. 窗口测试在本轮 globalSetup 里共享一次全新构建。Windows 上上一轮 Electron
+//    退出后偶尔还占着 dist/ 的句柄，构建会以 EBUSY 失败。
 //
 // 探针是子进程，这两类失败重跑一次即可；这里统一重试，并把退出码与 stderr 尾巴写进错误
 // 信息，免得下次只看到一句断言失败。

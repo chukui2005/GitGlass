@@ -3,13 +3,12 @@ const path = require('node:path')
 // 0.7 工作台改版的验收：真实 Electron 窗口 + 真实临时 Git 仓库 + 真实 dist/ 构建。
 // 探针在 1440×900 / 1366×768 / 1024×680 三个目标尺寸下检查交接稿的 P0 通过条件，
 // 并把界面截图写到 .screenshots/ui-redesign/（布局与像素事实只能靠真窗口验证）。
-const { buildApplication, runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 let summary
 
 function readSummary() {
   if (summary) return summary
-  buildApplication()
   summary = JSON.parse(runProbe('workbench-acceptance.cjs', '[WORKBENCH] '))
   return summary
 }

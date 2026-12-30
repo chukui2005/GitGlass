@@ -3,12 +3,11 @@ const path = require('node:path')
 // 真 Electron 窗口 + 真临时 Git 仓库 + 真 dist/ 构建：引用跳转、列表外提交、
 // 合并图父边、键盘焦点与 1024 最小窗口都在这里验收；截图写到
 // .screenshots/history-graph/（已忽略）。
-const { buildApplication, runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 let summary
 function readSummary() {
   if (summary) return summary
-  buildApplication()
   summary = JSON.parse(runProbe('history-graph-window.cjs', '[HISTORY-GRAPH] '))
   return summary
 }

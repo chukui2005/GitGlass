@@ -13,6 +13,8 @@
     "typecheck": "tsc --noEmit",
     "prepare:electron": "install-electron",
     "pretest": "npm run prepare:electron",
+    "check": "concurrently -n lint,types,tests \"npm run lint\" \"npm run typecheck\" \"npm run test:changed\"",
+    "test:changed": "node scripts/test-changed.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "prepack:win": "npm run prepare:electron",

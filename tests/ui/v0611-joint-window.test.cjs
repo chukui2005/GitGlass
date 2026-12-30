@@ -6,12 +6,11 @@ const path = require('node:path')
 // MERGE_HEAD，共用冲突视图必须能列出并解决它，同时不出现「继续合并 / 中止合并」；
 // 真实进行中的合并则两者都在，继续前必须索引干净，中止必须回到合并前。
 // 探针复用生产 GitCommandService / RepositoryService / StashService / MergeService。
-const { buildApplication, runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 let summary
 function readSummary() {
   if (summary) return summary
-  buildApplication()
   summary = JSON.parse(runProbe('v0611-joint-window.cjs', '[V0611-JOINT] '))
   return summary
 }
