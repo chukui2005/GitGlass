@@ -1,5 +1,15 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { configDefaults } from 'vitest/config'
+
+const gitTests = configDefaults.include.map(glob => 'tests/integration/' + glob)
+const windowTests = ['tests/ui/**/*.{test,spec}.cjs']
+// Source assertions, standalone fixtures and the packaged shell do not read dist/.
+const withoutRenderer = [
+  'tests/ui/{electron-shell,electron-launch,style-contracts,window-state}.test.cjs',
+  'tests/ui/appearance-{system,titlebar}-window.test.cjs',
+  'tests/ui/{batch-stage,history-row,history-workspace}-layout.test.cjs',
+]
 
 export default defineConfig({
   base: './',
@@ -22,7 +32,30 @@ export default defineConfig({
   clearScreen: false,
   test: {
     globals: true,
-    fileParallelism: false,
+    // Preserve Vitest's default discovery. Only Git repositories and native
+    // windows need exclusive access to a runner. groupOrder prevents overlap.
+    maxWorkers: 2,
+    projects: [
+      { extends: true, test: {
+        name: 'light',
+        exclude: [...configDefaults.exclude, ...gitTests, ...windowTests],
+        sequence: { groupOrder: 1 },
+      } },
+      { extends: true, test: {
+        name: 'serial',
+        include: [...gitTests, ...withoutRenderer],
+        fileParallelism: false,
+        sequence: { groupOrder: 2 },
+      } },
+      { extends: true, test: {
+        name: 'windows',
+        include: windowTests,
+        exclude: [...configDefaults.exclude, ...withoutRenderer],
+        fileParallelism: false,
+        globalSetup: ['./tests/support/build-renderer.mjs'],
+        sequence: { groupOrder: 3 },
+      } },
+    ],
     // Integration tests shell out to real Git and the UI probes spawn Electron;
     // under `--coverage` every module they load is instrumented, so the 5 s
     // default is too tight on a cold CI runner. A timed-out test also skips its

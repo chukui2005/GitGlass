@@ -1,7 +1,7 @@
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
-const { buildApplication, runElectronProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runElectronProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 function runProbe(name, marker) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-update-probe-'))
@@ -15,8 +15,6 @@ function runProbe(name, marker) {
 
 describe('update panel in an isolated Electron window', () => {
   it('restores the draft, shows progress and ready status, contains keyboard actions and permits installation retry', () => {
-    // Always render current source, rather than a stale ignored local dist/.
-    buildApplication()
     const output = runProbe('update-ui.cjs', '[UPDATE-UI] ')
     expect(output).toContain('[UPDATE-UI] ')
   }, 120_000)

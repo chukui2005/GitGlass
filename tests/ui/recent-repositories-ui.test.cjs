@@ -1,7 +1,7 @@
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
-const { buildApplication, runElectronProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runElectronProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 function runProbe(name, marker) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-recent-probe-'))
@@ -15,8 +15,6 @@ function runProbe(name, marker) {
 
 describe('recent repositories switcher in an isolated Electron window', () => {
   it('renders the remembered repositories, marks the current and missing ones and keeps keyboard and removal working', () => {
-    // Always render current source, rather than a stale ignored local dist/.
-    buildApplication()
     const output = runProbe('recent-repositories-ui.cjs', '[RECENT-UI] ')
     expect(output).toContain('[RECENT-UI] ')
   }, 120_000)

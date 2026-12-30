@@ -1,9 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { temporaryWorktrees } = require('../support/worktree-repo.cjs')
-const { buildApplication, runProbe } = require('../support/probe-runner.cjs')
-
-beforeAll(() => buildApplication(), 120_000)
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 it.each(['zh-CN', 'en-US'])('opens a PR and finds its failed step with the real GitHub bridge (%s)', async locale => {
   const repo = temporaryWorktrees()

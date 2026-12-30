@@ -3,10 +3,9 @@ const os = require('node:os')
 const path = require('node:path')
 const { GitCommandService } = require('../../electron/git-command-service.cjs')
 const { MAX_SAVED_TABS } = require('../../electron/workspace-session.cjs')
-const { buildApplication, runProbe } = require('../support/probe-runner.cjs')
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 it.each(['en-US', 'zh-CN'])('loads the settings chunk and English catalog on demand and retries without losing the draft (%s)', async locale => {
-  buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-panel-')))
   try {
     const profile = path.join(sandbox, 'profile')
@@ -28,7 +27,6 @@ it.each(['en-US', 'zh-CN'])('loads the settings chunk and English catalog on dem
 }, 90_000)
 
 it('restores two independent drafts across real window restarts and deletes the opted-in copy on disable', async () => {
-  buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-workspace-window-')))
   const profile = path.join(sandbox, 'profile')
   try {
@@ -70,7 +68,6 @@ it('restores two independent drafts across real window restarts and deletes the 
 }, 180_000)
 
 it('preserves the last keystroke, verifies saved identities across restarts and clears only explicitly selected data', async () => {
-  buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-privacy-')))
   const profile = path.join(sandbox, 'profile')
   const file = path.join(profile, 'workspace-session.json')
@@ -132,7 +129,6 @@ it('preserves the last keystroke, verifies saved identities across restarts and 
 }, 180_000)
 
 it('can copy an offline draft and reconnect the original checkout without giving its replacement any state', async () => {
-  buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-reconnect-')))
   const profile = path.join(sandbox, 'profile')
   const paths = ['customer', 'billing', 'replacement'].map(name => path.join(sandbox, name, 'api'))
@@ -166,7 +162,6 @@ it('can copy an offline draft and reconnect the original checkout without giving
 }, 90_000)
 
 it('reveals the full active tab after branch data arrives, resizing and cycling a full session', async () => {
-  buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-many-tabs-')))
   try {
     const profile = path.join(sandbox, 'profile')
@@ -204,7 +199,6 @@ it('reveals the full active tab after branch data arrives, resizing and cycling 
 }, 180_000)
 
 it('restores the protected update record only to the verified Git directory and requires explicit cleanup on damage', async () => {
-  buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gg-update-')))
   const profile = path.join(sandbox, 'profile')
   const original = path.join(sandbox, 'original')
@@ -260,7 +254,6 @@ it('restores the protected update record only to the verified Git directory and 
 }, 180_000)
 
 it('retains an offline update draft across a second restart until its own repository opens', async () => {
-  buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-offline-update-')))
   const profile = path.join(sandbox, 'profile')
   const A = path.join(sandbox, 'customer', 'api')
@@ -292,7 +285,6 @@ it('retains an offline update draft across a second restart until its own reposi
 }, 180_000)
 
 it('binds the production preload to one activation even across repositories with identical names', async () => {
-  buildApplication()
   const sandbox = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-workspace-main-')))
   try {
     fs.mkdirSync(path.join(sandbox, 'profile'))

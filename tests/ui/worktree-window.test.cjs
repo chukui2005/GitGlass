@@ -1,10 +1,9 @@
 const path = require('node:path')
 const fs = require('node:fs')
 const { temporaryWorktrees } = require('../support/worktree-repo.cjs')
-const { buildApplication, runProbe } = require('../support/probe-runner.cjs')
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 it('moves between two real worktrees through the shipped bridge, commits only in the new one, restores both and removes only the extra checkout', async () => {
-  buildApplication()
   const repo = temporaryWorktrees()
   const { main, git, directory } = repo
   const profile = path.join(directory, 'profile')

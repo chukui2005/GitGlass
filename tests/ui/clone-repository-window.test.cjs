@@ -2,10 +2,9 @@ const path = require('node:path')
 
 // 克隆的真实窗口验收：真 Electron 窗口 + 真实 dist/ + 真实 Git（tests/support/clone-window.cjs）。
 // 单元与集成测试守的是模块边界；这里守的是「从空工作台点界面入口真的能克隆并打开」。
-const { buildApplication, runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 function runCloneProbe() {
-  buildApplication()
   const summary = JSON.parse(runProbe('clone-window.cjs', '[CLONE-WINDOW] '))
   return summary
 }

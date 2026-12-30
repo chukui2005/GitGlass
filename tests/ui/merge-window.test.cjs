@@ -3,12 +3,11 @@ const path = require('node:path')
 // 真 Electron 窗口 + 真实临时 Git 仓库：预览并合并 → 冲突 → 重启窗口 → 恢复冲突视图 →
 // 解决并继续；第二个场景：冲突后中止。探针复用生产 RepositoryService / MergeService，
 // 每个检查点都用一次独立的 Git 读取核对真实状态。
-const { buildApplication, runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 let summary
 function readSummary() {
   if (summary) return summary
-  buildApplication()
   summary = JSON.parse(runProbe('merge-window.cjs', '[MERGE-WINDOW] '))
   return summary
 }

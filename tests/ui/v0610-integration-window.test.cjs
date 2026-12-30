@@ -3,12 +3,11 @@ const path = require('node:path')
 // 真 Electron 窗口 + 本地 bare 远程：空工作台克隆 → 检出远程分支 → 新建分支
 // 并提交 → 本地标签 → 首次推送 → 历史图按标签定位。探针复用生产
 // RepositoryService / GitCommandService / repository-cloner。
-const { buildApplication, runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 let summary
 function readSummary() {
   if (summary) return summary
-  buildApplication()
   summary = JSON.parse(runProbe('v0610-integration-window.cjs', '[V0610-INTEGRATION] '))
   return summary
 }

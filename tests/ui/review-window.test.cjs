@@ -1,10 +1,9 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { reviewRepo } = require('../support/review-repo.cjs')
-const { buildApplication, runProbe } = require('../support/probe-runner.cjs')
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 it.each(['zh-CN', 'en-US'])('resolves real conflicts through the production window and isolated bridge (%s)', async locale => {
-  buildApplication()
   const repo = await reviewRepo({ operation: locale === 'en-US' ? 'rebase' : 'cherry-pick' })
   try {
     const profile = path.join(repo.directory, 'profile')

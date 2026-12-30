@@ -5,13 +5,12 @@ const path = require('node:path')
 //
 // jsdom 只能断言「根节点变量与 DOM 契约没变」；折行是否真的发生、字号与 Tab 宽度是否
 // 真的作用到计算样式、选区复制出来的还是不是源代码，只能靠真窗口回答。
-const { buildApplication, runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 let summary
 
 function readSummary() {
   if (summary) return summary
-  buildApplication()
   summary = JSON.parse(runProbe('diff-reading-window.cjs', '[DIFF-READING] '))
   return summary
 }

@@ -11,7 +11,7 @@ const model = fs.readFileSync(path.join(__dirname, "..", "..", "src", "panel-res
 const styles = fs.readFileSync(path.join(__dirname, "..", "..", "src", "styles.css"), "utf8");
 const { declarations } = require(path.join(__dirname, "..", "support", "css-inspect.cjs"));
 
-const { buildApplication, runElectronProbe } = require(path.join(__dirname, "..", "support", "probe-runner.cjs"));
+const { runElectronProbe } = require(path.join(__dirname, "..", "support", "probe-runner.cjs"));
 
 function runProbe(name, marker) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "gitglass-splitter-probe-"));
@@ -25,8 +25,6 @@ function runProbe(name, marker) {
 
 describe("Resizable workbench panels", () => {
   it("renders 1px splitter lines with a 9px content-side hit area and drags, resets, persists and clamps for real", () => {
-    // Always render current source, rather than a stale ignored local dist/.
-    buildApplication();
     const output = runProbe("panel-splitter-ui.cjs", "[PANEL-SPLITTER] ");
     expect(output).toContain("[PANEL-SPLITTER] ");
   }, 120_000);

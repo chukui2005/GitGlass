@@ -2,10 +2,9 @@ const path = require('node:path')
 
 // 探针在真实 Electron 窗口里加载构建产物：账本两行结构、顶栏三档按钮、空状态主按钮都必须
 // 在真实布局下成立（字号取自 computed style，横向溢出来自 scrollWidth）。
-const { buildApplication, runElectronProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
+const { runElectronProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
 function runProbe() {
-  buildApplication()
   return runElectronProbe('ledger-rows.cjs', { marker: '[LEDGER-ROWS] ' })
 }
 
