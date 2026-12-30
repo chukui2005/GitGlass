@@ -1,19 +1,26 @@
 const fs = require('node:fs')
-const { execFileSync } = require('node:child_process')
 const os = require('node:os')
 const path = require('node:path')
 const { GitCommandService } = require('../../electron/git-command-service.cjs')
 const { RepositoryService } = require('../../electron/repository-service.cjs')
 
 let cwd
-afterEach(() => { if (cwd) fs.rmSync(cwd, { recursive: true, force: true }); cwd = null })
+afterEach(() => {
+  vi.unstubAllEnvs()
+  if (cwd) fs.rmSync(cwd, { recursive: true, force: true })
+  cwd = null
+})
 
 async function setup() {
   cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gitglass-staged-overview-'))
   const commands = new GitCommandService()
-  const run = (argv) => commands.run({ argv, intent: 'Fixture', source: 'background', cwd })
+  const run = async (argv, input) => {
+    const record = await commands.run({ argv, input, intent: 'Fixture', source: 'background', cwd })
+    expect(record.ok, record.stderr || argv.join(' ')).toBe(true)
+    return record.stdout
+  }
   for (const argv of [['init', '-b', 'main'], ['config', 'user.name', 'Staged Overview Test'], ['config', 'user.email', 'overview@test.local'], ['config', 'core.autocrlf', 'false']]) {
-    expect((await run(argv)).ok, argv.join(' ')).toBe(true)
+    await run(argv)
   }
   return { commands, run, repository: new RepositoryService(commands, () => cwd) }
 }
@@ -56,8 +63,8 @@ describe('v0.6.9 staged overview (real Git)', () => {
     write('local-only.txt', 'untracked\n')
 
     expect(await repository.commit('first commit')).toMatchObject({ ok: true })
-    expect((await run(['ls-tree', '--name-only', 'HEAD'])).stdout.trim()).toBe('note.txt')
-    expect((await run(['show', 'HEAD:note.txt'])).stdout).toBe('staged\n')
+    expect((await run(['ls-tree', '--name-only', 'HEAD'])).trim()).toBe('note.txt')
+    expect(await run(['show', 'HEAD:note.txt'])).toBe('staged\n')
     expect(fs.readFileSync(path.join(cwd, 'note.txt'), 'utf8')).toBe('staged and then edited again\n')
   }, 20_000)
 
@@ -70,18 +77,19 @@ describe('v0.6.9 staged overview (real Git)', () => {
     await run(['add', '--', 'note.txt'])
     expect((await repository.stagedOverview()).files.map(file => file.path)).toEqual(['note.txt'])
 
-    const git = (argv, input) => execFileSync('git', argv, { cwd, input, encoding: 'utf8' }).trimEnd()
-    const head = git(['rev-parse', 'HEAD'])
-    const blob = git(['rev-parse', ':note.txt'])
+    const alternate = path.join(cwd, '.git', 'outside-index')
+    vi.stubEnv('GIT_INDEX_FILE', alternate)
+    const [head, blob] = (await run(['rev-parse', 'HEAD', ':note.txt'])).trimEnd().split(/\r?\n/)
     // Add real entries to the temporary index without creating thousands of working files.
     const entries = Array.from({ length: 6000 }, (_, i) => `100644 ${blob}\tp-${String(i).padStart(4, '0')}-${'x'.repeat(172)}\0`).join('')
-    git(['update-index', '-z', '--index-info'], entries)
-    const stagedTree = git(['write-tree'])
+    await run(['update-index', '-z', '--index-info'], entries)
+    const stagedTree = await run(['write-tree'])
     const execution = await repository.commit('incomplete status')
     expect(execution).toMatchObject({ ok: false, rejected: true, userMessage: expect.stringContaining('截断') })
     expect(commands.history().some(record => record.argv?.[1] === 'commit' && record.argv.includes('incomplete status'))).toBe(false)
-    expect(git(['rev-parse', 'HEAD'])).toBe(head)
-    expect(git(['write-tree'])).toBe(stagedTree)
+    expect((await run(['rev-parse', 'HEAD'])).trimEnd()).toBe(head)
+    expect(await run(['write-tree'])).toBe(stagedTree)
+    expect(fs.existsSync(alternate)).toBe(false)
   }, 20_000)
 
   it('marks binary files and missing statistics instead of showing zero', async () => {

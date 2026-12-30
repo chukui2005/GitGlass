@@ -37,6 +37,14 @@ describe('History search limits', () => {
 })
 
 describe('Working tree status limits', () => {
+  function statusCommands(record, stdout) {
+    return {
+      run: vi.fn(async () => ({ ok: true, stdout: 'main\n' })),
+      runCapturingOutput: vi.fn(async () => ({ record, stdout })),
+      recordRejection: request => ({ ...request, rejected: true }),
+    }
+  }
+
   it.each([{ ok: false }, { ok: true, outputTruncated: true }])('distinguishes failed branch reads from detached HEAD (%j)', async branch => {
     const commands = commandsFor([''])
     commands.run = vi.fn(commands.run).mockResolvedValueOnce({ ...branch, stdout: '' })
@@ -45,11 +53,7 @@ describe('Working tree status limits', () => {
   })
 
   it('never accepts partial output from a failed status command', async () => {
-    const commands = {
-      run: vi.fn(async () => ({ ok: true, stdout: 'main\n' })),
-      runCapturingOutput: async () => ({ record: { ok: false }, stdout: ' M a.txt\0' }),
-      recordRejection: request => ({ ...request, rejected: true }),
-    }
+    const commands = statusCommands({ ok: false }, ' M a.txt\0')
     const repo = new RepositoryService(commands, () => 'D:/repo')
     expect(await repo.state()).toMatchObject({ ok: false, files: [], error: expect.stringContaining('无法读取') })
     expect(await repo.commit('do not run')).toMatchObject({ rejected: true, userMessage: expect.stringContaining('无法读取') })
@@ -57,13 +61,10 @@ describe('Working tree status limits', () => {
   })
 
   it('redacts omitted status output per path without losing subsequent rows or leaking raw text', async () => {
-    const commands = {
-      run: vi.fn(async () => ({ ok: true, stdout: 'main\n' })),
-      runCapturingOutput: vi.fn(async () => ({
-        record: { ok: true, outputRetained: false, stdout: '', stderr: '' },
-        stdout: ' M a?token=do-not-store\0?? 路径.txt\0',
-      })),
-    }
+    const commands = statusCommands(
+      { ok: true, outputRetained: false, stdout: '', stderr: '' },
+      ' M a?token=do-not-store\0?? 路径.txt\0',
+    )
     const state = await new RepositoryService(commands, () => 'D:/repo').state()
     expect(state.files.map(file => file.path)).toEqual(['a?token=<redacted>', '路径.txt'])
     expect(JSON.stringify(state)).not.toContain('do-not-store')
@@ -74,12 +75,7 @@ describe('Working tree status limits', () => {
   })
 
   it('rejects incomplete lists even when the truncated output ends on a file boundary', async () => {
-    const partial = { ok: true, outputTruncated: true, stdout: ' M a.txt\0' }
-    const commands = {
-      run: async () => ({ ok: true, stdout: 'main\n' }),
-      runCapturingOutput: vi.fn(async () => ({ record: partial, stdout: partial.stdout })),
-      recordRejection: (request) => ({ ...request, rejected: true }),
-    }
+    const commands = statusCommands({ ok: true, outputTruncated: true }, ' M a.txt\0')
     const repo = new RepositoryService(commands, () => 'D:/repo')
     expect(await repo.state()).toMatchObject({ ok: false, branch: '', files: [], error: expect.stringContaining('截断') })
     expect(await repo.stageSelected(['a.txt'])).toMatchObject({ rejected: true })
