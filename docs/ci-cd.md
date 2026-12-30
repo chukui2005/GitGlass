@@ -27,8 +27,8 @@ The required job runs even if a shard fails. It rejects an incomplete matrix fir
 | Install | `npm ci` | Install dependencies from the lockfile. |
 | Lint | `npm run lint` | ESLint reports zero errors. |
 | Type-check | `npm run typecheck` | TypeScript checks the files in [tsconfig.json](../tsconfig.json). |
-| Test shards | `npm run test:coverage -- --config tests/support/vitest-shard.config.mjs --shard=N/4` | Each runner executes its files once with V8 coverage. See the workflow for the report options. |
-| Merge reports | `npm run test:coverage -- --mergeReports=output/reports` | Check the combined coverage without running tests again. Statements, branches, functions and lines must each reach 50%. |
+| Test shards | `npx vitest run --coverage --config tests/support/vitest-shard.config.mjs --shard=N/4` | Each runner executes its files once with V8 coverage. See the workflow for the report options. |
+| Merge reports | `npx vitest run --coverage --mergeReports=output/reports` | Check the combined coverage without running tests again. Statements, branches, functions and lines must each reach 50%. |
 | Package | `npm run dist:win` | Build the renderer, NSIS installer and ZIP, then generate checksums. |
 | Verify | `npm run verify:release` | Check the artifacts, checksums and update metadata. |
 | Smoke test | `npx vitest run tests/ui/electron-shell.test.cjs` | Launch the packaged application and check the Windows shell. |
