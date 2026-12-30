@@ -33,9 +33,11 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      # PowerShell can consume npm run's -- separator in a script. Pass
+      # Vitest flags directly through npx here and when merging below.
       - name: Run this shard with coverage
         run: >-
-          npm run test:coverage -- --config tests/support/vitest-shard.config.mjs --shard=${{ matrix.part }}/${{ strategy.job-total }}
+          npx vitest run --coverage --config tests/support/vitest-shard.config.mjs --shard=${{ matrix.part }}/${{ strategy.job-total }}
           --reporter=default --reporter=blob --outputFile.blob=output/reports/part-${{ matrix.part }}.json
       - name: Save this shard's test and coverage data
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -76,7 +78,7 @@ jobs:
           path: output/reports
           merge-multiple: true
       - name: Verify the test inventory and enforce global coverage
-        run: npm run test:coverage -- --mergeReports=output/reports --reporter=default --reporter=./tests/support/complete-suite.mjs
+        run: npx vitest run --coverage --mergeReports=output/reports --reporter=default --reporter=./tests/support/complete-suite.mjs
 
       # dist:win already starts with the production renderer build.
       - name: Build Windows artifacts

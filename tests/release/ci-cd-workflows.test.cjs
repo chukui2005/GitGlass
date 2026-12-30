@@ -25,7 +25,7 @@ describe('GitHub CI/CD workflow configuration', () => {
     const commands = job => job.steps.filter(step => step.run).map(step => step.run)
     expect(commands(tests)).toEqual([
       'npm ci',
-      'npm run test:coverage -- --config tests/support/vitest-shard.config.mjs --shard=${{ matrix.part }}/${{ strategy.job-total }} ' +
+      'npx vitest run --coverage --config tests/support/vitest-shard.config.mjs --shard=${{ matrix.part }}/${{ strategy.job-total }} ' +
         '--reporter=default --reporter=blob --outputFile.blob=output/reports/part-${{ matrix.part }}.json',
     ])
     const upload = tests.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'))
@@ -40,7 +40,7 @@ describe('GitHub CI/CD workflow configuration', () => {
     expect(download.with).toEqual({ pattern: 'vitest-*', path: 'output/reports', 'merge-multiple': true })
     expect(commands(quality)).toEqual([
       'exit 1', 'npm ci', 'npm run lint', 'npm run typecheck',
-      'npm run test:coverage -- --mergeReports=output/reports --reporter=default --reporter=./tests/support/complete-suite.mjs',
+      'npx vitest run --coverage --mergeReports=output/reports --reporter=default --reporter=./tests/support/complete-suite.mjs',
       'npm run dist:win', 'npm run verify:release',
       'npx vitest run tests/ui/electron-shell.test.cjs',
     ])
