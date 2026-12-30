@@ -1,3 +1,4 @@
+import { githubMessages } from "./github-messages.js";
 import { imageMessages } from "./image-messages.js";
 import { historyCodeSearchMessages } from "./history-code-search-messages.js";
 import { historyRestoreReasons } from "./history-restore-reasons.js";
@@ -8,6 +9,7 @@ import { historyRestoreReasons } from "./history-restore-reasons.js";
 // Git output, paths, repository names, commit messages and drafts are data, not
 // keys — they are never translated.
 export const MESSAGES = {
+  ...githubMessages,
   ...imageMessages,
   ...historyCodeSearchMessages,
   ...historyRestoreReasons,

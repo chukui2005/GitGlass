@@ -1,0 +1,70 @@
+.github-dialog {
+  width: min(748px, calc(100vw - 48px));
+  color: var(--text);
+}
+.github-dialog[open] { display: flex; flex-direction: column; }
+.gh-content {
+  min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0;
+  display: flex; flex-direction: column; overflow: auto;
+}
+.gh-content button, .gh-content input, .gh-content select, .gh-content textarea { font: inherit; }
+.gh-line, .gh-account, .gh-nav, .gh-branch, .gh-controls, .gh-controls label {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.gh-nav, .gh-account, .gh-controls { padding: 8px 20px; border-bottom: 1px solid var(--line); }
+.gh-account { color: var(--muted); padding-top: 0; }
+.gh-account strong { color: var(--text); margin-right: auto; overflow-wrap: anywhere; }
+.gh-nav .icon-button { margin-left: auto; }
+.gh-nav button[aria-pressed] {
+  padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: transparent;
+  color: var(--muted); font-weight: 600;
+}
+.gh-nav button[aria-pressed]:hover { background: var(--hover); }
+.gh-nav button[aria-pressed=true] { color: var(--blue); background: var(--blue-soft); }
+.gh-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.gh-content button:focus-visible, .gh-content select:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.gh-controls { justify-content: space-between; min-height: 46px; background: var(--sidebar); }
+.gh-controls label { cursor: pointer; overflow-wrap: anywhere; }
+.gh-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px;
+  align-items: center; width: 100%; text-align: left; padding: 12px 20px;
+  color: var(--text); border: 0; background: transparent; border-bottom: 1px solid var(--line);
+}
+.gh-row:hover { background: var(--hover); }
+.gh-row > svg { color: var(--muted); }
+.gh-row strong, .gh-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-row small { margin-top: 3px; }
+.gh-content small, .gh-content code { font-size: 12px; color: var(--muted); }
+.gh-content code, .gh-branch bdi, .gh-controls bdi { font-family: var(--mono); }
+.gh-state { min-width: 5.5em; color: var(--muted); font-weight: 600; }
+.gh-state[data-state="success"] { color: var(--green); }
+.gh-state[data-state="failure"], .gh-state[data-state="timed_out"] { color: var(--red); }
+.gh-state[data-state="in_progress"] { color: var(--blue); }
+.gh-detail { padding: 16px 20px 20px; display: grid; gap: 12px; overflow-wrap: anywhere; }
+.gh-detail > * { min-width: 0; margin: 0; }
+.gh-detail h3 { font-size: 16px; line-height: 1.5; }
+.gh-detail h4 { padding-top: 8px; font-size: 13px; }
+.gh-detail p { color: var(--muted); }
+.gh-detail .gh-row { padding-inline: 4px; }
+.gh-detail .gh-body { white-space: pre-wrap; max-height: 25vh; overflow: auto; }
+.gh-branch { color: var(--blue); font-size: 12px; }
+.gh-branch code { padding-left: 4px; }
+.gh-line > :first-child:not(input) { margin-right: auto; }
+.gh-form { padding: 8px 20px 24px; }
+.gh-form label:not(.gh-line) { display: grid; gap: 6px; font-weight: 600; }
+.gh-form input:not([type="checkbox"]), .gh-detail select, .gh-form textarea {
+  color: var(--text); background: var(--surface); border: 1px solid var(--line-strong);
+  max-width: 100%; min-width: 0; padding: 7px 10px; border-radius: var(--radius-sm); font-weight: 400;
+}
+.gh-form textarea { resize: vertical; }
+.gh-form > button { justify-self: start; }
+.gh-feedback, .gh-hint, .gh-tracking { margin: 0; padding: 12px 20px; color: var(--muted); }
+.gh-feedback { background: var(--green-soft); color: var(--green); }
+.gh-feedback[role="alert"] { background: var(--red-soft); color: var(--red); }
+.gh-tracking { background: var(--sidebar); border: 0; text-align: left; color: var(--blue); overflow-wrap: anywhere; }
+.gh-tracking:hover { text-decoration: underline; }
+@media (max-width: 660px) {
+  .gh-row { padding-inline: 12px; gap: 8px; }
+  .gh-nav { padding-inline: 8px; }
+  .gh-detail { padding-inline: 12px; }
+}

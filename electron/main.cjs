@@ -26,6 +26,7 @@ const { BranchComparison } = require('./branch-comparison.cjs')
 const { searchHistoryCode } = require('./history-code-search.cjs')
 const { compareImages } = require('./image-comparison.cjs')
 const { HistoryRestore } = require('./history-restore.cjs')
+const { GitHubService } = require('./github-service.cjs')
 // 遴选单个提交（cherry-pick）：只接受完整提交 ID 与已预览的 operationId，
 // 固定 argv 与执行前复核都在服务里。
 const { CherryPickService } = require('./cherry-pick-service.cjs')
@@ -172,30 +173,34 @@ function startWatching(repositoryPath) {
 
 const EXCLUSIVE_CHANNELS = new Set([
   'history:restore:preview',
+  'github:connect', 'github:disconnect', 'github:prepare', 'github:execute', 'github:open',
   'worktree:open', 'worktree:choose-parent',
   ...REPOSITORY_WRITE_CHANNELS, 'repo:choose', 'repo:open', 'workspace:close', 'workspace:restore', 'editor:open',
 ])
 
-function handleRepository(channel, handler) {
+function handleScoped(channel, handler) {
   ipcMain.handle(channel, (event, generation, ...args) => {
     assertMainFrame(event)
-    return operationGate.run(() => context.run(generation, EXCLUSIVE_CHANNELS.has(channel), async (scope) => {
-      // Retain this watcher. A late read from A must never silence events on B.
-      const currentWatcher = watcher
-      const writing = REPOSITORY_WRITE_CHANNELS.has(channel)
-      if (writing) context.invalidateInitialRead()
-      const silence = () => {
-        if (writing) currentWatcher?.notifyIgnored(WATCH_SILENCE_MS)
-        else currentWatcher?.notifyIgnored(WATCH_INDEX_SILENCE_MS, { reasons: ['index'] })
-      }
-      const tracksGit = !channel.startsWith('workspace:')
-      if (tracksGit) silence()
-      try {
-        return await handler(scope, ...args)
-      } finally {
-        if (tracksGit && currentWatcher === watcher) silence()
-      }
-    }))
+    return operationGate.run(() => context.run(generation, EXCLUSIVE_CHANNELS.has(channel), scope => handler(scope, ...args)))
+  })
+}
+
+function handleRepository(channel, handler) {
+  handleScoped(channel, async (scope, ...args) => {
+    // Retain this watcher. A late read from A must never silence events on B.
+    const currentWatcher = watcher
+    const writing = REPOSITORY_WRITE_CHANNELS.has(channel)
+    if (writing) context.invalidateInitialRead()
+    const silence = () => {
+      if (writing) currentWatcher?.notifyIgnored(WATCH_SILENCE_MS)
+      else currentWatcher?.notifyIgnored(WATCH_INDEX_SILENCE_MS, { reasons: ['index'] })
+    }
+    silence()
+    try {
+      return await handler(scope, ...args)
+    } finally {
+      if (currentWatcher === watcher) silence()
+    }
   })
 }
 
@@ -297,11 +302,14 @@ function createServices(root) {
   const commandService = new GitCommandService({ ledger, owner: root })
   const repository = new RepositoryService(commandService, () => root)
   const merge = new MergeService(repository)
+  const github = new GitHubService(repository, url => shell.openExternal(url))
   return {
     repository, commandService, merge,
     conflict: new ConflictService(repository),
     comparison: new BranchComparison(repository),
     historyRestore: new HistoryRestore(repository),
+    github,
+    dispose: () => github.disconnect(),
     worktrees: new WorktreeService(repository, candidate =>
       [...workspace.tabs.keys()].some(tab => keyOf(tab) === keyOf(candidate))),
     editorService: createEditor(repository),
@@ -320,8 +328,8 @@ handleUpdate('workspace:get', () => ({
   ...workspaceSnapshot(true),
   opened: watcherActive ? context.takeInitialRead() : null,
 }))
-handleRepository('workspace:view', (_scope, view) => workspace.update(view))
-handleRepository('workspace:restore', async (_scope, mode) => ({
+handleScoped('workspace:view', (_scope, view) => workspace.update(view))
+handleScoped('workspace:restore', async (_scope, mode) => ({
   ok: await workspace.setEnabled(mode), workspace: workspaceSnapshot(),
 }))
 
@@ -332,7 +340,7 @@ async function openRepository(candidate, requireRoot = false, validateRoot = nul
 
 // Closing a tab never runs a mutating Git command. Validate a successor before
 // dropping the current tab so a missing directory cannot strand the user.
-handleRepository('workspace:close', async (_scope, root) => {
+handleScoped('workspace:close', async (_scope, root) => {
   if (!workspace.tabs.has(root)) return { ok: false, message: '标签已关闭。' }
   // A failed handoff must leave an unconsumed restart draft intact.
   const beforeActivate = () => updateRecovery.acknowledge(root)
@@ -420,6 +428,15 @@ handleUpdate('repo:recent:forget', (candidate) => {
   }
   return describeRecent(recentRepositories?.forget(candidate) ?? [])
 })
+handleScoped('github:status', ({ github }) => github.status())
+handleScoped('github:connect', ({ github }, input) => github.connect(input))
+handleScoped('github:disconnect', ({ github }) => github.disconnect())
+handleScoped('github:read', ({ github }, session, input) => github.read(session, input))
+handleScoped('github:open', ({ github }, session, input) => github.open(session, input))
+handleScoped('github:prepare', ({ github }, session, input) => github.prepare(session, input))
+handleScoped('github:cancel', ({ github }, id) => github.cancel(id))
+handleScoped('github:execute', ({ github }, session, id) => github.execute(session, id))
+
 handleRepository('repo:state', ({ repository }) => repository.state())
 handleRepository('repo:staged-overview', ({ repository }) => repository.stagedOverview())
 // Cheap local read (no gate): the renderer polls this once on mount and then
