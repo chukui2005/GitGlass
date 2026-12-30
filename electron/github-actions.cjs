@@ -37,11 +37,12 @@ async function prepareAction(session, input, local, localTip) {
     case 'create': return createPlan(client, input, local, localTip)
     case 'merge': {
       check(summary.mergeMethods.includes(input.method), 'blocked')
-      const { pr, ready } = await pullDetail(client, input.id, { forMerge: true })
+      const { pr, ready, checks, refs } = await pullDetail(client, input.id, input.method)
       check(ready, 'blocked')
       return {
-        kind: 'merge', id: pr.number, title: pr.title, sha: pr.sha, branch: pr.head,
-        base: pr.base, baseSha: pr.baseSha, method: input.method,
+        kind: 'merge', id: pr.number, title: pr.title, sha: pr.sha, ...refs,
+        baseSha: pr.baseSha, method: input.method,
+        checks: checks.rows.map(({ id, attempt }) => ({ id, attempt })).sort((a, b) => a.id - b.id),
       }
     }
     case 'rerun': {
@@ -65,7 +66,8 @@ async function executeAction(client, plan, onSend) {
   }
   if (plan.kind === 'merge') {
     const result = await write('/pulls/' + id(plan.id) + '/merge', 'PUT', { sha: plan.sha, merge_method: plan.method })
-    check(result.merged === true, 'blocked')
+    check(typeof result?.merged === 'boolean', 'uncertain')
+    check(result.merged, 'blocked')
     return { view: 'pull', id: plan.id }
   }
   check(plan.kind === 'rerun')

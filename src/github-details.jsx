@@ -113,7 +113,7 @@ export function RunDetail({ data, session, onOpen, onPlan, watch, onWatch }) {
         )}
       </div>
       {watching && <p role="status">{t("关闭窗口后继续跟踪，切换仓库时停止。")}</p>}
-      {run.conclusion === "failure" && (
+      {(data.jobs || data.jobsDenied) && (
         <>
           <h4>{t("失败作业")}</h4>
           {!jobs.length && <p>{t(data.jobsDenied ? "无法读取作业，请在 GitHub 核对权限或运行记录。" : "未获取到失败步骤，请打开原始运行。")}</p>}

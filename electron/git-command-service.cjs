@@ -253,7 +253,7 @@ class GitCommandService {
    * This is deliberately separate from recordRejection(), which may only claim
    * that no Git command ran.
    */
-  recordOutcome({ argv = [], intent, source = 'user', cwd, operationId = null, target = '', hunk = '', ok = false, exitCode = null, stdout = '', stderr = '', userMessage = '', displayCommand = '', displayNote = '', provider = '' }) {
+  recordOutcome({ argv = [], intent, source = 'user', cwd, operationId = null, target = '', hunk = '', ok = false, exitCode = null, stdout = '', stderr = '', userMessage = '', displayCommand = '', displayNote = '', provider = '', uncertain = false }) {
     const command = displayCommand || (displayNote ? '' : displayGitCommand(Array.isArray(argv) ? argv : []))
     const succeeded = ok === true
     const record = {
@@ -263,7 +263,7 @@ class GitCommandService {
       stdout: redactCredentials(stdout), stderr: redactCredentials(stderr), userMessage,
       exitCode, ok: succeeded, outputTruncated: false, timedOut: false,
       ...(provider && { provider }), ...(displayNote && { displayNote }),
-      ...(succeeded ? {} : { failed: true }),
+      ...(succeeded ? {} : uncertain ? { uncertain: true } : { failed: true }),
     }
     return this.ledger.append(this.owner, record)
   }

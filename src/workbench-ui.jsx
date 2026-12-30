@@ -25,7 +25,7 @@ import { CommitGraph } from "./history-graph.jsx";
 import { presentDiff } from "./diff-presentation.js";
 import { basename, breadcrumbSegments, labelFiles, stageSelectionKey } from "./file-labels.js";
 import { riskLabel } from "./plan-risk.js";
-import { redactedLedgerSummary, formatLedgerOutput, glanceSummary, intentLabel, localFileWrite, recordDurationLabel, recordStatusLabel, recordTypeLabel, recoveryCommand, recoveryGuide } from "./workbench-ledger.js";
+import { redactedLedgerSummary, formatLedgerOutput, glanceSummary, intentLabel, localFileWrite, recordDurationLabel, recordStatus, recordTypeLabel, recoveryCommand, recoveryGuide } from "./workbench-ledger.js";
 import { shortcutLabel } from "./shortcut-policy.js";
 import { getActiveLanguage, t, useI18n } from "./i18n.js";
 import { stageLimits } from "../electron/file-args.mjs";
@@ -674,6 +674,11 @@ function LedgerGuidance({ guide, review }) {
   );
 }
 
+function StatusIcon({ tone, size }) {
+  const Icon = tone === "good" ? CheckCircle : WarningCircle;
+  return <span className={tone}><Icon size={size} weight="fill" aria-hidden="true" /></span>;
+}
+
 // 这里用 memo 守住「列表级重渲染」——账本上限 300 条，而 App 会因为自动刷新、
 // 提示条、命令面板等无关状态频繁重渲染；记录对象身份由 reuseUnchangedRecords 保证稳定，
 // 所以没变的那一条不会被重新渲染（展开一条也只影响它自己）。
@@ -694,8 +699,9 @@ export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }
   const commandLabel = record.rejected ? "本地校验" : github ? "GitHub 请求"
     : local ? "本地文件操作" : note ? "索引事务说明" : "实际执行命令";
   const guide = expanded ? recoveryGuide(record, recovery) : null;
-  const failure = record.ok === false;
-  const warning = !failure && Boolean(record.stderr);
+  const { tone, label, hint } = recordStatus(record);
+  const failure = tone === "bad";
+  const warning = tone === "warn";
   const duration = recordDurationLabel(record);
   async function copy(kind) {
     try {
@@ -718,13 +724,7 @@ export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }
         onClick={() => setExpanded(!expanded)}
         aria-expanded={expanded}
       >
-        <span className={failure ? "bad" : warning ? "warn" : "good"}>
-          {failure ? (
-            <WarningCircle size={15} weight="fill" />
-          ) : (
-            <CheckCircle size={15} weight="fill" />
-          )}
-        </span>
+        <StatusIcon tone={tone} size={15} />
         <span className="ledger-entry-main">
           <span className="ledger-entry-line">
             <span className="ledger-intent">{intentLabel(record)}</span>
@@ -733,8 +733,8 @@ export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }
             </code>
           </span>
           <span className="ledger-entry-meta">
-            <span className={failure ? "bad" : warning ? "warn" : "good"}>
-              {recordStatusLabel(record)}
+            <span className={tone}>
+              {label}
             </span>
             <span className="ledger-sep" aria-hidden="true">
               ·
@@ -798,11 +798,12 @@ export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }
             </div>
             <div>
               <dt>{t("状态")}</dt>
-              <dd className={failure ? "bad" : warning ? "warn" : "good"}>
-                {recordStatusLabel(record)}
+              <dd className={tone}>
+                {label}
               </dd>
             </div>
           </dl>
+          {hint && <p className="inspector-message">{hint}</p>}
           {guide && <LedgerGuidance guide={guide} review={recovery.review} />}
           <div className="command-copy">
             <span>{t(commandLabel)}</span>
@@ -841,7 +842,7 @@ export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }
             </div>
             <div className="tech-row">
               <span>{t("退出代码")}</span>
-              <b className={failure ? "bad" : "good"}>
+              <b className={tone}>
                 {record.exitCode ?? "—"}
               </b>
             </div>
@@ -2224,6 +2225,7 @@ const LedgerPanel = memo(function LedgerPanel({
   shortcut,
 }) {
   useI18n();
+  const status = recordStatus(latestRecord);
   return (
     <section className="command-ledger" aria-label={t("命令账本")}>
       <div className="ledger-bar">
@@ -2248,21 +2250,7 @@ const LedgerPanel = memo(function LedgerPanel({
           >
             {latestRecord ? (
               <>
-                <span
-                  className={
-                    latestRecord.ok === false
-                      ? "bad"
-                      : latestRecord.stderr
-                        ? "warn"
-                        : "good"
-                  }
-                >
-                  {latestRecord.ok === false || latestRecord.stderr ? (
-                    <WarningCircle size={14} weight="fill" />
-                  ) : (
-                    <CheckCircle size={14} weight="fill" />
-                  )}
-                </span>
+                <StatusIcon tone={status.tone} size={14} />
                 {/* 来源先出现：摘要可能是用户操作，也可能是回退的系统读取。 */}
                 <span className="ledger-glance-source">
                   {recordTypeLabel(latestRecord.source)}
@@ -2271,7 +2259,7 @@ const LedgerPanel = memo(function LedgerPanel({
                   {intentLabel(latestRecord)}
                 </span>
                 <span className="ledger-glance-status">
-                  · {recordStatusLabel(latestRecord)}
+                  · {status.label}
                 </span>
                 <time>{time(latestRecord.startedAt)}</time>
               </>

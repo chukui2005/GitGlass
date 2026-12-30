@@ -4,6 +4,7 @@ import { useI18n } from "./i18n.js";
 import { WorkspaceDialog } from "./workspace-tabs.jsx";
 import { GitHubPreview, GitHubRows, PullDetail, RunDetail } from "./github-details.jsx";
 import { githubProblem } from "./github-labels.js";
+import { watchAfterRead } from "./github-watch.jsx";
 import "./github.css";
 
 const first = { view: "pulls" };
@@ -81,6 +82,7 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
   const [problem, setProblem] = useState("");
   const [notice, setNotice] = useState("");
   const session = connection?.session;
+  const viewingWatchedRun = route.view === "run" && route.id === watch?.id;
   const body = useRef(null);
   const latest = useRef({ sequence: 0 });
 
@@ -90,13 +92,8 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
     setBusy(kind);
     const result = await request().catch(() => ({ ok: false, reason: kind === "write" ? "uncertain" : "network" }));
     const stale = ticket !== latest.current.sequence;
-    if (result.reason === "limit" && owner) {
-      // A foreground read can finish after the dialog closes. Stop only its own watch.
-      onWatch(current => {
-        if (current?.session !== owner || current.finished) return current;
-        return stale ? { ...current, finished: true, reason: "limit" } : null;
-      });
-    }
+    // If the dialog closed, the launcher still needs to show the outcome.
+    if (!result.ok && owner) onWatch(current => watchAfterRead(current, owner, result, !stale));
     if (stale) return;
     setBusy("");
     if (result.ok) apply(result);
@@ -113,7 +110,9 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
   const load = useCallback((target, current) => {
     setRoute(target);
     setData(null);
-    perform("read", () => api.readGitHub(current.id, target), setData, current.id);
+    perform("read", () => api.readGitHub(current.id, target), setData, {
+      session: current.id, id: target.view === "run" ? target.id : null,
+    });
   }, [api, perform]);
 
   const identify = useCallback(() => {
@@ -135,13 +134,13 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
   }, [identify]);
 
   useEffect(() => {
-    if (!watch || route.view !== "run" || watch.id !== route.id || !session || busy || plan) return;
+    if (!watch || !viewingWatchedRun || !session || busy || plan) return;
     if (!watch.finished && data?.run?.state !== "completed") return;
     onWatch(null);
     if (problem || data?.run?.state === "completed") return;
     if (watch.reason) setProblem(githubProblem(watch.reason));
     else load(route, session);
-  }, [data, load, route, watch, onWatch, session, busy, plan, problem]);
+  }, [data, load, route, watch, onWatch, session, busy, plan, problem, viewingWatchedRun]);
 
   useEffect(() => {
     if (busy || problem || !body.current) return;
@@ -176,7 +175,7 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
     setNotice("");
     perform("plan", () => api.prepareGitHub(session.id, input), result => {
       setPlan(result.plan);
-    }, session.id);
+    }, { session: session.id });
   }
   function cancel() {
     if (plan) api.cancelGitHub(plan.operationId).catch(() => {});
@@ -188,7 +187,7 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
       setNotice(results[plan.kind]);
       setCompose(null);
       load(result.target, session);
-    }, session.id);
+    }, { session: session.id });
   }
   const browsing = session && !plan && !compose;
   const detail = route.view === "run" || route.view === "pull";
@@ -200,7 +199,7 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
     else onClose();
   };
   const onGo = next => go({ ...next, parent: route });
-  const openRun = watch && !watch.finished && route.id !== watch.id;
+  const openRun = watch && !watch.finished && !viewingWatchedRun;
   return (
     <WorkspaceDialog title={t("GitHub 协作")} className="github-dialog" busy={!!busy && busy !== "read"}
       onClose={() => { cancel(); onClose(); }} onBack={back}>
