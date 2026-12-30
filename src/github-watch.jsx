@@ -1,8 +1,17 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { GithubLogo, CheckCircle, Clock, WarningCircle, X } from "@phosphor-icons/react";
-import { githubProblem } from "./github-labels.js";
+import { githubProblem, githubState } from "./github-labels.js";
 import { useI18n } from "./i18n.js";
+
+function watchStatus(watch, t) {
+  if (!watch) return { label: t("GitHub 协作"), Icon: GithubLogo };
+  if (!watch.finished) return { label: t("正在跟踪 {name}", watch), Icon: Clock };
+  if (watch.reason) return { label: t(githubProblem(watch.reason)), Icon: WarningCircle };
+  if (watch.conclusion === "success") return { label: t("运行成功"), Icon: CheckCircle };
+  const message = watch.conclusion ? githubState(watch.conclusion) : "运行结束，请查看结果。";
+  return { label: t(message), Icon: WarningCircle };
+}
 
 export default function GitHubLauncher({ api, watch, onWatch, disabled, onOpen, dialogOpen }) {
   const { t } = useI18n();
@@ -25,11 +34,7 @@ export default function GitHubLauncher({ api, watch, onWatch, disabled, onOpen, 
     return () => { stopped = true; clearTimeout(timer); };
   }, [watch, api, onWatch]);
 
-  const success = watch?.conclusion === "success";
-  const label = !watch ? t("GitHub 协作") : !watch.finished ? t("正在跟踪 {name}", watch)
-    : watch.reason ? t(githubProblem(watch.reason))
-    : success ? t("运行成功") : t("运行结束，请查看结果。");
-  const Icon = !watch ? GithubLogo : !watch.finished ? Clock : success ? CheckCircle : WarningCircle;
+  const { label, Icon } = watchStatus(watch, t);
   return (
     <>
       <button ref={trigger} type="button" className="github-trigger" aria-label={t("GitHub 协作")} title={label}

@@ -5,7 +5,7 @@ const meta = { full_name: 'example/keyboard', default_branch: 'main' }
 const pull = {
   number: 42, title: 'Keep focus on the selected file after a refresh', state: 'open', mergeable: true,
   mergeable_state: 'unstable', base: { repo: meta, ref: 'main', sha: 'd'.repeat(40) },
-  head: { label: 'example:fix/keyboard-focus', sha: hash }, user: { login: 'reviewer' }, changed_files: 4, commits: 2,
+  head: { repo: meta, label: 'example:fix/keyboard-focus', sha: hash }, user: { login: 'reviewer' }, changed_files: 4, commits: 2,
 }
 const run = {
   id: 6, run_attempt: 1, run_number: 37, status: 'completed', name: 'Windows',

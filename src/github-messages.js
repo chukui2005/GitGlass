@@ -1,4 +1,8 @@
 export const githubMessages = {
+  "仅支持合并同一仓库的分支，请在 GitHub 查看。": "Only branches in the same repository can be merged here. View this PR on GitHub.",
+  "GitHub 目标": "GitHub target",
+  "GitHub 请求": "GitHub request",
+  "未发送 GitHub 写入请求": "No write request was sent to GitHub",
   "无法读取作业，请在 GitHub 核对权限或运行记录。": "Jobs are unavailable. Check your access or the run on GitHub.",
   "没有开放的 PR。": "No open pull requests.",
   "尚无工作流运行。": "No workflow runs yet.",

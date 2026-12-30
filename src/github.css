@@ -63,8 +63,3 @@
 .gh-feedback[role="alert"] { background: var(--red-soft); color: var(--red); }
 .gh-tracking { background: var(--sidebar); border: 0; text-align: left; color: var(--blue); overflow-wrap: anywhere; }
 .gh-tracking:hover { text-decoration: underline; }
-@media (max-width: 660px) {
-  .gh-row { padding-inline: 12px; gap: 8px; }
-  .gh-nav { padding-inline: 8px; }
-  .gh-detail { padding-inline: 12px; }
-}

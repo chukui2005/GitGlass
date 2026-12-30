@@ -23,7 +23,7 @@ describe('GitHub workbench sessions with local Git and an isolated API', () => {
     const meta = { full_name: remote.slug, default_branch: 'main', allow_rebase_merge: true, permissions: { push: true } }
     pr = {
       number: 8, state: 'open', title: create.title, mergeable: true, mergeable_state: 'clean',
-      head: { ref: 'feature/ui', sha: source }, base: { ref: 'main', repo: meta, sha: otherSha },
+      head: { ref: 'feature/ui', repo: meta, sha: source }, base: { ref: 'main', repo: meta, sha: otherSha },
     }
     run = { id: 12, run_number: 6, name: 'Quality', run_attempt: 1, status: 'completed', head_sha: source, conclusion: 'success' }
     writes = []
@@ -68,6 +68,14 @@ describe('GitHub workbench sessions with local Git and an isolated API', () => {
     expect(JSON.stringify(connected)).not.toContain(token)
     sessionId = connected.session.id
     return connected.session
+  }
+  function afterRead(path, change) {
+    const original = request.getMockImplementation()
+    request.mockImplementation(async (url, options) => {
+      const response = await original(url, options)
+      if (url.includes(path)) await change()
+      return response
+    })
   }
   async function prepare(input, expectedPlan) {
     const result = await service.prepare(sessionId, input)
@@ -135,6 +143,49 @@ describe('GitHub workbench sessions with local Git and an isolated API', () => {
     expect(writes).toEqual([['PUT', '/pulls/8/merge', { sha: pr.head.sha, merge_method: 'rebase' }]])
   })
 
+  it('keeps external and missing head repositories read-only, including a change after preview', async () => {
+    await connect()
+    const pending = await prepare(merge)
+    pr.head.repo = { full_name: 'another/workbench' }
+    const detail = await service.read(sessionId, { view: 'pull', id: pr.number })
+    expect(detail).toMatchObject({ ok: true, ready: false, pr: { sameRepository: false } })
+    request.mockClear()
+    expect((await service.execute(sessionId, pending)).reason).toBe('blocked')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(commands.history()[0]).toMatchObject({ operationId: pending, rejected: true, argv: [] })
+    pr.head.repo = null
+    expect((await service.prepare(sessionId, merge)).reason).toBe('blocked')
+    expect(writes).toEqual([])
+  })
+
+  it('rejects a local commit made while checking the destination branch', async () => {
+    await connect()
+    const pending = await prepare(create)
+    afterRead('/branches/main', () => tree.git(['commit', '--allow-empty', '-qm', 'new tip']))
+    expect(await service.execute(sessionId, pending)).toEqual({ ok: false, reason: 'stale' })
+    expect(writes).toEqual([])
+  })
+
+  it('rechecks the chosen remote after fetching the final PR checks', async () => {
+    await connect()
+    const pending = await prepare(merge)
+    afterRead('/actions/runs?', () => tree.git(['remote', 'set-url', 'origin', 'https://github.com/elsewhere/workbench']))
+    expect(await service.execute(sessionId, pending)).toEqual({ ok: false, reason: 'session' })
+    expect(commands.history()[0]).toMatchObject({ operationId: pending, rejected: true, exitCode: null })
+    expect(writes).toEqual([])
+  })
+
+  it('records a rejection when another read triggers rate limiting before the write', async () => {
+    await connect()
+    const operation = await prepare(merge)
+    afterRead('/actions/runs?', () => { service.session.client.waitUntil = Date.now() + 60_000 })
+    expect(await service.execute(sessionId, operation)).toEqual({ ok: false, reason: 'limit' })
+    expect(writes).toEqual([])
+    expect(commands.history()[0]).toMatchObject({
+      provider: 'github', rejected: true, displayNote: '未发送 GitHub 写入请求', operationId: operation,
+    })
+  })
+
   it('lists failed steps, pins the attempt and reruns only failed jobs', async () => {
     await connect()
     expect((await service.prepare(sessionId, rerun)).reason).toBe('blocked')
@@ -153,6 +204,7 @@ describe('GitHub workbench sessions with local Git and an isolated API', () => {
     const canceled = await prepare(merge)
     expect(service.cancel(canceled)).toBe(true)
     expect((await service.execute(sessionId, canceled)).reason).toBe('expired')
+    expect(commands.history()[0]).toMatchObject({ rejected: true, argv: [], source: 'user' })
     const expired = await prepare(merge)
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 310_000)
     try { expect((await service.execute(sessionId, expired)).reason).toBe('expired') }
@@ -164,6 +216,7 @@ describe('GitHub workbench sessions with local Git and an isolated API', () => {
       return original(url, options)
     })
     expect(await service.execute(sessionId, plan)).toEqual({ ok: false, reason: 'uncertain' })
+    expect(commands.history()[0]).toMatchObject({ operationId: plan, failed: true, displayNote: 'GitHub API' })
     expect((await service.execute(sessionId, plan)).reason).toBe('expired')
     expect(request.mock.calls.filter(([, args]) => args.method === 'PUT')).toHaveLength(1)
     expect(JSON.stringify(commands.history())).not.toContain(token)

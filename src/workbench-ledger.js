@@ -7,6 +7,7 @@ import { getActiveLanguage, t } from './i18n.js'
 // translates the fallback labels.
 const intentText = {
   'Check GitHub remote': '核对 GitHub 远程',
+  'Confirm GitHub action': '确认 GitHub 操作',
   'Create pull request': githubActions.create,
   'Merge pull request': githubActions.merge,
   'Rerun failed jobs': githubActions.rerun,
@@ -365,7 +366,7 @@ export function redactedLedgerSummary(record) {
   const duration = recordDurationLabel(record)
   return [
     record.rejected ? t('本地校验') : localFileWrite(record) ? t('写入工作区文件')
-      : shareableVerbs.has(verb) ? 'git ' + verb : 'Git',
+      : record.provider === 'github' ? 'GitHub' : shareableVerbs.has(verb) ? 'git ' + verb : 'Git',
     recordTypeLabel(record.source),
     recordStatusLabel(record),
     Number.isSafeInteger(record.exitCode) && t('退出码 {code}', { code: record.exitCode }),

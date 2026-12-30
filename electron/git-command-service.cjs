@@ -231,14 +231,15 @@ class GitCommandService {
    * never having run: no exit code, and the visible command line states
    * the rejection so it can never be mistaken for an executed Git command.
    */
-  recordRejection({ argv = [], intent, source, cwd, operationId = null, stderr = '', userMessage = '', target = '', hunk = '' }) {
-    const note = '本地校验拒绝，未执行 Git 命令'
+  recordRejection({ argv = [], intent, source, cwd, operationId = null, stderr = '', userMessage = '', target = '', hunk = '', provider = '', displayNote = '' }) {
+    const note = displayNote || '本地校验拒绝，未执行 Git 命令'
     const record = {
       id: this.idFactory(), operationId: operationId || this.createOperationId(), intent, source,
       argv: Array.isArray(argv) ? ['git', ...argv] : [], displayCommand: note, command: note,
       cwd: cwd || '', ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: this.now(),
       stdout: '', stderr: redactCredentials(stderr), userMessage, exitCode: null, ok: false,
       outputTruncated: false, timedOut: false, rejected: true,
+      ...(provider && { provider }), ...(displayNote && { displayNote }),
     }
     return this.ledger.append(this.owner, record)
   }
@@ -252,7 +253,7 @@ class GitCommandService {
    * This is deliberately separate from recordRejection(), which may only claim
    * that no Git command ran.
    */
-  recordOutcome({ argv = [], intent, source = 'user', cwd, operationId = null, target = '', hunk = '', ok = false, exitCode = null, stdout = '', stderr = '', userMessage = '', displayCommand = '', displayNote = '' }) {
+  recordOutcome({ argv = [], intent, source = 'user', cwd, operationId = null, target = '', hunk = '', ok = false, exitCode = null, stdout = '', stderr = '', userMessage = '', displayCommand = '', displayNote = '', provider = '' }) {
     const command = displayCommand || (displayNote ? '' : displayGitCommand(Array.isArray(argv) ? argv : []))
     const succeeded = ok === true
     const record = {
@@ -261,7 +262,7 @@ class GitCommandService {
       cwd: cwd || '', ...auditTarget({ target, hunk }), startedAt: this.now(), endedAt: this.now(),
       stdout: redactCredentials(stdout), stderr: redactCredentials(stderr), userMessage,
       exitCode, ok: succeeded, outputTruncated: false, timedOut: false,
-      ...(displayNote ? { displayNote } : {}),
+      ...(provider && { provider }), ...(displayNote && { displayNote }),
       ...(succeeded ? {} : { failed: true }),
     }
     return this.ledger.append(this.owner, record)

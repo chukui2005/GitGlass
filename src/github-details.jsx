@@ -81,7 +81,8 @@ export function PullDetail({ data, session, onGo, onPlan }) {
           </>
         )}
       </div>
-      {pr.state === "clean" && !ready && <p>{t("工作流未全部通过或无法完整核对，请在 GitHub 查看。")}</p>}
+      {pr.sameRepository === false ? <p>{t("仅支持合并同一仓库的分支，请在 GitHub 查看。")}</p>
+        : pr.state === "clean" && !ready && <p>{t("工作流未全部通过或无法完整核对，请在 GitHub 查看。")}</p>}
       <h4>{t("此提交的工作流")}</h4>
       {checks ? <GitHubRows view="runs" data={checks} onGo={onGo} /> : <p>{t("没有工作流读取权限。")}</p>}
     </section>

@@ -3,6 +3,8 @@ import { createElement } from 'react'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { mountWorkspace } from '../support/workspace-fixture.mjs'
+import { LedgerEntry } from '../../src/workbench-ui.jsx'
+import { redactedLedgerSummary } from '../../src/workbench-ledger.js'
 import { GitHubPreview } from '../../src/github-details.jsx'
 import GitHubLauncher from '../../src/github-watch.jsx'
 
@@ -138,7 +140,59 @@ it('explains an unsupported remote without issuing an HTTP request', async () =>
   expect(gitglass.readGitHub).not.toHaveBeenCalled()
 })
 
-it.each(['success', 'failure', 'limit'])('stops watching on %s and announces once', async outcome => {
+it('shows the GitHub link instead of merge controls for a fork', async () => {
+  const { user, gitglass } = mount()
+  await open(user)
+  const title = await screen.findByText(pr.title)
+  gitglass.readGitHub.mockResolvedValueOnce({ ...base, pr: { ...pr, sameRepository: false }, checks: { rows: [] }, ready: false })
+  await user.click(title)
+  expect(await screen.findByText(/仅支持合并同一仓库/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: '预览合并' })).toBeNull()
+  expect(button('在 GitHub 查看')).toBeEnabled()
+})
+
+it('stops tracking when a foreground refresh hits the rate limit', async () => {
+  const { user, gitglass } = mount()
+  const trigger = await open(user)
+  await trackAndClose(user)
+  await open(user)
+  await screen.findByRole('button', { name: '停止跟踪' })
+  gitglass.readGitHub.mockResolvedValueOnce({ ok: false, reason: 'limit' })
+  await user.click(button('刷新 GitHub'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('已达到 GitHub 请求限制')
+  expect(trigger).toHaveAttribute('title', 'GitHub 协作')
+})
+
+it('reports a rate limit even if the dialog closed while refreshing', async () => {
+  const { user, gitglass } = mount()
+  await open(user)
+  await trackAndClose(user)
+  await open(user)
+  await screen.findByRole('button', { name: '停止跟踪' })
+  let finish
+  gitglass.readGitHub.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await user.click(button('刷新 GitHub'))
+  await user.click(button('关闭（Esc）'))
+  await act(async () => finish({ ok: false, reason: 'limit' }))
+  expect(await screen.findByText(/已达到 GitHub 请求限制/)).toBeVisible()
+})
+
+it('distinguishes GitHub requests from index operations and locally rejected confirmations', () => {
+  const record = {
+    provider: 'github', intent: 'Merge pull request', source: 'user', displayNote: 'GitHub API', target: '#8', argv: [], ok: true,
+  }
+  const view = render(createElement(LedgerEntry, { record }))
+  expect(screen.getByText('GitHub 请求')).toBeVisible()
+  expect(screen.getByText('GitHub 目标')).toBeVisible()
+  expect(screen.queryByText('索引事务说明')).toBeNull()
+  expect(redactedLedgerSummary(record)).toContain('GitHub')
+  view.rerender(createElement(LedgerEntry, { record: { ...record, ok: false, rejected: true, displayNote: '未发送 GitHub 写入请求' } }))
+  expect(screen.getAllByText('未发送 GitHub 写入请求')[0]).toBeVisible()
+})
+
+it.each([
+  ['success', '运行成功'], ['failure', '失败'], ['cancelled', '已取消'], ['timed_out', '已超时'], ['limit', '已达到 GitHub 请求限制'],
+])('stops watching on %s and announces once', async (outcome, expected) => {
   vi.useFakeTimers()
   try {
     const onWatch = vi.fn()
@@ -154,7 +208,7 @@ it.each(['success', 'failure', 'limit'])('stops watching on %s and announces onc
     view.rerender(element(result))
     const status = screen.getByRole('status')
     expect(status).toHaveTextContent('Windows tests')
-    if (outcome === 'limit') expect(status).toHaveTextContent('已达到 GitHub 请求限制')
+    expect(status).toHaveTextContent(expected)
     await act(() => vi.advanceTimersByTimeAsync(120_000))
     expect(api.readGitHub).toHaveBeenCalledExactlyOnceWith('session', { view: 'run', id: 10, summary: true })
     view.unmount()
