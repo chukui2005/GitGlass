@@ -80,20 +80,18 @@
 
 ## 上传前必经检查
 
-每次提交和推送前，执行并确认：
+提交前运行一次快速检查，核对选中的用例和暂存区。同一批改动没有再变时，推送前可以复用结果。
 
 ```powershell
-npm test
-npm run lint
-npm run typecheck
-npm run test:coverage
-npm run build
+npm run check
 git status --short
 git diff --cached --check
 git diff --cached
 ```
 
-静态检查和覆盖率的三项门槛见[工程规范](docs/conventions.md#5-提交前必须通过-lint--typecheck--coverage)。
+`npm run check` 并行执行 lint、类型检查和相关测试。改动涉及独立进程、IPC、动态路径或真实 Git 写入时，按影响范围补测。例如，修改分组暂存后可以运行 `npm test -- tests/integration/batch-stage.integration.test.cjs`。修改构建入口时另跑 `npm run build`。
+
+完整测试和覆盖率由 PR 的 [Quality (test and build)](docs/ci-cd.md#what-the-required-check-runs) 把关。需要在本地复现全量结果时，单独运行 `npm run test:coverage` 即可。选例方法、命令和阈值见[工程规范](docs/conventions.md#5-本地快测与合并检查)。
 
 提交后、推送前再确认：
 
@@ -123,7 +121,7 @@ git push -u origin <当前分支>
 ## 推荐交付流程
 
 ```text
-需求确认 → 新建分支 → 实现 → npm test / npm run build
+需求确认 → 新建分支 → 实现 → npm run check 和必要的专项验证
 → 审查 git diff --cached → 小而清晰的提交 → 客户验收
 → 通过 PR 合并到 main
 ```

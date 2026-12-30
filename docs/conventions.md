@@ -42,7 +42,7 @@ docs/                项目指南与历史记录
   assets/readme/       放 README 引用的图片和演示媒体（有测试校验这个前缀）
 electron/            主进程与 preload：一文件一职责，CommonJS（.cjs）
 public/              打包进安装包的静态资源（图标、logo）
-scripts/             构建/发布用脚本（.mjs），每个脚本都要有对应测试
+scripts/             测试、构建和发布脚本（.mjs），每个脚本都要有对应测试
 src/                 渲染层（React），包括工作台组件、领域 hook 与展示逻辑
 tests/               见第 4 节
 ```
@@ -80,15 +80,24 @@ tests/
 - **禁止版本硬编码**：测试不得写死当前版本号。需要版本时从 `package.json` 读（`tests/release/release-checksums.test.mjs` 是范例）——版本一改，硬编码的测试必红。
 - **不访问外网**：需要网络的逻辑用本地 `http://127.0.0.1:<port>` 假服务或 mock。
 
-## 5. 提交前必须通过 lint / typecheck / coverage
+## 5. 本地快测与合并检查
 
-三道门禁都在 CI 的 `Quality (test and build)` 作业里跑（`.github/workflows/ci.yml`）。本地先跑一遍，比等 CI 红一次快得多：
+| 场景 | 命令 |
+| --- | --- |
+| 提交前并行检查代码规范、类型和相关用例 | `npm run check` |
+| 先看自动选中的测试文件 | `npm run test:changed -- --list` |
+| 只跑相关测试，补一个真实窗口用例 | `npm run test:changed -- tests/ui/github-window.test.cjs` |
+| 把当前分支已提交的改动也纳入选例 | `npm run test:changed -- --branch` |
+| 只复现一个失败文件 | `npm test -- tests/unit/file-labels.test.mjs` |
+| 在本地复现完整回归和覆盖率 | `npm run test:coverage` |
 
-```powershell
-npm run lint            # ESLint flat config：必须 0 error
-npm run typecheck       # tsc --noEmit：必须 0 error
-npm run test:coverage   # vitest run --coverage：四个百分数都要过阈值
-```
+[选例脚本](../scripts/test-changed.mjs)优先检查已暂存、未暂存和未忽略的新文件。工作树干净时，比较当前分支与本地 `main` 的共同祖先。没有本地 `main` 时用 `origin/main`。加 `--branch` 会把已提交的分支改动也算进去。
+
+脚本跟踪字面量导入、再导出、动态 `import()` 和 CommonJS `require()`，补充文档、样式和打包检查。它无法穷举运行时路径、IPC 和独立窗口。用 `--list` 核对范围，按需显式补充文件。涉及索引写入、引用更新等操作时，应覆盖对应的真实仓库用例。若有改动但没有匹配测试，命令会报错并提示指定文件。
+
+轻量文件最多两个并行工作进程。真实 Git 和原生窗口在同一台运行器上逐个执行。窗口组在每次 Vitest 启动时构建一次，探针直接读取本轮 `dist/`。新增窗口探针无需在单个用例里调用构建。成品启动检查单独使用 `release/win-unpacked/`。
+
+PR 和主线始终跑完整集合。每份测试报告只合并一次，文件清单对齐后用全局覆盖率判定结果，详见 [CI 检查](ci-cd.md#what-the-required-check-runs)。本地无需依次执行 `npm test` 和 `npm run test:coverage`。
 
 | 门禁 | 配置文件 | 当前门槛 |
 | --- | --- | --- |
