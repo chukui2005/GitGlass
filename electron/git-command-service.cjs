@@ -23,9 +23,8 @@ const REF_TRANSACTION_LOCK_TIMEOUT_MS = 1_000
 // 超过这个长度的一律整行丢弃，不能把截断后的后缀当成回执。
 const REF_TRANSACTION_MAX_RECEIPT_BYTES = 4_096
 const REF_TRANSACTION_MARKER = 'prepare: ok'
-// 引用事务是内部命令：只在这一次子进程上禁用仓库钩子（reference-transaction
-// 钩子会在 prepare/abort 时运行），不影响其他任何 Git 命令。
-const REF_TRANSACTION_HOOKS_CONFIG = ['-c', 'core.hooksPath=/dev/null']
+// Only internal commands that opt in skip hooks. Normal Git commands keep the repository configuration.
+const NO_HOOKS_CONFIG = Object.freeze(['-c', 'core.hooksPath=/dev/null'])
 const HEAD_OID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
 // Cheap pre-check: most output has neither a URL nor a token parameter, and
@@ -448,10 +447,9 @@ class GitCommandService {
     if (!cwd || !this.existsSync(cwd) || (this.worktree && cwd === this.worktree.root && !this.worktree.isCurrent())) {
       return { ok: false, code: 'lock-failed', reason: '仓库不可访问。', release: noRelease }
     }
-    // 只给这条内部事务关闭仓库钩子，并给 Git 自己的引用锁等待一个明确上限；
-    // 这两项不会出现在其他 Git 命令上。
+    // 内部验证事务不能触发 reference-transaction 钩子，引用锁等待时间仅在这里限制。
     const transactionArgv = [
-      ...REF_TRANSACTION_HOOKS_CONFIG,
+      ...NO_HOOKS_CONFIG,
       '-c', `core.filesRefLockTimeout=${lockTimeoutMs}`,
       '-c', `core.packedRefsTimeout=${lockTimeoutMs}`,
       'update-ref', '--stdin',
@@ -633,4 +631,5 @@ module.exports = {
   DEFAULT_MAX_OUTPUT_BYTES,
   REF_TRANSACTION_TIMEOUT_MS,
   REF_TRANSACTION_LOCK_TIMEOUT_MS,
+  NO_HOOKS_CONFIG,
 }

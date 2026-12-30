@@ -1,7 +1,7 @@
-/* global document, HTMLInputElement, KeyboardEvent, innerWidth, innerHeight */
+/* global document, KeyboardEvent, innerWidth, innerHeight */
 const assert = require('node:assert/strict')
 
-module.exports = async function historyTools({ stage, win, wait, js, ready, click, shot }) {
+module.exports = async function historyTools({ stage, fill, win, wait, js, ready, click, shot }) {
   const english = stage.endsWith('en-US')
   win.setContentSize(english ? 1024 : 1366, english ? 680 : 800)
   const measure = async label => {
@@ -14,17 +14,12 @@ module.exports = async function historyTools({ stage, win, wait, js, ready, clic
     assert.ok(bounds.every(Boolean), label + ' ' + JSON.stringify(bounds))
     await shot(label)
   }
-  const input = (selector, value) => js((selector, value) => {
-    const el = document.querySelector(selector)
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value)
-    el.dispatchEvent(new Event('input', { bubbles: true }))
-  }, selector, value)
   const closed = () => wait(() => js(() => !document.querySelector('dialog[open]')), 'closed dialog')
   await ready('#commit-message')
   await click('.view-tab:last-child')
   await click('.code-search-trigger')
   await ready('.history-code-search form')
-  await input('.history-code-search input', 'theme[1]')
+  await fill('.history-code-search input', 'theme[1]')
   await click('.history-code-search button[type=submit]')
   await ready('.code-search-commit')
   await measure('search')
@@ -36,7 +31,7 @@ module.exports = async function historyTools({ stage, win, wait, js, ready, clic
   await click('.history-file-actions button[aria-label$="logo.png"]')
   const range = '.image-comparison input[type=range]'
   await ready(range)
-  await input(range, '35')
+  await fill(range, '35')
   await wait(() => js(() => document.querySelector('.image-stage').style.getPropertyValue('--split') === '35%'), 'image split')
   await js(s => document.querySelector(s).dispatchEvent(
     new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true, shiftKey: true })), range)

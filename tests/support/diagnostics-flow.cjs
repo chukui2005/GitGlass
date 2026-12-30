@@ -1,0 +1,57 @@
+/* global document, innerWidth, innerHeight, KeyboardEvent */
+const fs = require('node:fs')
+const path = require('node:path')
+const assert = require('node:assert/strict')
+const { dialog } = require('electron')
+
+module.exports = async function diagnosticsFlow({ stage, fill, directory, win, wait, js, ready, click, shot }) {
+  const small = stage.endsWith('en-US')
+  win.setContentSize(small ? 1024 : 1366, small ? 680 : 800)
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] })
+  const layout = async label => {
+    await ready(".diagnostics .workspace-dialog-heading button:not(:disabled)")
+    const result = await js(() => {
+      const modal = document.querySelector('dialog[open]')
+      const r = modal.getBoundingClientRect()
+      const panel = modal.querySelector('[role=tabpanel]:not([hidden])')
+      return r.top >= -1 && r.left >= -1 && r.bottom <= innerHeight + 1 && r.right <= innerWidth + 1 &&
+        modal.scrollWidth <= modal.clientWidth + 1 && panel.scrollWidth <= panel.clientWidth + 1
+    })
+    assert.ok(result, label)
+    await shot(label)
+  }
+  const submit = '#diagnostic-bisect form [type=submit]'
+  await click('[data-diagnostics]')
+  await ready('.prediction-pair select')
+  await click('#diagnostic-merge [type=submit]')
+  await ready('.prediction-result [data-risk=true]')
+  assert.equal(await js(() => document.querySelector('.prediction-result li').textContent), 'src/theme[1].ts')
+  await layout('merge')
+  await js(() => document.querySelector('#tab-merge').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+  await ready('#diagnostic-assets .asset-files')
+  await wait(() => js(() => !document.querySelector('#diagnostic-assets [aria-busy=true]')), 'file checks')
+  assert.ok(await js(() => document.querySelector('#diagnostic-assets').innerText.includes('packages/runtime')))
+  await layout('assets')
+  await click('#tab-bisect')
+  await ready('.bisect-fields input')
+  await fill('.bisect-fields input', fs.readFileSync(path.join(directory, 'good'), 'utf8'))
+  await click('.bisect-fields button')
+  await click(submit)
+  await ready('#diagnostic-bisect pre')
+  await layout('preview')
+  await click(submit)
+  await ready('.verdicts')
+  await layout('candidate')
+  await click('[data-verdict=bad]')
+  await click(submit)
+  await ready('.bisect-history')
+  assert.ok(await js(() => document.querySelector('#diagnostic-bisect .bisect-commit').innerText.includes('Define editor defaults')))
+  await layout('result')
+  await click('#diagnostic-bisect .diagnostic-actions button:last-child')
+  await ready('#diagnostic-bisect form label input')
+  await fill('#diagnostic-bisect form label input', 'gitglass-bisect')
+  await click(submit)
+  await ready('.bisect-fields')
+  await click('.diagnostics .workspace-dialog-heading .icon-button')
+  await wait(() => js(() => document.activeElement.matches('[data-diagnostics]')), 'restore diagnostics trigger focus')
+}

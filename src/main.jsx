@@ -25,6 +25,7 @@ import {
   ListNumbers,
   MagnifyingGlass,
   Trash,
+  Stethoscope,
   WarningCircle,
 } from "@phosphor-icons/react";
 import {
@@ -164,6 +165,7 @@ const imagePath = path => /\.(?:png|jpe?g)$/i.test(path);
 const RecoveryDialog = deferredDialog(() => import("./recovery-dialog.jsx").then(module => module.default));
 const CheckpointDialog = deferredDialog(() => import("./checkpoint-dialog.jsx").then(module => module.default));
 const ConflictEditor = deferredDialog(() => import("./conflict-editor.jsx").then(module => module.default));
+const DiagnosticsDialog = deferredDialog(() => import("./diagnostics-dialog.jsx").then(module => module.default));
 const WorktreeDialog = deferredDialog(() => import("./worktree-dialog.jsx").then(module => module.default));
 const SettingsDialog = deferredDialog(() => import("./settings-dialog.jsx").then(module => module.SettingsDialog));
 const CloneRepositoryDialog = deferredDialog(() => import("./clone-repository-dialog.jsx").then(module => module.CloneRepositoryDialog));
@@ -1293,14 +1295,14 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     if (trigger.isConnected && !trigger.disabled) trigger.focus();
     else document.querySelector(".conflict-panel button:not(:disabled)")?.focus();
   }, [loading, conflictFile]);
-  async function refreshAfterWorktree(execution, removedPath) {
+  async function refreshAfterWorktree(execution, removedPath, worktreesChanged = true) {
     if (removedPath) {
       session.forgetRemoved(removedPath);
       await forgetRecentRepository(removedPath, { silent: true });
     }
     if (execution) setFocusedOperationId(execution.operationId);
-    if (execution && !execution.rejected) {
-      const guard = automaticRefresh.current;
+    const guard = automaticRefresh.current;
+    if (execution && !execution.rejected && (worktreesChanged || guard.pendingWorktreeChange)) {
       const pending = guard.pendingWorktreeChange;
       const refreshed = await refreshAll(selected);
       // This read already covered older events, not ones received during it.
@@ -1652,6 +1654,13 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     paletteCommands.push({
       id: "worktrees", opensDialog: true, label: t("管理工作树"), keywords: "新建 打开 工作树 分支 worktree branch checkout",
       available: !loading, reason: "", run: () => showWorktrees(),
+    });
+  }
+  const diagnosticsAvailable = Boolean(repo && gitglass.predictionBranches);
+  if (diagnosticsAvailable) {
+    paletteCommands.push({
+      id: "diagnostics", opensDialog: true, label: t("仓库诊断"), keywords: "合并 预测 冲突 二分 排查 大文件 子模块 diagnostics merge conflict bisect lfs submodules",
+      available: !loading, reason: "", run: () => openReview(paletteTriggerRef.current, "diagnostics"),
     });
   }
   if (tabs.tabs.length) {
@@ -2051,6 +2060,12 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
         </nav>
         <div className="topbar-group top-actions">
           <UpdateButton updates={updates} disabled={modalOpen} />
+          {diagnosticsAvailable && (
+            <button type="button" className="icon-button" data-diagnostics aria-label={t("仓库诊断")} title={t("仓库诊断")}
+              aria-haspopup="dialog" disabled={loading || blockingContextOpen} onClick={event => openReview(event.currentTarget, "diagnostics")}>
+              <Stethoscope size={17} />
+            </button>
+          )}
           <button
             type="button"
             className="icon-button settings-trigger"
@@ -2877,6 +2892,9 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       {review?.kind === "checkpoint" && (
         <CheckpointDialog api={gitglass} branch={state.branch} onClose={closeReview}
           onActive={setCheckpointActive} onStaged={afterCheckpoint} />
+      )}
+      {review?.kind === "diagnostics" && (
+        <DiagnosticsDialog api={gitglass} commits={commits} drafts={drafts} onClose={closeReview} onRefresh={refreshAfterWorktree} />
       )}
       {review?.kind === "code" && (
         <HistoryCodeSearch api={gitglass} initialPath={historyApplied?.filePath || ""} onClose={closeReview}

@@ -1,0 +1,85 @@
+.workspace-dialog.diagnostics {
+  width: min(780px, calc(100vw - 64px));
+  max-height: calc(100vh - 56px);
+  overflow: hidden;
+}
+.diagnostics[open] { display: flex; flex-direction: column; }
+.diagnostic-tabs, .diagnostic-row, .diagnostic-actions, .diagnostic-busy {
+  display: flex; gap: 8px; align-items: center;
+}
+.diagnostic-tabs {
+  flex: none; gap: 20px; padding: 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+.diagnostic-tabs button {
+  display: flex; align-items: center; gap: 6px; padding: 8px 0 10px;
+  font-weight: 550; background: transparent; color: var(--muted);
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+}
+.diagnostic-tabs button:hover:not(:disabled) { color: var(--text); }
+.diagnostic-tabs button[aria-selected="true"] { color: var(--blue); border-bottom-color: currentColor; }
+.diagnostic-panel {
+  min-height: 0; overflow: auto; overscroll-behavior: contain;
+  padding: 20px; overflow-wrap: anywhere;
+}
+.diagnostic-panel h3 { margin: 0; font-size: var(--font-title); font-weight: 600; }
+.diagnostic-panel h4 { margin: 12px 0 4px; font-weight: 550; }
+.diagnostic-panel p { color: var(--muted); margin: 8px 0; line-height: 1.6; }
+.diagnostic-panel > p:first-child { margin-top: 0; }
+.diagnostic-panel [role="alert"] { color: var(--red-ink); }
+.diagnostic-panel [data-risk="true"] { color: var(--orange-ink); }
+.diagnostic-panel pre, .diagnostic-panel code { font: var(--font-secondary)/1.6 var(--mono); user-select: text; }
+.diagnostic-panel pre {
+  padding: 12px; margin: 4px 0 12px; white-space: pre-wrap; background: var(--sunken);
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.bisect-folder { display: grid; min-width: 0; gap: 6px; }
+.diagnostic-panel label { min-width: 0; display: grid; gap: 6px; font-size: var(--font-secondary); color: var(--muted); }
+.diagnostic-panel input, .diagnostic-panel select, .diagnostic-panel textarea {
+  width: 100%; min-width: 0; height: 34px; padding: 0 8px;
+  background: var(--surface); color: var(--text); border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong); font: var(--font-body) var(--mono);
+}
+.diagnostic-panel textarea { height: auto; padding-block: 6px; resize: vertical; user-select: text; }
+.diagnostic-section form > label + label { margin-top: 8px; }
+.diagnostic-panel .secondary-action, .diagnostic-panel .primary-button { min-height: 34px; white-space: nowrap; }
+.diagnostic-panel .text-action { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; }
+.diagnostic-row { justify-content: space-between; }
+.diagnostic-section + .diagnostic-section, .prediction-result {
+  padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--line);
+}
+.bisect-focus { width: fit-content; max-width: 100%; scroll-margin-top: 10px; }
+.bisect-focus:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
+.prediction-pair {
+  display: grid; grid-template-columns: auto 18px minmax(0, 1fr) auto;
+  gap: 12px; align-items: end; margin: 16px 0 12px;
+}
+.prediction-pair label code { line-height: 34px; color: var(--text); }
+.prediction-pair > svg { margin-bottom: 8px; color: var(--muted); }
+.diagnostic-panel ul, .diagnostic-panel ol { padding: 0; list-style: none; margin: 8px 0; }
+.diagnostic-panel li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.diagnostic-panel li:last-child { border: 0; }
+.diagnostic-panel li bdi { user-select: text; white-space: pre-wrap; }
+.asset-files li { display: grid; gap: 2px 12px; grid-template-columns: minmax(0, 1fr) auto; }
+.asset-files li strong { font-weight: 550; }
+.asset-files small { grid-column: 1 / -1; color: var(--muted); font-size: var(--font-secondary); }
+.bisect-fields {
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px;
+  min-width: 0; border: 0; padding: 0; margin: 16px 0;
+}
+.bisect-commit, .bisect-history li {
+  display: flex; align-items: baseline; gap: 12px; min-width: 0;
+}
+.bisect-commit { margin: 6px 0; }
+.bisect-commit code { flex: none; color: var(--muted); }
+.bisect-location { margin: 16px 0; }
+.bisect-path { display: block; color: var(--text); white-space: pre-wrap; }
+.bisect-location span { color: var(--muted); margin-left: 12px; }
+.bisect-history { margin: 16px 0; }
+.bisect-history summary { cursor: pointer; }
+.bisect-history li > span { flex: none; min-width: 52px; }
+.bisect-history .bisect-commit { margin: 0; }
+.diagnostic-actions { flex-wrap: wrap; justify-content: flex-end; margin-top: 16px; }
+.diagnostic-actions.verdicts { justify-content: flex-start; margin: 12px 0; }
+.verdicts button { min-width: 88px; }
+.diagnostic-busy { padding: 10px 20px; border-top: 1px solid var(--line); color: var(--muted); }

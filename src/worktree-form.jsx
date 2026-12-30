@@ -102,6 +102,16 @@ export function WorktreeForm({ form, data, busy, change, browse, preview, cancel
   );
 }
 
+export function RemovalDraft({ draft }) {
+  if (!draft) return null;
+  return (
+    <label>
+      {t("移除后会清除该标签的提交草稿。要保留它，请先复制下方文字。")}
+      <textarea readOnly spellCheck={false} value={draft} rows={2} />
+    </label>
+  );
+}
+
 export function WorktreeReview({ plan, draft, confirmation, setConfirmation, busy, confirm, cancel }) {
   const { kind, branch, path, base, head, lockReason } = plan;
   const removing = kind === "remove";
@@ -122,12 +132,7 @@ export function WorktreeReview({ plan, draft, confirmation, setConfirmation, bus
           <strong>{t("待执行命令")}</strong>
           <pre className="worktree-command" dir="ltr">{plan.displayCommand}</pre>
         </div>
-        {removing && draft && (
-          <label>
-            {t("移除后会清除该标签的提交草稿。要保留它，请先复制下方文字。")}
-            <textarea readOnly spellCheck={false} value={draft} rows={2} />
-          </label>
-        )}
+        {removing && <RemovalDraft draft={draft} />}
         {removing && (
           <label>
             {t("输入分支名 {branch} 确认移除", { branch })}

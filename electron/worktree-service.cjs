@@ -1,29 +1,14 @@
 const { isDeepStrictEqual } = require('node:util')
-const fs = require('node:fs/promises')
 const { redactCredentials } = require('./git-command-service.cjs')
 const { checkRemoval } = require('./worktree-removal.cjs')
 const { creation, hasKeys, INVALID } = require('./worktree-creation.cjs')
 const {
-  inspectWorktrees, identifyTree, resolveTree, keyOf, WorktreeError, check, INCOMPLETE, UNAVAILABLE,
+  inspectWorktrees, identifyTree, keyOf, verifyTarget, removedTree, failure, MAX_AGE_MS, check, INCOMPLETE, UNAVAILABLE,
 } = require('./worktree-inventory.cjs')
 
 const EXPIRED = '工作树计划已失效，请刷新并重新预览。'
 const FAILED = '工作树命令未成功。请检查命令账本、分支和目录后再操作。'
 const UNCONFIRMED = 'Git 已执行成功，但无法核实工作树结果。请刷新清单，避免重复执行。'
-const MAX_AGE_MS = 5 * 60 * 1000
-
-function failure(error, fallback) {
-  return { ok: false, reason: error instanceof WorktreeError ? error.message : fallback }
-}
-
-async function verifyTarget(repository, inventory, root) {
-  const tree = inventory.trees.find(entry => entry.path === root)
-  check(tree?.available, UNAVAILABLE)
-  const { gitDir, common } = await resolveTree(repository, tree.path)
-  check(keyOf(common) === keyOf(inventory.common) &&
-    keyOf(gitDir) === keyOf(inventory.identities.get(tree.path).gitDir), UNAVAILABLE)
-  return tree
-}
 
 async function management(repository, inventory, input) {
   const { kind, path } = input
@@ -54,16 +39,11 @@ async function management(repository, inventory, input) {
 }
 
 async function reflectsChange({ trees, branches }, details) {
-  const target = trees.find(tree => tree.path === details.path)
   if (details.kind === 'remove') {
-    try {
-      await fs.lstat(details.path)
-      return false
-    } catch (error) {
-      return error.code === 'ENOENT' && !target &&
-        branches.some(branch => branch.name === details.branch && branch.head === details.head)
-    }
+    return await removedTree(trees, details.path) &&
+      branches.some(branch => branch.name === details.branch && branch.head === details.head)
   }
+  const target = trees.find(tree => tree.path === details.path)
   if (!target?.available || target.branch !== details.branch || target.head !== details.head) return false
   if (details.kind === 'lock') return target.locked && target.lockReason === details.lockReason
   return !target.locked

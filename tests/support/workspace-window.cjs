@@ -1,4 +1,4 @@
-/* global document, window, HTMLTextAreaElement, innerWidth, innerHeight, getComputedStyle, KeyboardEvent */
+/* global document, window, HTMLTextAreaElement, HTMLInputElement, innerWidth, innerHeight, getComputedStyle, KeyboardEvent */
 // The functions passed to js() run inside the real renderer.
 // Exercise the real window, preload, repository guard and on-disk session store.
 // The parent owns and removes this profile only after both processes have exited.
@@ -44,6 +44,14 @@ async function exercise() {
     await ready(selector + ':not(:disabled)')
     await js(s => document.querySelector(s).click(), selector)
   }
+  const fill = async (selector, text) => {
+    await ready(selector + ':not(:disabled)')
+    await js((key, value) => {
+      const field = document.querySelector(key)
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    }, selector, text)
+  }
   const edit = value => js(text => {
     const node = document.querySelector('#commit-message')
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(node, text)
@@ -82,7 +90,9 @@ async function exercise() {
   const B = path.join(directory, 'billing', 'api')
   const firstMessage = '修正登录状态\n保留校验'
   const otherMessage = 'fix: align monthly report'
-  if (stage === 'catalog') {
+  if (stage.startsWith('diagnostics-')) {
+    await require('./diagnostics-flow.cjs')({ stage, fill, directory, win, wait, js, ready, click, shot })
+  } else if (stage === 'catalog') {
     await ready('#commit-message')
     await edit(firstMessage)
     await click('.settings-trigger')
@@ -292,13 +302,13 @@ async function exercise() {
   } else if (stage.startsWith('github-')) {
     await require('./github-flow.cjs').githubFlow({ stage, win, js, ready, click, shot })
   } else if (stage.startsWith('history-tools-')) {
-    await require('./history-tools-flow.cjs')({ stage, win, wait, js, ready, click, shot })
+    await require('./history-tools-flow.cjs')({ stage, fill, win, wait, js, ready, click, shot })
   } else if (stage.startsWith('review-')) {
     await require('./review-flow.cjs')({ stage, directory, win, wait, js, ready, click, view, shot })
   } else if (stage.startsWith('checkpoint-')) {
     await require('./checkpoint-flow.cjs')({ stage, directory, win, wait, js, ready, click, edit, view, shot })
   } else if (stage.startsWith('worktree-')) {
-    await require('./worktree-flow.cjs')({ stage, directory, win, wait, js, ready, click, edit, view, shot })
+    await require('./worktree-flow.cjs')({ stage, fill, directory, win, wait, js, ready, click, edit, view, shot })
   } else if (stage.startsWith('privacy-')) {
     const previous = 'app quit\n退出前编辑'
     const newest = 'immediate exit\n中文末次编辑'

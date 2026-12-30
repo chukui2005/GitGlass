@@ -118,4 +118,4 @@ async function creation(repository, inventory, input) {
   }
 }
 
-module.exports = { creation, hasKeys, INVALID }
+module.exports = { creation, hasKeys, destination, within, INVALID }

@@ -3,6 +3,9 @@ const path = require('node:path')
 const fs = require('node:fs')
 const { RepositoryContext } = require('./repository-context.cjs')
 const { WorktreeService } = require('./worktree-service.cjs')
+const { predictionBranches, predictMerge } = require('./merge-prediction.cjs')
+const { assetInspection } = require('./repository-assets.cjs')
+const { IsolatedBisection } = require('./isolated-bisection.cjs')
 const { keyOf } = require('./worktree-inventory.cjs')
 const { WorkspaceSession } = require('./workspace-session.cjs')
 const { DraftProtection } = require('./draft-protection.cjs')
@@ -62,7 +65,7 @@ const WATCH_SILENCE_MS = 1500
 const WATCH_INDEX_SILENCE_MS = 1000
 const REPOSITORY_WRITE_CHANNELS = new Set([
   'history:restore:execute', 'checkpoint:execute',
-  'worktree:execute',
+  'worktree:execute', 'bisection:execute',
   'git:operate',
   'hunk:apply',
   'hunk:apply-lines',
@@ -174,7 +177,7 @@ function startWatching(repositoryPath) {
 }
 
 const EXCLUSIVE_CHANNELS = new Set([
-  'history:restore:preview',
+  'history:restore:preview', 'bisection:prepare',
   'github:connect', 'github:disconnect', 'github:prepare', 'github:execute', 'github:open',
   'checkpoint:start', 'checkpoint:end', 'checkpoint:inspect', 'checkpoint:prepare', 'checkpoint:cancel',
   'worktree:open', 'worktree:choose-parent',
@@ -301,6 +304,8 @@ const createEditor = (repository) => new EditorService({
 
 const ledger = new CommandLedger()
 const draftProtection = new DraftProtection(safeStorage)
+const bisections = new Map()
+const isOpenTree = candidate => [...workspace.tabs.keys()].some(tab => keyOf(tab) === keyOf(candidate))
 function createServices(root) {
   const commandService = new GitCommandService({ ledger, owner: root })
   const repository = new RepositoryService(commandService, () => root)
@@ -314,8 +319,9 @@ function createServices(root) {
     historyRestore: new HistoryRestore(repository),
     github,
     dispose: () => github.disconnect(),
-    worktrees: new WorktreeService(repository, candidate =>
-      [...workspace.tabs.keys()].some(tab => keyOf(tab) === keyOf(candidate))),
+    worktrees: new WorktreeService(repository, isOpenTree),
+    assets: assetInspection(repository),
+    bisection: new IsolatedBisection(repository, isOpenTree, bisections),
     editorService: createEditor(repository),
     stash: new StashService(repository, commandService),
     cherryPick: new CherryPickService(repository, merge),
@@ -380,6 +386,22 @@ handleRepository('checkpoint:execute', ({ checkpoint }, id) => checkpoint.execut
 handleRepository('repo:choose', chooseRepository)
 handleRepository('repo:open', (_scope, candidate) => openRepository(candidate, true))
 
+handleRepository('diagnostics:branches', ({ repository }) => predictionBranches(repository))
+handleRepository('diagnostics:merge', ({ repository }, input) => predictMerge(repository, input))
+handleRepository('diagnostics:lfs', ({ assets }) => assets.inspectLfs())
+handleRepository('diagnostics:submodules', ({ assets }) => assets.inspectSubmodules())
+handleRepository('bisection:status', ({ bisection }) => bisection.status())
+handleRepository('bisection:prepare', ({ bisection }, input) => bisection.prepare(input))
+async function executeWorktreeChange(service, request) {
+  const result = await service.execute(request)
+  if (result.ok && result.removedPath) {
+    const key = keyOf(result.removedPath)
+    workspace.identities.delete(key)
+    bisections.delete(key)
+  }
+  return result
+}
+handleRepository('bisection:execute', ({ bisection }, request) => executeWorktreeChange(bisection, request))
 handleRepository('worktree:list', ({ worktrees }) => worktrees.list())
 handleRepository('worktree:open', async ({ worktrees }, root) => {
   const result = await worktrees.resolveOpen(root)
@@ -397,11 +419,7 @@ handleRepository('worktree:choose-parent', async () => {
   return { canceled: false, path: choice.filePaths[0] }
 })
 handleRepository('worktree:prepare', ({ worktrees }, input) => worktrees.prepare(input))
-handleRepository('worktree:execute', async ({ worktrees }, request) => {
-  const result = await worktrees.execute(request)
-  if (result.ok && result.removedPath) workspace.identities.delete(keyOf(result.removedPath))
-  return result
-})
+handleRepository('worktree:execute', ({ worktrees }, request) => executeWorktreeChange(worktrees, request))
 // 克隆在两种状态下都可用，所以它的三个入口不依赖当前仓库：目录选择器只回传用户
 // 选的父目录，计划和执行都由主进程校验后自己构造 argv、自己决定工作目录。
 handleRepository('repo:clone:choose-target', async () => {

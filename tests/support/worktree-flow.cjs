@@ -1,21 +1,13 @@
-/* global document, window, HTMLInputElement, KeyboardEvent, innerWidth, innerHeight */
+/* global document, window, KeyboardEvent, innerWidth, innerHeight */
 // The functions passed to js() run inside the real renderer.
 const fs = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
 
-module.exports = async function exerciseWorktrees({ stage, directory, win, wait, js, ready, click, edit, view, shot }) {
+module.exports = async function exerciseWorktrees({ stage, fill, directory, win, wait, js, ready, click, edit, view, shot }) {
   const main = path.join(directory, 'app')
   const linked = path.join(directory, 'repair')
   const waitForDraft = text => wait(() => js(value => document.querySelector('#commit-message')?.value === value, text), 'draft ' + text)
-  const fill = async (selector, text) => {
-    await ready(selector + ':not(:disabled)')
-    await js((key, value) => {
-      const field = document.querySelector(key)
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value)
-      field.dispatchEvent(new Event('input', { bubbles: true }))
-    }, selector, text)
-  }
   const key = (name, ctrlKey = false) => js((key, ctrlKey) => {
     document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true }))
   }, name, ctrlKey)
