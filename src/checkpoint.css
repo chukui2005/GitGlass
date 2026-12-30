@@ -1,0 +1,113 @@
+.workspace-dialog.checkpoint { overflow: hidden; }
+.workspace-dialog.checkpoint-wide { width: min(1080px, calc(100vw - 56px)); }
+.checkpoint[open], .checkpoint fieldset { display: flex; flex-direction: column; }
+.checkpoint fieldset {
+  border: 0;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+.checkpoint :is(h3, p, ul, pre) { margin: 0; }
+.checkpoint h3 { font-size: var(--font-title); line-height: 1.5; font-weight: 600; }
+.checkpoint-intro {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.checkpoint-intro p { color: var(--muted); line-height: 1.65; }
+.checkpoint-intro label { margin: 8px 0 -4px; font-weight: 600; }
+.checkpoint-intro input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.checkpoint-intro pre, .checkpoint-intro li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--font-body)/1.6 var(--mono);
+}
+.checkpoint-intro pre { padding: 12px; background: var(--code); user-select: text; }
+.checkpoint-intro ul { padding-left: 20px; }
+.checkpoint-summary, .checkpoint-note {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 18px;
+  color: var(--muted);
+  font-size: var(--font-secondary);
+  overflow-wrap: anywhere;
+}
+.checkpoint-summary {
+  flex: none;
+  flex-wrap: wrap;
+  border-block: 1px solid var(--line);
+  background: var(--sunken);
+  max-height: 8em;
+  overflow: auto;
+}
+.checkpoint-summary strong { font-size: var(--font-body); color: var(--text); }
+.checkpoint-summary code { font-family: var(--mono); }
+.checkpoint-note { justify-content: space-between; padding-block: 8px; }
+.checkpoint-note[role="alert"] { color: var(--red); background: var(--red-wash); }
+.checkpoint-note button { flex-shrink: 0; }
+.checkpoint-panes {
+  display: grid;
+  grid-template-columns: minmax(260px, 29%) minmax(0, 1fr);
+  height: min(56vh, 580px);
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+.checkpoint-panes > section { min-width: 0; overflow: auto; overscroll-behavior: contain; }
+.checkpoint-panes :is(button, input):focus-visible, .checkpoint-detail:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.checkpoint-list { border-right: 1px solid var(--line); background: var(--sidebar); padding-bottom: 8px; }
+.checkpoint-list h3 { padding: 12px 16px 8px; }
+.checkpoint-group + .checkpoint-group { margin-top: 8px; border-top: 1px solid var(--line); }
+.checkpoint-row, .checkpoint-group-name { display: flex; align-items: center; padding-left: 12px; }
+.checkpoint-list input { width: 16px; height: 16px; margin: 4px; flex: none; accent-color: var(--blue); }
+.checkpoint-list input:not(:disabled) { cursor: pointer; }
+.checkpoint-group-name { padding-block: 4px; gap: 8px; color: var(--muted); font-size: var(--font-secondary); }
+.checkpoint-group-name bdi { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.checkpoint-group-name span { font-variant-numeric: tabular-nums; margin-left: auto; padding-right: 16px; }
+.checkpoint-row button {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+  padding: 8px 12px 8px 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: none;
+  color: inherit;
+}
+.checkpoint-row:hover { background: var(--hover); }
+.checkpoint-row[data-active] { background: var(--blue-soft); box-shadow: inset 3px 0 var(--blue); }
+.checkpoint-row[data-active] bdi { color: var(--blue); font-weight: 600; }
+.checkpoint-row small { display: flex; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: var(--font-secondary); }
+.checkpoint-row [data-kind="added"] { color: var(--green); }
+.checkpoint-row [data-kind="deleted"] { color: var(--red); }
+.checkpoint-detail { color: var(--text); user-select: text; }
+.checkpoint-detail h3 { overflow-wrap: anywhere; font: 600 var(--font-body)/1.5 var(--mono); padding: 12px 16px; }
+.checkpoint-detail p { color: var(--muted); margin: 0 16px 12px; }
+.checkpoint-detail p[role="alert"] { color: var(--red); }
+.checkpoint-change > code {
+  display: block;
+  font: var(--font-secondary)/1.6 var(--mono);
+  padding: 6px 16px;
+  background: var(--code);
+  color: var(--muted);
+}
+.checkpoint-change .restore-side pre { font-size: var(--font-body); }
+.checkpoint .workspace-dialog-actions .text-action:first-child { margin-right: auto; }
+.checkpoint .workspace-dialog-actions span { color: var(--muted); font-variant-numeric: tabular-nums; }

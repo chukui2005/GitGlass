@@ -10,6 +10,7 @@ import {
   ArrowSquareOut,
   ArrowsDownUp,
   ArrowsLeftRight,
+  BookmarkSimple,
   CheckCircle,
   CloudArrowDown,
   Copy,
@@ -161,6 +162,7 @@ const HistoryRestore = deferredDialog(() => import("./history-restore.jsx").then
 
 const imagePath = path => /\.(?:png|jpe?g)$/i.test(path);
 const RecoveryDialog = deferredDialog(() => import("./recovery-dialog.jsx").then(module => module.default));
+const CheckpointDialog = deferredDialog(() => import("./checkpoint-dialog.jsx").then(module => module.default));
 const ConflictEditor = deferredDialog(() => import("./conflict-editor.jsx").then(module => module.default));
 const WorktreeDialog = deferredDialog(() => import("./worktree-dialog.jsx").then(module => module.default));
 const SettingsDialog = deferredDialog(() => import("./settings-dialog.jsx").then(module => module.SettingsDialog));
@@ -259,6 +261,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   const [worktrees, setWorktrees] = useState(null);
   const [conflictFile, setConflictFile] = useState(null);
   const conflictOpener = useRef(null);
+  const [checkpointActive, setCheckpointActive] = useState(Boolean(workspace.checkpointActive));
   const [reviewTool, setReviewTool] = useState(null);
   const [watchedRun, setWatchedRun] = useState(null);
   const reviewOpener = useRef(null);
@@ -1263,6 +1266,22 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       setNotice({ type: "error", pinned: true, text: "文件已恢复，但工作区刷新失败。请手动刷新。" });
     } finally { setLoading(false); }
   }
+  async function afterCheckpoint(result) {
+    reviewOpener.current = null;
+    setReviewTool(null);
+    setHistoryMode(false);
+    setWorkspaceFocus({ repo, target: "commit" });
+    setLoading(true);
+    try {
+      const refreshed = await refreshAll();
+      if (!refreshed?.ok) throw new Error();
+      setNotice(result.canContinue
+        ? { type: "success", text: "已暂存所选文件。核对后提交，再回到任务审阅处理下一组。" }
+        : { type: "error", pinned: true, text: "已暂存文件，但无法核对提交范围。请检查暂存区并重新建立检查点。" });
+    } catch {
+      setNotice({ type: "error", pinned: true, text: "已暂存文件，但工作区刷新失败。请手动刷新。" });
+    } finally { setLoading(false); }
+  }
   function editConflict(file, trigger) {
     conflictOpener.current = trigger;
     setConflictFile(file);
@@ -1450,24 +1469,28 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     setSettingsOpen(false);
   }
   // 「处理冲突文件」：切回工作区并把焦点交给第一个冲突文件，键盘用户一步到位。
-  const [focusRecovery, setFocusRecovery] = useState(null);
+  const [workspaceFocus, setWorkspaceFocus] = useState(null);
   const openConflicts = useCallback(() => {
     setHistoryMode(false);
-    setFocusRecovery(repo);
+    setWorkspaceFocus({ repo, target: "conflict" });
   }, [repo, setHistoryMode]);
   // A refresh can finish between frames. Wait for the actual workspace
   // controls to mount and become enabled before moving keyboard focus.
   useEffect(() => {
-    if (!focusRecovery || loading || historyMode || modalOpen) return;
-    setFocusRecovery(null);
-    if (focusRecovery !== repo) return;
+    if (!workspaceFocus || loading || historyMode || modalOpen) return;
+    setWorkspaceFocus(null);
+    if (workspaceFocus.repo !== repo) return;
+    if (workspaceFocus.target === "commit") {
+      document.getElementById("commit-message")?.focus();
+      return;
+    }
     const target = document.querySelector(".conflict-panel .conflict-select:not(:disabled)")
       || document.querySelector(".operation-recovery button:not(:disabled)")
       || document.querySelector(".conflict-panel .conflict-actions button:not(:disabled)")
       || document.querySelector(".operation-recovery")
       || document.querySelector('.view-tab[aria-pressed="true"]');
     target?.focus();
-  }, [focusRecovery, repo, loading, historyMode, modalOpen]);
+  }, [workspaceFocus, repo, loading, historyMode, modalOpen]);
   const reviewLedgerState = useCallback(async navigate => {
     if (automaticRefresh.current.loading || currentRepository.current !== repo) return;
     setLoading(true);
@@ -1615,6 +1638,14 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     paletteCommands.push({
       id: "github", opensDialog: true, label: t("GitHub 协作"), keywords: "拉取请求 审查 工作流 发布 pull request pr ci release actions",
       available: !loading, reason: "", run: () => openGitHub(paletteTriggerRef.current),
+    });
+  }
+  const checkpointAvailable = Boolean(repo && gitglass.getCheckpoint);
+  const checkpointLabel = t(checkpointActive ? "审阅任务改动" : "任务检查点");
+  if (checkpointAvailable) {
+    paletteCommands.push({
+      id: "checkpoint", opensDialog: true, label: checkpointLabel, keywords: "任务 检查点 AI 审阅 分组 提交 checkpoint review group",
+      available: !loading, reason: "", run: () => openReview(paletteTriggerRef.current, "checkpoint"),
     });
   }
   if (worktreesAvailable) {
@@ -2587,6 +2618,14 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
         <aside className="status-panel">
           <div className="panel-heading">
             <h2>{t("工作区")}</h2>
+            {checkpointAvailable && (
+              <button type="button" className="text-action checkpoint-launch" data-active={checkpointActive || undefined}
+                aria-label={checkpointLabel} title={checkpointLabel}
+                disabled={loading || blockingContextOpen} aria-haspopup="dialog" onClick={event => openReview(event.currentTarget, "checkpoint")}>
+                <BookmarkSimple weight={checkpointActive ? "fill" : "regular"} size={15} />
+                <span>{checkpointLabel}</span>
+              </button>
+            )}
           </div>
           {repo ? (
             <>
@@ -2834,6 +2873,10 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       )}
       {review?.kind === "github" && (
         <GitHubDialog api={gitglass} initialRun={review.request} watch={watchedRun} onWatch={setWatchedRun} onClose={closeReview} />
+      )}
+      {review?.kind === "checkpoint" && (
+        <CheckpointDialog api={gitglass} branch={state.branch} onClose={closeReview}
+          onActive={setCheckpointActive} onStaged={afterCheckpoint} />
       )}
       {review?.kind === "code" && (
         <HistoryCodeSearch api={gitglass} initialPath={historyApplied?.filePath || ""} onClose={closeReview}

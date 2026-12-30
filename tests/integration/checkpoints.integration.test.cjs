@@ -1,0 +1,235 @@
+const fs = require('node:fs')
+const path = require('node:path')
+const { temporaryWorktrees } = require('../support/worktree-repo.cjs')
+const { reviewServices } = require('../support/review-repo.cjs')
+const { CheckpointService } = require('../../electron/checkpoint-service.cjs')
+
+let tree
+afterEach(() => { vi.restoreAllMocks(); tree?.cleanup(); tree = null })
+
+async function setup(unborn = false) {
+  tree = temporaryWorktrees()
+  await tree.init(unborn)
+  const { main, git } = tree
+  const { repository, commands } = reviewServices(main)
+  const store = new Map()
+  const service = new CheckpointService(repository, store)
+  const file = name => path.join(main, name)
+  const write = (name, data) => fs.writeFileSync(file(name), data)
+  const start = async () => {
+    const result = await service.start('update editor')
+    expect(result.ok, result.reason).toBe(true)
+    return result.point.id
+  }
+  const inspect = async () => {
+    const result = await service.inspect(service.status().point.id)
+    expect(result.ok, result.reason).toBe(true)
+    return result
+  }
+  return { service, repository, store, commands, git, file, write, start, inspect }
+}
+
+describe('Local task checkpoints with real Git', () => {
+  it('compares against the working copy, preserves prior staging and never copies task contents into the ledger', async () => {
+    const { service, start, inspect, write, git, commands } = await setup()
+    write('app.txt', 'staged first\n')
+    await git(['add', '--', 'app.txt'])
+    write('app.txt', 'private before\nstay\n')
+    write('notes.txt', 'replace this\n')
+    write('old.txt', 'unchanged\n')
+    write('token.ignored', 'private before\n')
+    const index = await git(['write-tree'])
+    const point = await start()
+    expect(service.status().point.previous).toBe(3)
+    expect((await service.start()).ok).toBe(false)
+    write('app.txt', 'private after\nstay\n')
+    write('notes.txt', 'private after\n')
+    write('token.ignored', 'private after\n')
+    write('new.txt', 'new\n')
+    const { files, reviewId } = await inspect()
+    expect(files.map(f => f.path).sort()).toEqual(['app.txt', 'new.txt', 'notes.txt'])
+    expect(files.find(f => f.path === 'app.txt')).toMatchObject({ previous: true, staged: true, eligible: false })
+    const result = await service.detail(reviewId, 'app.txt')
+    expect(result.blocks).toMatchObject([{ before: 'private before\n', after: 'private after\n' }])
+    expect(await service.prepare(reviewId, ['new.txt'])).toMatchObject({ ok: false, reason: 'staged' })
+    expect(service.end('wrong').ok).toBe(false)
+    expect(service.end(point).point).toBeNull()
+    expect(await git(['write-tree'])).toBe(index)
+    expect(JSON.stringify(commands.history())).not.toMatch(/private before|private after|update editor/)
+  })
+
+  it('can stage a literal subset and follow its single-parent commit without losing a later group', async () => {
+    const { service, start, inspect, write, git, commands } = await setup()
+    write('old.txt', 'prior work\n')
+    await start()
+    write('app.txt', 'next\n')
+    write('note[1].txt', 'selected\n')
+    write('note1.txt', 'later\n')
+    const { reviewId } = await inspect()
+    expect((await service.detail(reviewId, 'app.txt')).blocks).toMatchObject([{ before: 'initial\n', after: 'next\n' }])
+    const selected = ['note[1].txt', 'app.txt']
+    const { plan } = await service.prepare(reviewId, selected)
+    expect(plan.displayCommand).toBe('git --literal-pathspecs add -- note[1].txt app.txt')
+    expect(await git(['diff', '--cached', '--name-only'])).toBe('')
+    expect(await service.execute(plan.operationId)).toMatchObject({ ok: true, count: 2, canContinue: true })
+    expect((await service.execute(plan.operationId)).ok).toBe(false)
+    expect(await git(['diff', '--cached', '--name-only'])).toBe('app.txt\nnote[1].txt')
+    await git(['commit', '-qm', 'reviewed'])
+    const next = await inspect()
+    expect(next.point.completed).toBe(1)
+    expect(next.files.map(f => f.path)).toEqual(['note1.txt'])
+    expect(commands.history().filter(row => row.source === 'user' && row.ok)).toMatchObject([
+      { operationId: plan.operationId, argv: ['git', '--literal-pathspecs', 'add', '--', ...selected] },
+    ])
+  })
+
+  it('shows deletion, empty files and reversions, labels unsupported paths and blocks prior work', async () => {
+    const { service, start, inspect, write, file } = await setup()
+    write('app.txt', 'older edits\n')
+    write('disappeared.txt', 'old content\n')
+    await start()
+    write('app.txt', 'initial\n')
+    fs.unlinkSync(file('disappeared.txt'))
+    fs.unlinkSync(file('.gitignore'))
+    write('empty.txt', '')
+    write('binary.dat', Buffer.from([0, 1]))
+    write('.gitattributes', '*.image -diff\n')
+    write('asset.image', 'placeholder')
+    write('too-big.txt', Buffer.alloc(512 * 1024 + 1, 'a'))
+    const { files, reviewId } = await inspect()
+    const byPath = Object.fromEntries(files.map(file => [file.path, file]))
+    expect(byPath['app.txt']).toMatchObject({ previous: true, eligible: false })
+    expect(byPath['.gitignore']).toMatchObject({ status: 'deleted', eligible: true })
+    expect(byPath['empty.txt']).toMatchObject({ status: 'added', eligible: true })
+    expect(byPath['asset.image']).toMatchObject({ status: 'limited', eligible: false })
+    expect(byPath['binary.dat']).toMatchObject({ status: 'limited', eligible: false })
+    expect(byPath['too-big.txt']).toMatchObject({ status: 'limited', eligible: false })
+    expect((await service.detail(reviewId, 'disappeared.txt')).blocks).toMatchObject([{ before: 'old content\n', after: '' }])
+    for (const path of ['../escape', 'app.txt', 'disappeared.txt', 'binary.dat', 'too-big.txt']) {
+      expect((await service.prepare(reviewId, [path])).ok).toBe(false)
+    }
+  })
+
+  it('consumes canceled, stale, and expired confirmations without modifying the index', async () => {
+    const { service, start, inspect, git, write } = await setup()
+    await start()
+    write('app.txt', 'next\n')
+    const { reviewId } = await inspect()
+    const prepare = async () => (await service.prepare(reviewId, ['app.txt'])).plan.operationId
+    const canceled = await prepare()
+    service.cancel(canceled)
+    expect((await service.execute(canceled)).ok).toBe(false)
+    const expired = await prepare()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000)
+    expect((await service.execute(expired)).ok).toBe(false)
+    clock.mockRestore()
+    const operation = await prepare()
+    write('app.txt', 'a different change\n')
+    expect((await service.detail(reviewId, 'app.txt')).reason).toBe('changed')
+    expect((await service.execute(operation)).ok).toBe(false)
+    expect(await git(['diff', '--cached', '--name-only'])).toBe('')
+  })
+
+  it('rejects unrelated staged changes during confirmation and does not follow a different commit', async () => {
+    const { service, start, inspect, git, write } = await setup()
+    const id = await start()
+    write('app.txt', 'reviewed\n')
+    const { reviewId } = await inspect()
+    const { plan } = await service.prepare(reviewId, ['app.txt'])
+    write('other.txt', 'unrelated\n')
+    await git(['add', '--', 'other.txt'])
+    expect(await service.execute(plan.operationId)).toMatchObject({ ok: false, reason: 'staged' })
+    expect(await git(['diff', '--cached', '--name-only'])).toBe('other.txt')
+    await git(['commit', '-qm', 'something else'])
+    expect((await service.inspect(id)).reason).toBe('history')
+  })
+
+  it('keeps only the baseline across tab changes and never follows links', async () => {
+    const { service, store, repository, file, start, inspect, write } = await setup()
+    const id = await start()
+    const other = await tree.add()
+    fs.symlinkSync(other, file('linked'), 'junction')
+    write('fresh.txt', 'protected work\n')
+    const { reviewId, files } = await inspect()
+    const second = new CheckpointService(reviewServices(other).repository, store)
+    expect(second.status().point).toBeNull()
+    const back = new CheckpointService(repository, store)
+    expect(back.status().point.id).toBe(id)
+    expect((await back.detail(reviewId, 'fresh.txt')).ok).toBe(false)
+    expect(files.some(row => row.path.startsWith('linked') && row.eligible)).toBe(false)
+    expect((await service.detail(reviewId, 'linked/app.txt')).ok).toBe(false)
+  })
+
+  it('blocks file/directory replacements before git add can include an earlier deletion', async () => {
+    const { service, start, inspect, file, write, git } = await setup()
+    fs.unlinkSync(file('app.txt'))
+    const initial = await git(['write-tree'])
+    await start()
+    fs.mkdirSync(file('app.txt'))
+    write('app.txt/child', 'new child\n')
+    const { files, reviewId } = await inspect()
+    expect(files.find(row => row.path === 'app.txt/child')).toMatchObject({ eligible: false })
+    expect((await service.prepare(reviewId, ['app.txt/child'])).ok).toBe(false)
+    expect(await git(['write-tree'])).toBe(initial)
+  })
+
+  it('does not list staged changes that have no working copy delta', async () => {
+    const { start, inspect, file, write, git } = await setup()
+    await start()
+    write('temp.txt', 'temp\n')
+    write('app.txt', 'staged\n')
+    await git(['add', '--', 'temp.txt', 'app.txt'])
+    fs.unlinkSync(file('temp.txt'))
+    write('app.txt', 'initial\n')
+    const { files, staged } = await inspect()
+    expect(staged).toBe(true)
+    expect(files).toEqual([])
+  })
+
+  it('masks URL credentials for display and expires details on a same-commit branch switch', async () => {
+    const { start, inspect, service, write, git } = await setup()
+    write('app.txt', 'https://name:before@example.org/a\n')
+    await start()
+    write('app.txt', 'https://name:after@example.org/b?token=hidden\n')
+    const { reviewId } = await inspect()
+    const result = await service.detail(reviewId, 'app.txt')
+    expect(result.blocks).toMatchObject([{ before: 'https://example.org/a\n', after: 'https://example.org/b?token=<redacted>\n' }])
+    await git(['switch', '-qc', 'other'])
+    expect(await service.detail(reviewId, 'app.txt')).toMatchObject({ ok: false, reason: 'history' })
+  })
+
+  it('keeps the literal preview identity on a rejected write', async () => {
+    const { start, inspect, service, write, commands } = await setup()
+    await start()
+    write('note[1].txt', 'preview\n')
+    const { reviewId } = await inspect()
+    const { plan } = await service.prepare(reviewId, ['note[1].txt'])
+    write('note[1].txt', 'changed\n')
+    expect((await service.execute(plan.operationId)).ok).toBe(false)
+    expect(commands.history().filter(row => row.source === 'user')).toMatchObject([{
+      operationId: plan.operationId, argv: ['git', '--literal-pathspecs', 'add', '--', 'note[1].txt'], rejected: true,
+    }])
+  })
+
+  it('leaves the checkpoint empty during bisect or an unfinished sequence', async () => {
+    const { service, file, git } = await setup()
+    await git(['bisect', 'start'])
+    expect((await service.start()).reason).toBe('busy')
+    await git(['bisect', 'reset'])
+    fs.mkdirSync(file('.git/sequencer'))
+    expect((await service.start()).reason).toBe('busy')
+    expect(service.status().point).toBeNull()
+  })
+
+  it('requires a committed base and refuses a partial list or unfinished operation', async () => {
+    const { service, repository } = await setup(true)
+    expect((await service.start()).reason).toBe('head')
+    vi.spyOn(repository, 'readHeadOid').mockResolvedValue('b'.repeat(40))
+    const state = vi.spyOn(repository, 'state')
+    state.mockResolvedValueOnce({ ok: true, operation: 'merge', files: [] })
+    expect((await service.start()).reason).toBe('busy')
+    state.mockResolvedValueOnce({ ok: true, files: Array.from({ length: 201 }, (_, i) => ({ path: 'file-' + i })) })
+    expect((await service.start()).reason).toBe('limit')
+    expect(service.status().point).toBeNull()
+  })
+})

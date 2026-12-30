@@ -29,6 +29,18 @@ function executedStageAdds(commands) {
 }
 
 describe('V0.5.3 batch stage integration (real Git)', () => {
+  it('rejects partial file-directory replacements without touching the index', async () => {
+    const { repository, commands } = await setup()
+    fs.unlinkSync(path.join(cwd, 'base.txt'))
+    fs.mkdirSync(path.join(cwd, 'base.txt'))
+    seedUnstaged({ 'base.txt/child': 'new\n' })
+    for (const name of ['base.txt/child', 'base.txt']) {
+      expect(await repository.stageSelected([name])).toMatchObject({ ok: false, rejected: true })
+    }
+    expect(executedStageAdds(commands)).toHaveLength(0)
+    expect((await repository.state()).files.some(file => file.area === 'staged')).toBe(false)
+  })
+
   it('never treats a checked filename as a pattern for files on other pages', async () => {
     const { repository } = await setup()
     const literal = 'note[1].js'

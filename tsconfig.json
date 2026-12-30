@@ -16,6 +16,7 @@
     "electron/**/*.cjs",
     "electron/**/*.mjs",
     "src/cherry-pick-reason.js",
+    "src/checkpoint-groups.js",
     "src/workbench-ledger.js",
     "src/workspace-model.js",
     "src/worktree-model.js",

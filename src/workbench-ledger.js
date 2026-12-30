@@ -13,6 +13,7 @@ const intentText = {
   'Merge pull request': githubActions.merge,
   'Rerun failed jobs': githubActions.rerun,
   'Search code changes': '搜索代码变更',
+  'Read task checkpoint': '核对任务检查点',
   'Resolve image comparison': '核对图片版本',
   'Read image blob': '读取图片内容',
   'Read file restore source': '读取历史文件内容',

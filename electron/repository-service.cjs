@@ -39,7 +39,7 @@ function rescueBranchName(timestamp, shortHash) {
 }
 
 // 批量暂存的安全上限：超过时不执行命令，直接返回中文原因。
-const { fileArgs, stageLimits } = require('./file-args.mjs')
+const { fileArgs, fileDirectoryPairs, stageLimits } = require('./file-args.mjs')
 const { maxPaths: STAGE_SELECTED_MAX_PATHS, maxTotalChars: STAGE_SELECTED_MAX_TOTAL_CHARS } = stageLimits
 // Diff review keeps a larger budget than ordinary reads (the ledger default is 64 KiB).
 const DIFF_OUTPUT_BYTES = 1024 * 1024
@@ -123,6 +123,11 @@ const IN_PROGRESS_MARKERS = [
   ['rebase-merge', 'rebase'],
   ['rebase-apply', 'rebase'],
 ]
+
+// These markers can persist without a merge, rebase or cherry-pick head.
+function hasPendingSequence(git) {
+  return !git || ['BISECT_START', 'BISECT_LOG', 'sequencer'].some(marker => fs.existsSync(path.join(git, marker)))
+}
 
 function resolveGitDirectory(workingDirectory) {
   if (typeof workingDirectory !== 'string' || !workingDirectory) return null
@@ -497,18 +502,28 @@ class RepositoryService {
   // 以连字符开头的文件名）。执行前先读取一次工作区状态，做服务端白名单校验：
   // 只允许精确匹配“当前 area === unstaged 的 path”，整批拒绝时不执行任何 Git 命令，
   // 并在命令账本留下一条“本地校验拒绝，未执行 Git 命令”的用户操作记录。
-  async stageSelected(paths) {
+  async stageSelected(paths, { beforeStage = null, operationId = null } = {}) {
     const normalized = normalizeStagePaths(paths)
-    if (!normalized.ok) return this.rejectedStage(normalized.reason, normalized.requested)
+    const reject = reason => this.rejectedStage(reason, normalized.paths || normalized.requested, operationId)
+    if (!normalized.ok) return reject(normalized.reason)
     const state = await this.state()
-    if (!state.ok) return this.rejectedStage('无法读取当前工作区状态，请刷新后重试。', paths)
+    if (!state.ok) return reject('无法读取当前工作区状态，请刷新后重试。')
     const unstagedPaths = new Set(state.files.filter((file) => file.area === 'unstaged' && file.status !== 'conflicted').map((file) => file.path))
     const offenders = normalized.paths.filter((path) => !unstagedPaths.has(path))
-    if (offenders.length) return this.rejectedStage(`所选文件已不在未暂存区，请刷新后重试。（${offenders.join('、')}）`, paths)
-    return this.run(fileArgs(['add'], normalized.paths), 'Stage selected files', 'user')
+    if (offenders.length) return reject(`所选文件已不在未暂存区，请刷新后重试。（${offenders.join('、')}）`)
+    const selected = new Set(normalized.paths)
+    for (const [parent, child] of fileDirectoryPairs(unstagedPaths)) {
+      if (selected.has(parent) !== selected.has(child)) return reject('文件和目录发生替换，请同时检查相关路径，避免夹带未选中的改动。')
+    }
+    if (beforeStage) {
+      const problem = await beforeStage(state)
+      if (problem) return reject(problem)
+    }
+    return this.run(fileArgs(['add'], normalized.paths), 'Stage selected files', 'user', operationId)
   }
-  rejectedStage(reason, paths) {
-    return this.commands.recordRejection({ argv: ['add', '--', ...(Array.isArray(paths) ? paths : [])], intent: 'Stage selected files', source: 'user', cwd: this.cwd, stderr: reason, userMessage: reason })
+  rejectedStage(reason, paths, operationId) {
+    const argv = operationId && paths.every(isPath) ? fileArgs(['add'], paths) : ['add', '--', ...paths]
+    return this.commands.recordRejection({ argv, operationId, intent: 'Stage selected files', source: 'user', cwd: this.cwd, stderr: reason, userMessage: reason })
   }
   // 按块暂存 / 取消暂存：请求只表达「哪一次读取、哪个文件、哪一块」。
   // 主进程重新读取同一份原始 Diff，确认快照与块标识都没变，再只把那一块
@@ -1888,4 +1903,4 @@ class RepositoryService {
 
   invalid(intent, stderr) { return { id: null, operationId: null, intent, source: 'user', argv: ['git'], displayCommand: 'git', command: 'git', cwd: this.cwd || '', startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), stdout: '', stderr, exitCode: -1, ok: false } }
 }
-module.exports = { RepositoryService, resolveGitDirectory, isBranchInput, isPath, isRemoteName, isCommitHash, rescueBranchName, redactRemoteUrl, parseAheadBehind, normalizeHistoryFilters, isRepositoryRelativePath, normalizeHunkLocator, normalizeHunkLineLocator, normalizeHunkLines, diffIndexOldHash, diffIndexNewHash, HISTORY_QUERY_LIMIT, escapeGitRegexLiteral }
+module.exports = { RepositoryService, resolveGitDirectory, hasPendingSequence, isBranchInput, isPath, isRemoteName, isCommitHash, rescueBranchName, redactRemoteUrl, parseAheadBehind, normalizeHistoryFilters, isRepositoryRelativePath, normalizeHunkLocator, normalizeHunkLineLocator, normalizeHunkLines, diffIndexOldHash, diffIndexNewHash, HISTORY_QUERY_LIMIT, escapeGitRegexLiteral }
