@@ -47,7 +47,7 @@ export function BranchMenu({ branch, children, onAction }) {
   );
 }
 
-export function SyncButtons({ hasRepo, lastFetch, onFetch, remote, dirty, loading, onPush, onPull, onAction }) {
+export function SyncButtons({ hasRepo, lastFetch, onFetch, remote, dirty, loading, onPush, onPull, onAction, children }) {
   const shared = !hasRepo ? t("请先打开仓库。") : loading ? t("正在执行其他操作。")
     : !remote?.remotes?.length ? t("请先在分支菜单中添加远程仓库。") : "";
   const fetchTitle = shared || (lastFetch
@@ -77,6 +77,7 @@ export function SyncButtons({ hasRepo, lastFetch, onFetch, remote, dirty, loadin
           </button>
         </>
       )}
+      {children}
     </div>
   );
 }

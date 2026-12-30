@@ -49,6 +49,7 @@ class RepositoryContext {
   }
 
   activate(scope) {
+    this.active.dispose?.()
     this.invalidateInitialRead()
     this.active = scope
     this.generation++

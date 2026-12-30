@@ -29,6 +29,7 @@ app.on('browser-window-created', (_event, win) => {
   win.webContents.setBackgroundThrottling(false)
   win.hide()
 })
+if (stage.startsWith('github-')) globalThis.fetch = require('./github-flow.cjs').githubFixture
 require('../../electron/main.cjs')
 
 async function exercise() {
@@ -287,6 +288,8 @@ async function exercise() {
       return el.scrollWidth <= el.clientWidth + 1
     })), true)
     await shot('last-page')
+  } else if (stage.startsWith('github-')) {
+    await require('./github-flow.cjs').githubFlow({ stage, win, js, ready, click, shot })
   } else if (stage.startsWith('history-tools-')) {
     await require('./history-tools-flow.cjs')({ stage, win, wait, js, ready, click, shot })
   } else if (stage.startsWith('review-')) {

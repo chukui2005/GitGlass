@@ -1,3 +1,4 @@
+import { githubActions } from './github-actions.js'
 import { getActiveLanguage, t } from './i18n.js'
 
 // User-facing labels. Git commands, paths and SHAs stay verbatim; these map the
@@ -5,6 +6,10 @@ import { getActiveLanguage, t } from './i18n.js'
 // UI reuses the internal intent text (it is already human-readable) and only
 // translates the fallback labels.
 const intentText = {
+  'Check GitHub remote': '核对 GitHub 远程',
+  'Create pull request': githubActions.create,
+  'Merge pull request': githubActions.merge,
+  'Rerun failed jobs': githubActions.rerun,
   'Search code changes': '搜索代码变更',
   'Resolve image comparison': '核对图片版本',
   'Read image blob': '读取图片内容',

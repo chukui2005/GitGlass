@@ -1,6 +1,7 @@
 import { useWorkspaceSession } from "./use-workspace-session.js";
 import { RepositoryPicker, RepositoryTabs, useRepositoryTabs } from "./workspace-tabs.jsx";
 import { BranchMenu, SyncButtons } from "./branch-menu.jsx";
+import GitHubLauncher from "./github-watch.jsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -143,7 +144,7 @@ function buildPaletteCommands({
     { id: "ledger", label: t(ledgerOpen ? "收起命令账本" : "展开命令账本"), shortcut: ledgerShortcut, keywords: "账本 命令 ledger command", ...availability.ledger, run: () => actions.setLedgerOpen((value) => !value) },
     { id: "history-search", label: t("聚焦历史搜索"), shortcut: historySearchShortcut, keywords: "历史 搜索 history search", ...availability.historySearch, run: actions.focusHistorySearch },
     // 外观设置不依赖仓库，也不等 Git 操作：打开对话框只是本地偏好读写。
-    { id: "settings", label: t("设置"), keywords: "设置 外观 主题 强调色 语言 Diff 字号 自动换行 Tab preferences language editor", available: true, reason: "", run: actions.openSettings },
+    { id: "settings", opensDialog: true, label: t("设置"), keywords: "设置 外观 主题 强调色 语言 Diff 字号 自动换行 Tab preferences language editor", available: true, reason: "", run: actions.openSettings },
     { id: "open-editor", label: t("在编辑器中打开当前文件"), keywords: "编辑器 打开 VS Code IDEA 文件 editor open", available: Boolean(selected) && !loading, reason: selected ? "" : t("请先选择一个文件。"), run: actions.openEditor },
     { id: "stage-selected", label: t("暂存当前选中文件"), keywords: "暂存 文件 stage file", ...availability.stageSelected, run: () => selected?.area === "unstaged" && actions.operate("stage", { path: selected.path }) },
     // 合并与冲突：入口与顶栏一致，可用性由 App 用真实事实（仓库 / 加载中 / 未合并索引）给出。
@@ -154,6 +155,7 @@ function buildPaletteCommands({
 
 const BranchComparison = deferredDialog(() => import("./branch-comparison.jsx").then(module => module.default));
 const ImageComparison = deferredDialog(() => import("./image-comparison.jsx").then(module => module.default));
+const GitHubDialog = deferredDialog(() => import("./github-dialog.jsx").then(module => module.default));
 const HistoryCodeSearch = deferredDialog(() => import("./history-code-search.jsx").then(module => module.default));
 const HistoryRestore = deferredDialog(() => import("./history-restore.jsx").then(module => module.default));
 
@@ -258,6 +260,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   const [conflictFile, setConflictFile] = useState(null);
   const conflictOpener = useRef(null);
   const [reviewTool, setReviewTool] = useState(null);
+  const [watchedRun, setWatchedRun] = useState(null);
   const reviewOpener = useRef(null);
   const review = repo && reviewTool?.repo === repo ? reviewTool : null;
   const worktreeOpener = useRef(null);
@@ -1226,8 +1229,8 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     reviewOpener.current = null;
     if (trigger.isConnected && !trigger.disabled) trigger.focus();
   }, [review, reviewTool, repo]);
-  function openReview(event, kind, request = null) {
-    reviewOpener.current = event.currentTarget;
+  function openReview(opener, kind, request = null) {
+    reviewOpener.current = opener;
     setReviewTool({ repo, kind, request });
   }
   function closeReview() {
@@ -1242,7 +1245,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
     return (
       <button type="button" className={compact ? "icon-button" : "secondary-action"} disabled={loading}
         aria-haspopup="dialog" title={label} aria-label={compact ? label + " · " + path : label}
-        onClick={event => openReview(event, image ? "image" : "restore", request)}>
+        onClick={event => openReview(event.currentTarget, image ? "image" : "restore", request)}>
         {image ? <ImageSquare size={15} aria-hidden="true" /> : <ArrowCounterClockwise size={15} aria-hidden="true" />}
         {!compact && label}
       </button>
@@ -1603,15 +1606,26 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       },
     },
   });
+  const githubAvailable = Boolean(repo && gitglass.getGitHubStatus);
+  function openGitHub(opener) {
+    openReview(opener, "github", watchedRun);
+    if (watchedRun?.finished) setWatchedRun(null);
+  }
+  if (githubAvailable) {
+    paletteCommands.push({
+      id: "github", opensDialog: true, label: t("GitHub 协作"), keywords: "拉取请求 审查 工作流 发布 pull request pr ci release actions",
+      available: !loading, reason: "", run: () => openGitHub(paletteTriggerRef.current),
+    });
+  }
   if (worktreesAvailable) {
     paletteCommands.push({
-      id: "worktrees", label: t("管理工作树"), keywords: "新建 打开 工作树 分支 worktree branch checkout",
+      id: "worktrees", opensDialog: true, label: t("管理工作树"), keywords: "新建 打开 工作树 分支 worktree branch checkout",
       available: !loading, reason: "", run: () => showWorktrees(),
     });
   }
   if (tabs.tabs.length) {
     paletteCommands.push({
-      id: "workspace-tabs", label: t("切换仓库标签"), keywords: "仓库 标签 切换 repository tabs switch",
+      id: "workspace-tabs", opensDialog: true, label: t("切换仓库标签"), keywords: "仓库 标签 切换 repository tabs switch",
       available: !loading, reason: "", run: tabs.show,
     });
   }
@@ -1623,14 +1637,9 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
   }
   function executePaletteCommand(command) {
     if (!command.available) return;
-    // 从命令面板进入设置时先卸载面板，但不要把焦点抢回顶栏：设置对话框
-    // 自己接管焦点，关闭后再回到命令按钮。
-    if (["settings", "workspace-tabs", "worktrees"].includes(command.id)) {
-      setPaletteOpen(false);
-      command.run();
-      return;
-    }
-    closeCommandPalette();
+    // 对话框自己接管焦点，避免在过渡时把焦点抢回顶栏。
+    if (command.opensDialog) setPaletteOpen(false);
+    else closeCommandPalette();
     command.run();
   }
   // 块操作的入口数据：只有「当前 Diff 的块信息」与「当前选中文件」指向同一区域
@@ -1970,7 +1979,12 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
               onPush={remote?.upstream ? pushRemote : requestFirstPush}
               onPull={pullRemote}
               onAction={() => setHistoryMode(false)}
-            />
+            >
+              {githubAvailable && (
+                <GitHubLauncher api={gitglass} watch={watchedRun} onWatch={setWatchedRun}
+                  disabled={loading || blockingContextOpen} onOpen={openGitHub} dialogOpen={modalOpen} />
+              )}
+            </SyncButtons>
             <span className={`top-changes ${state.files.length ? "dirty" : "clean"}`}>
               {repo
                 ? state.files.length
@@ -2134,7 +2148,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
             <h2>{t("历史审查")}</h2>
             {gitglass.compareBranches && (
               <button type="button" aria-haspopup="dialog" className="secondary-action" disabled={!repo || loading}
-                onClick={event => openReview(event, "branches")}>
+                onClick={event => openReview(event.currentTarget, "branches")}>
                 <ArrowsLeftRight size={15} />{t("比较分支")}
               </button>
             )}
@@ -2272,7 +2286,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                     <>
                       <HistorySearch
                         value={historyDraft.keyword}
-                        onSearchCode={repo && gitglass.searchHistoryCode ? event => openReview(event, "code") : null}
+                        onSearchCode={repo && gitglass.searchHistoryCode ? event => openReview(event.currentTarget, "code") : null}
                         onChange={(keyword) => updateDraft("keyword", keyword)}
                         onSubmit={() => applyHistoryFilters()}
                         inputRef={historySearchRef}
@@ -2697,7 +2711,7 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
                 {!selectedConflict && imagePath(selected.path) && gitglass.getImageComparison && (
                   <button type="button" className="secondary-action diff-open-button" aria-haspopup="dialog"
                     title={t("对比图片")} disabled={loading}
-                    onClick={event => openReview(event, "image", {
+                    onClick={event => openReview(event.currentTarget, "image", {
                       path: selected.path, area: selected.area, oldPath: selected.oldPath,
                     })}>
                     <ImageSquare size={15} aria-hidden="true" />{t("对比图片")}
@@ -2817,6 +2831,9 @@ function Workbench({ session, updates, language, appearance, editor, diffReading
       )}
       {recovery.task && (
         <RecoveryDialog task={recovery.task} busy={loading} onClose={recovery.close} onConfirm={recovery.confirm} />
+      )}
+      {review?.kind === "github" && (
+        <GitHubDialog api={gitglass} initialRun={review.request} watch={watchedRun} onWatch={setWatchedRun} onClose={closeReview} />
       )}
       {review?.kind === "code" && (
         <HistoryCodeSearch api={gitglass} initialPath={historyApplied?.filePath || ""} onClose={closeReview}
