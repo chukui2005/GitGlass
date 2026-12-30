@@ -20,19 +20,23 @@ describe('History search limits', () => {
     expect((await repo.branches()).branches).toMatchObject([{ name: 'main' }])
   })
 
-  it.each([false, true])('preserves complete matches before an oversized summary (split=%s)', async split => {
-    const match = ['a'.repeat(40), 'aaaaaaa', '', 'fix one', 'tester', '', '', ''].join('\x1f') + '\0message\0'
+  it.each([false, true])('preserves complete matches around an oversized summary (split=%s)', async split => {
+    const row = (id, subject) => [id.repeat(40), id.repeat(7), '', subject, 'tester', '', '', ''].join('\x1f') + '\0message\0'
+    const match = row('a', 'fix one')
     const oversized = 'x'.repeat(1024 * 1024 + 1) + '\0fix\0'
+    const later = row('b', 'fix two')
+    const stop = vi.fn()
     const commands = {
       run: async ({ filterStdout }) => {
-        const chunks = split ? [match, oversized] : [match + oversized]
-        return { ok: true, stdout: [...chunks, match].map(filterStdout).join('') }
+        const chunks = split ? [match, oversized.slice(0, -5), oversized.slice(-5)] : [match + oversized]
+        return { ok: true, stdout: [...chunks, later].map(chunk => filterStdout(chunk, stop)).join('') }
       },
     }
     const repo = new RepositoryService(commands, () => 'D:/repo')
     expect(await repo.queryHistory({ keyword: 'fix' })).toMatchObject({
-      ok: true, truncated: true, commits: [{ subject: 'fix one' }],
+      ok: true, truncated: true, commits: [{ subject: 'fix one' }, { subject: 'fix two' }],
     })
+    expect(stop).not.toHaveBeenCalled()
   })
 })
 

@@ -28,6 +28,36 @@ function serviceWith(spawnImpl, options = {}) {
   return new GitCommandService({ spawnImpl, existsSync: () => true, ...options })
 }
 
+describe('GitCommandService bounded history', () => {
+  it.each([
+    ['background', ['log'], null, 'SIGTERM', true, true],
+    ['background', ['--literal-pathspecs', 'log'], null, 'SIGTERM', true, true],
+    ['background', ['log'], 128, null, true, false],
+    ['background', ['log'], null, 'SIGTERM', false, false],
+    ['background', ['log'], null, 'SIGKILL', true, false],
+    ['background', ['log'], 0, null, true, false],
+    ['user', ['log'], 0, null, true, false],
+    ['background', ['add'], 0, null, true, false],
+  ])('audits a requested stop for %s %j, exit %s, signal %s, delivered %s', async (source, argv, code, signal, delivered, expected) => {
+    const child = fakeChild({ close: false })
+    child.kill = vi.fn(() => delivered)
+    const service = serviceWith(() => child)
+    const pending = service.run({
+      source, cwd: 'D:/repo', argv, intent: 'Query commit history',
+      filterStdout: (chunk, stop) => { stop(); return chunk },
+    })
+    child.stdout.emit('data', Buffer.from('complete\n'))
+    expect(child.kill).toHaveBeenCalledTimes(source === 'background' && argv.includes('log') ? 1 : 0)
+    expect(service.history()).toHaveLength(0)
+    child.emit('close', code, signal)
+    const record = await pending
+    expect(record.stdout).toBe('complete\n')
+    expect(Boolean(record.stoppedAtLimit)).toBe(expected)
+    expect(record.exitCode).toBe(code ?? -1)
+    expect(record.ok).toBe(code === 0)
+  })
+})
+
 describe('GitCommandService', () => {
   it('records argv, output, result, source and safe spawn options', async () => {
     let received

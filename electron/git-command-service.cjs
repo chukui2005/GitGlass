@@ -383,15 +383,16 @@ class GitCommandService {
         outputBytes += accepted.length
         if (buffer.length > remaining) record.outputTruncated = true
       }
-      // A bounded, metadata-only background read may finish its search before
-      // Git has generated every patch. Still wait for close and audit the real
-      // exit code. Other filters retain their normal output and timeout rules.
+      // A background log filter can finish before Git produces the rest of
+      // history. Keep the actual exit status even for a requested stop.
+      const filteredLog = filterStdout && (argv[0] === 'log' || (argv[0] === '--literal-pathspecs' && argv[1] === 'log'))
       let stopped = false
+      let signaled = false
       const stopReading = () => {
-        if (stopped || settled || source !== 'background' || retainOutput !== false) return
+        if (stopped || settled || source !== 'background' || (retainOutput !== false && !filteredLog)) return
         stopped = true
         record.outputTruncated = true
-        try { child.kill('SIGTERM') } catch { /* Still bounded by the normal timeout. */ }
+        try { signaled = child.kill('SIGTERM') === true } catch { /* Still bounded by the normal timeout. */ }
       }
       child.stdout?.on('data', (data) => {
         if (settled || stopped) return
@@ -406,7 +407,13 @@ class GitCommandService {
       })
       child.stderr?.on('data', (data) => collect('stderr', data))
       child.on('error', (error) => settle(-1, error.message))
-      child.on('close', (code) => settle(code ?? -1))
+      child.on('close', (code, signal) => {
+        // A request can race a real exit. Never mask Git errors or timeouts.
+        if (!settled && signaled && !timedOut && code === null && signal === 'SIGTERM') {
+          Object.assign(record, { stoppedAtLimit: true })
+        }
+        settle(code ?? -1)
+      })
       // Patch text is data, never argv: Git reads it from stdin, so it cannot be
       // mistaken for a command line and never reaches the ledger. A broken pipe
       // means Git already exited (a rejected patch, for example); its exit code
