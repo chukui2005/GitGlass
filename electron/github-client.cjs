@@ -50,7 +50,7 @@ class GitHubClient {
     this.token = ''
   }
 
-  async call(path, method = 'GET', data = undefined) {
+  async call(path, method = 'GET', data = undefined, onSend = null) {
     check(!this.abort.signal.aborted, 'session')
     check(Date.now() >= this.waitUntil, 'limit')
     const timer = AbortSignal.timeout(15_000)
@@ -62,9 +62,10 @@ class GitHubClient {
     }
     const endpoint = path === '/user' ? path : '/repos/' + this.slug + path
     try {
+      const body = data ? JSON.stringify(data) : undefined
+      onSend?.()
       const response = await this.request('https://api.github.com' + endpoint, {
-        method, headers, signal, redirect: 'error', credentials: 'omit',
-        body: data ? JSON.stringify(data) : undefined,
+        method, headers, signal, redirect: 'error', credentials: 'omit', body,
       })
       const { status } = response
       if (!response.ok) {

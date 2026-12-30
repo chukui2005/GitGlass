@@ -37,7 +37,7 @@ async function prepareAction(session, input, local, localTip) {
     case 'create': return createPlan(client, input, local, localTip)
     case 'merge': {
       check(summary.mergeMethods.includes(input.method), 'blocked')
-      const { pr, ready } = await pullDetail(client, input.id)
+      const { pr, ready } = await pullDetail(client, input.id, { forMerge: true })
       check(ready, 'blocked')
       return {
         kind: 'merge', id: pr.number, title: pr.title, sha: pr.sha, branch: pr.head,
@@ -56,19 +56,20 @@ async function prepareAction(session, input, local, localTip) {
   }
 }
 
-async function executeAction(client, plan) {
+async function executeAction(client, plan, onSend) {
+  const write = (path, method, data = undefined) => client.call(path, method, data, onSend)
   if (plan.kind === 'create') {
     const { title, body, branch, base, draft } = plan
-    const response = await client.call('/pulls', 'POST', { title, body, head: branch, base, draft })
+    const response = await write('/pulls', 'POST', { title, body, head: branch, base, draft })
     return { view: 'pull', id: id(response?.number, 'uncertain') }
   }
   if (plan.kind === 'merge') {
-    const result = await client.call('/pulls/' + id(plan.id) + '/merge', 'PUT', { sha: plan.sha, merge_method: plan.method })
+    const result = await write('/pulls/' + id(plan.id) + '/merge', 'PUT', { sha: plan.sha, merge_method: plan.method })
     check(result.merged === true, 'blocked')
     return { view: 'pull', id: plan.id }
   }
   check(plan.kind === 'rerun')
-  await client.call('/actions/runs/' + id(plan.id) + '/rerun-failed-jobs', 'POST')
+  await write('/actions/runs/' + id(plan.id) + '/rerun-failed-jobs', 'POST')
   return { view: 'run', id: plan.id }
 }
 

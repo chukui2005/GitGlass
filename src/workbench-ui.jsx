@@ -687,9 +687,12 @@ export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }
   // 原始诊断仍使用 displayCommand/command/stderr 原样显示。
   const note = record.displayNote ? t(record.displayNote) : "";
   const local = localFileWrite(record);
-  const command = record.rejected ? t("本地校验拒绝，未执行 Git 命令")
-    : note || record.displayCommand || record.command || t("等待执行结果");
-  const commandLabel = record.rejected ? "本地校验" : local ? "本地文件操作" : note ? "索引事务说明" : "实际执行命令";
+  const github = record.provider === "github";
+  const hasCommand = !local && !github && !record.rejected;
+  const command = note || (record.rejected ? t("本地校验拒绝，未执行 Git 命令")
+    : record.displayCommand || record.command || t("等待执行结果"));
+  const commandLabel = record.rejected ? "本地校验" : github ? "GitHub 请求"
+    : local ? "本地文件操作" : note ? "索引事务说明" : "实际执行命令";
   const guide = expanded ? recoveryGuide(record, recovery) : null;
   const failure = record.ok === false;
   const warning = !failure && Boolean(record.stderr);
@@ -769,7 +772,7 @@ export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }
             {/* 按块操作的 argv 里没有文件名：目标文件与块范围随记录单独下发，只在这里展示。 */}
             {record.target && (
               <div>
-                <dt>{t(recoveryCommand(record) ? "目标提交" : "目标文件")}</dt>
+                <dt>{t(github ? "GitHub 目标" : recoveryCommand(record) ? "目标提交" : "目标文件")}</dt>
                 <dd>
                   <code>{record.target}</code>
                 </dd>
@@ -804,7 +807,7 @@ export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }
           <div className="command-copy">
             <span>{t(commandLabel)}</span>
             <code>{command}</code>
-            {!local && !record.rejected && <button type="button" onClick={() => copy("command")} aria-label={note ? t("复制事务说明") : t("复制完整命令")}>
+            {hasCommand && <button type="button" onClick={() => copy("command")} aria-label={note ? t("复制事务说明") : t("复制完整命令")}>
               <Copy size={13} />
               {copyStatus === "command" ? t("已复制") : t("复制")}
             </button>}
@@ -842,7 +845,7 @@ export const LedgerEntry = memo(function LedgerEntry({ record, recovery = null }
                 {record.exitCode ?? "—"}
               </b>
             </div>
-            {!local && !record.rejected && <div className="tech-row">
+            {hasCommand && <div className="tech-row">
               <span>{t("原始输出")}</span>
               <code>
                 {record.outputRetained === false ? t("为保护文件内容，仅保留命令和结果状态。")

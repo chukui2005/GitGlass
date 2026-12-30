@@ -14,7 +14,7 @@ describe('GitHub connection boundary', () => {
 
   it('never enables merging when a successful first run is only part of the checks', async () => {
     const request = vi.fn().mockResolvedValueOnce(Response.json({
-      number: 3, state: 'open', mergeable: true, mergeable_state: 'clean', head: { ref: 'topic', sha },
+      number: 3, state: 'open', mergeable: true, mergeable_state: 'clean', head: { ref: 'topic', sha, repo: { full_name: 'test/repo' } },
       base: { ref: 'main', sha, repo: { full_name: 'test/repo' } },
     })).mockResolvedValueOnce(Response.json({ workflow_runs: [run], total_count: 2 }))
     const client = new GitHubClient('test/repo', '', request)

@@ -58,9 +58,9 @@ function failedJob(job) {
   return { id: id(job.id), name: text(job.name), steps: steps.slice(0, 20).map(step => text(step.name)) }
 }
 
-async function runDetail(client, number, summary = false) {
-  const run = workflow(await client.call('/actions/runs/' + id(number)))
-  check(run.id === number, 'stale')
+async function runDetail(client, runId, summary = false) {
+  const run = workflow(await client.call('/actions/runs/' + id(runId)))
+  check(run.id === runId, 'stale')
   if (summary || run.conclusion !== 'failure') return { run }
   const path = '/actions/runs/' + run.id + '/attempts/' + run.attempt + '/jobs?per_page=100'
   const response = await optionalActions(client.call(path))
@@ -71,17 +71,21 @@ async function runDetail(client, number, summary = false) {
   return { run, jobs: failed.map(failedJob), more: jobs.length < total_count }
 }
 
-async function pullDetail(client, number) {
+async function pullDetail(client, number, { forMerge = false } = {}) {
   const raw = await client.call('/pulls/' + id(number))
   const pr = pull(raw)
-  check(pr.number === number && raw.base?.repo?.full_name?.toLowerCase() === client.slug.toLowerCase(), 'stale')
+  const matchesRepo = ref => ref?.repo?.full_name?.toLowerCase() === client.slug.toLowerCase()
+  check(pr.number === number && matchesRepo(raw.base), 'stale')
   const state = raw.merged ? 'merged' : pr.state !== 'open' ? 'closed' : pr.draft ? 'draft'
     : raw.mergeable === false ? 'dirty' : raw.mergeable !== true ? 'unknown' : text(raw.mergeable_state) || 'unknown'
-  const details = { ...pr, state, baseSha: sha(raw.base?.sha), files: raw.changed_files, commits: raw.commits }
+  const sameRepository = matchesRepo(raw.head)
+  const mergeable = sameRepository && state === 'clean'
+  if (forMerge) check(mergeable, 'blocked')
+  const details = { ...pr, state, sameRepository, baseSha: sha(raw.base?.sha), files: raw.changed_files, commits: raw.commits }
   const checks = await optionalActions(runs(client, pr.sha))
   const green = checks && !checks.more && checks.rows.every(run =>
     run.state === 'completed' && ['success', 'neutral', 'skipped'].includes(run.conclusion))
-  return { pr: details, checks, ready: state === 'clean' && Boolean(green) }
+  return { pr: details, checks, ready: mergeable && Boolean(green) }
 }
 
 async function readView(client, input, branch) {

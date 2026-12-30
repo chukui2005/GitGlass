@@ -84,12 +84,20 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
   const body = useRef(null);
   const latest = useRef({ sequence: 0 });
 
-  const perform = useCallback(async (kind, request, apply) => {
+  const perform = useCallback(async (kind, request, apply, owner) => {
     const ticket = ++latest.current.sequence;
     setProblem("");
     setBusy(kind);
     const result = await request().catch(() => ({ ok: false, reason: kind === "write" ? "uncertain" : "network" }));
-    if (ticket !== latest.current.sequence) return;
+    const stale = ticket !== latest.current.sequence;
+    if (result.reason === "limit" && owner) {
+      // A foreground read can finish after the dialog closes. Stop only its own watch.
+      onWatch(current => {
+        if (current?.session !== owner || current.finished) return current;
+        return stale ? { ...current, finished: true, reason: "limit" } : null;
+      });
+    }
+    if (stale) return;
     setBusy("");
     if (result.ok) apply(result);
     else {
@@ -105,7 +113,7 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
   const load = useCallback((target, current) => {
     setRoute(target);
     setData(null);
-    perform("read", () => api.readGitHub(current.id, target), setData);
+    perform("read", () => api.readGitHub(current.id, target), setData, current.id);
   }, [api, perform]);
 
   const identify = useCallback(() => {
@@ -168,7 +176,7 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
     setNotice("");
     perform("plan", () => api.prepareGitHub(session.id, input), result => {
       setPlan(result.plan);
-    });
+    }, session.id);
   }
   function cancel() {
     if (plan) api.cancelGitHub(plan.operationId).catch(() => {});
@@ -180,7 +188,7 @@ export default function GitHubDialog({ api, onClose, watch, onWatch, initialRun 
       setNotice(results[plan.kind]);
       setCompose(null);
       load(result.target, session);
-    });
+    }, session.id);
   }
   const browsing = session && !plan && !compose;
   const detail = route.view === "run" || route.view === "pull";
