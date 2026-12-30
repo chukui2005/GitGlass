@@ -8,6 +8,8 @@
 | --- | --- |
 | 安装或升级 GitGlass | [下载安装](../README.zh-CN.md#下载与安装) · [安装版和便携版的更新差异](updates.md) |
 | 切换多个仓库或重启后继续工作 | [仓库标签](design.md#在仓库之间切换) · [本地会话恢复](design.md#重启后继续工作) · [更新后恢复](updates.md#restoring-a-workspace-after-an-update) |
+| 预估合并冲突或检查依赖 | [合并预测、大文件和子模块](design.md#检查仓库) · [诊断规范](../openspec/specs/repository-diagnostics/spec.md) |
+| 找到引入回归的提交 | [二分排查](design.md#排查回归) · [隔离工作树保护](../openspec/specs/isolated-bisection/spec.md) |
 | 保留当前改动并在另一条分支工作 | [创建和打开工作树](design.md#并行处理同一仓库的两个任务) · [锁定和移除](design.md#锁定和移除工作树) |
 | 审阅 AI 或其他工具运行期间的修改 | [记录检查点和分组提交](design.md#审阅一次任务的改动) · [任务检查点规范](../openspec/specs/task-checkpoints/spec.md) |
 | 只提交文件中的一处修改 | [第一次提交](design.md#第一次提交) · [部分暂存的边界](../openspec/specs/staging/spec.md) |
@@ -30,6 +32,8 @@
 | [GitHub 协作](../openspec/specs/github-collaboration/spec.md) | [会话与请求](architecture.md#github-collaboration) | [github-service](../electron/github-service.cjs) | [审查与工作流](../tests/integration/github-collaboration.integration.test.cjs) |
 | [打开与克隆](../openspec/specs/repository-access/spec.md) | [打开与克隆](architecture.md#opening-and-refreshing-repositories) | [repository-opener](../electron/repository-opener.cjs) · [repository-cloner](../electron/repository-cloner.cjs) | [本地打开](../tests/integration/recent-repositories.integration.test.cjs) · [克隆](../tests/integration/clone-repository.integration.test.cjs) |
 | [仓库标签与会话](../openspec/specs/workspace-sessions/spec.md) | [启动与会话](architecture.md#startup-and-workspace-state) | [repository-context](../electron/repository-context.cjs) · [workspace-session](../electron/workspace-session.cjs) | [仓库隔离](../tests/integration/repository-context.integration.test.cjs) · [窗口重启](../tests/ui/workspace-main.test.cjs) |
+| [仓库诊断](../openspec/specs/repository-diagnostics/spec.md) | [只读范围](architecture.md#repository-diagnostics) | [合并预测](../electron/merge-prediction.cjs) · [本地文件](../electron/repository-assets.cjs) | [集成测试](../tests/integration/diagnostics.integration.test.cjs) |
+| [二分排查](../openspec/specs/isolated-bisection/spec.md) | [候选与隔离](architecture.md#isolated-bisection) | [二分服务](../electron/isolated-bisection.cjs) | [集成测试](../tests/integration/bisection.integration.test.cjs) |
 | [并行工作树](../openspec/specs/linked-worktrees/spec.md) | [清单与操作](architecture.md#linked-worktrees) | [worktree-service](../electron/worktree-service.cjs) · [worktree-removal](../electron/worktree-removal.cjs) | [创建](../tests/integration/worktree-create.integration.test.cjs) · [移除](../tests/integration/worktree-manage.integration.test.cjs) · [窗口联调](../tests/ui/worktree-window.test.cjs) |
 | [命令账本](../openspec/specs/command-ledger/spec.md) | [命令记录](architecture.md#commandrecord-is-the-audit-boundary) | [git-command-service](../electron/git-command-service.cjs) | [输出和超时](../tests/unit/git-command-service.test.cjs) · [操作指引](../tests/ui/recovery-ledger.test.mjs) |
 | [任务检查点](../openspec/specs/task-checkpoints/spec.md) | [区间差异与提交接续](architecture.md#task-checkpoints) | [checkpoint-service](../electron/checkpoint-service.cjs) | [真实 Git 回归](../tests/integration/checkpoints.integration.test.cjs) |
