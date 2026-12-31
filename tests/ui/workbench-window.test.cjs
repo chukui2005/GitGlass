@@ -48,6 +48,7 @@ describe('工作台验收（真实窗口 + 真实临时仓库）', () => {
       expect(entry.currentFile.preview, label).toContain('git add -- src/settings/configuration.ts')
       expect(entry.currentFile.discardVisible, label).toBe(true)
       // 左栏：主标签是 basename、状态符号在行尾、行高 28px。
+      expect(entry.sidebar.conflictPanel, label).toBe(false)
       expect(entry.sidebar.rowHeight, label).toBe(28)
       expect(entry.sidebar.overflowX, label).toBeLessThanOrEqual(0)
       expect(entry.sidebar.rows.map((row) => row.name)).toEqual([

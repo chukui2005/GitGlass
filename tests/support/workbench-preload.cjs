@@ -156,7 +156,10 @@ function fixtureRepository() {
   if (!lineStagingRepository) {
     const { GitCommandService } = require('../../electron/git-command-service.cjs')
     const { RepositoryService } = require('../../electron/repository-service.cjs')
-    lineStagingRepository = new RepositoryService(new GitCommandService(), () => repository)
+    // 预加载脚本中的全局计时器绑定到窗口，不能作为命令服务的方法调用。
+    const { setTimeout: setTimer, clearTimeout: clearTimer } = require('node:timers')
+    const commands = new GitCommandService({ setTimer, clearTimer })
+    lineStagingRepository = new RepositoryService(commands, () => repository)
   }
   return lineStagingRepository
 }
