@@ -1,4 +1,4 @@
-// 0.7 工作台改版验收探针：真实 Electron 窗口 + 真实临时 Git 仓库 + 真实 dist/ 构建。
+// 工作台验收探针使用真实 Electron 窗口、临时 Git 仓库和本轮 dist/ 构建。
 //
 // 它在三个目标尺寸（1440×900 / 1366×768 / 1024×680）下逐项检查交接稿的 P0 通过条件：
 // 顶栏不与原生窗口控件重叠、首屏可见 Diff 与提交区、全局无横向滚动、键盘能到达提交与计划按钮；
@@ -264,15 +264,14 @@ app.whenReady().then(async () => {
     await window.loadFile(path.join(root, 'dist', 'index.html'))
     await waitUntil(() => js(`Boolean(document.querySelector('.status-panel .file-row'))`), '工作区文件列表渲染')
 
-    // —— 轮询式等待器 ——
+    // 只等窗口完成调整。标题栏的约定高度由测试断言，布局回归时直接报告实测值。
     const waitForLayout = (size) => waitUntil(() => js(`(() => {
       const title = document.querySelector('.diff-title')
       const workspace = document.querySelector('#workspace-main')
       if (!title || !workspace) return false
-      const box = title.getBoundingClientRect()
       return window.innerWidth === ${size.width}
         && window.innerHeight === ${size.height}
-        && Math.round(box.height) === 56
+        && title.getBoundingClientRect().height > 0
         && Math.round(workspace.clientWidth) === Math.round(window.innerWidth)
     })()`), `布局稳定在 ${size.width}×${size.height}`)
 

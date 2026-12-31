@@ -10,6 +10,18 @@ const styles = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'styles.c
 const { declarations } = require(path.join(__dirname, '..', 'support', 'css-inspect.cjs'))
 
 describe('workbench style contracts', () => {
+  it('marks the selected view with bold text, a stronger border and a blue icon', () => {
+    expect(declarations(styles, '.view-tab[aria-pressed="true"]')).toMatchObject({
+      background: 'var(--surface)',
+      color: 'var(--text)',
+      'font-weight': '600',
+      'box-shadow': 'inset 0 0 0 1px var(--line-strong)',
+    })
+    expect(declarations(styles, '.view-tab[aria-pressed="true"] svg')).toMatchObject({
+      color: 'var(--blue)',
+    })
+  })
+
   it('keeps the diff body as the only scrolling cell and the ledger body the only scrolling list', () => {
     // 中央只剩一条与两侧对齐的标题 + 一个滚动单元格（原先还有第二行 diff-meta）。
     expect(declarations(styles, '.diff-view')).toMatchObject({

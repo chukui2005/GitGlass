@@ -7,6 +7,8 @@ import { configDefaults } from 'vitest/config'
 
 const isTest = createFilter(configDefaults.include.map(glob => 'tests/' + glob), configDefaults.exclude, { resolve: false })
 const readSource = file => readFileSync(file, 'utf8')
+// The Electron probe loads dist/index.html without importing the renderer.
+const workbenchInputs = new Set(['src/main.jsx', 'src/workbench-ui.jsx', 'src/styles.css', 'src/workspace.css', 'src/file-paging.css'])
 
 // Vitest's import graph misses require() calls in the main process. Parse
 // literal paths without loading the app, test fixtures or repository code.
@@ -31,8 +33,8 @@ function dependencies(file, source) {
       if (['runProbe', 'runElectronProbe'].includes(node.callee.name) && typeof first?.value === 'string') {
         paths.add(posix.join('tests/support', first.value))
       }
-      // Probe imports and resource reads often use path.join(__dirname, ...).
-      if (node.callee.object?.name !== 'path' || node.callee.property?.name !== 'join') return
+      // Probes and CLI fixtures locate files relative to a known directory.
+      if (node.callee.object?.name !== 'path' || !['join', 'resolve'].includes(node.callee.property?.name)) return
       const base = first?.name === '__dirname' ? directory : ['root', 'rootDirectory'].includes(first?.name) ? '.' : null
       if (base && rest.every(part => typeof part.value === 'string')) {
         paths.add(posix.join(base, ...rest.map(part => part.value)))
@@ -65,6 +67,7 @@ export function selectTests(changed, files, read = readSource) {
   const docs = changed.some(path => /^(docs\/|openspec\/|README|CONTRIBUTING)/.test(path))
   const release = changed.some(path => /^(\.github\/|scripts\/|build\/|\.node-version|package(?:-lock)?\.json$|vite\.config\.)/.test(path))
   if (changed.some(path => path.endsWith('.css'))) affected.add('tests/ui/style-contracts.test.cjs')
+  if (changed.some(path => workbenchInputs.has(path))) affected.add('tests/ui/workbench-window.test.cjs')
   if (changed.includes('docs/size-and-performance.md')) affected.add('tests/release/size-performance-report.test.mjs')
   if (changed.some(path => ['docs/ci-cd.md', 'docs/releasing.md', 'CONTRIBUTING.md'].includes(path))) {
     affected.add('tests/release/ci-cd-workflows.test.cjs')

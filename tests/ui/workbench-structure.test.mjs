@@ -372,10 +372,6 @@ describe('workbench structure (rendered)', () => {
 
     for (const name of [
       '检查更新',
-      '命令面板',
-      '工作区',
-      '历史审查',
-      '恢复',
       '打开仓库',
       '拉取',
       '推送',
@@ -383,6 +379,9 @@ describe('workbench structure (rendered)', () => {
     ]) {
       expect(topbar.getByRole('button', { name }), name).toBeInTheDocument()
     }
+
+    expect(topbar.getByRole('button', { name: '命令面板' })).toHaveClass('toolbar-button', 'command-trigger')
+    expect(topbar.getByRole('button', { name: '恢复' })).toHaveClass('toolbar-button')
 
     // 当前模式用 aria-pressed 表达，而不是靠颜色。
     expect(topbar.getByRole('button', { name: '工作区' })).toHaveAttribute('aria-pressed', 'true')
