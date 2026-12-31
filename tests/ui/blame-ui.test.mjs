@@ -5,6 +5,7 @@
 // 读取由 tests/integration/blame.integration.test.cjs 覆盖。
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { englishPreferences } from '../support/language-fixture.mjs'
 import { renderApp } from '../support/render-app.mjs'
 import {
   commitDetailFixture,
@@ -261,15 +262,8 @@ describe('blame UI (rendered)', () => {
   })
 
   it('loads an out-of-page blamed commit by full ID and uses blame wording in English', async () => {
-    // Keep the cold catalog import outside the first DOM query's timeout.
-    await import('../support/english-catalog.mjs')
     const stub = historyStub({
-      getLanguage: async () => ({
-        ok: true,
-        language: { locale: 'en-US' },
-        effectiveLanguage: 'en-US',
-        systemLanguage: 'en-US',
-      }),
+      ...await englishPreferences(),
       getCommits: vi.fn(async () => ({ commits: [HEAD_COMMIT] })),
       getCommit: vi.fn(async () => ({ ok: true, commit: OUTSIDE_COMMIT })),
       getCommitDetail: vi.fn(async (hash) =>

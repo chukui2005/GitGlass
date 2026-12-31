@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { englishPreferences } from '../support/language-fixture.mjs'
 import { renderApp } from '../support/render-app.mjs'
 import { repositoryState } from '../support/gitglass-fixtures.mjs'
 
@@ -31,9 +32,7 @@ async function mount(overrides = {}, english = false) {
     writeConflict: vi.fn(async () => ({ ok: true, path, record: { operationId: 'plan', ok: true } })),
     cancelConflict: vi.fn(async () => true),
     operate: vi.fn(async () => ({ execution: { ok: true, operationId: 'stage' } })),
-    ...(english ? { getLanguage: async () => ({
-      ok: true, language: { locale: 'en-US' }, effectiveLanguage: 'en-US', systemLanguage: 'en-US',
-    }) } : {}),
+    ...(english && await englishPreferences()),
     ...overrides,
   })
   const trigger = await screen.findByRole('button', { name: english ? /Resolve .*three-pane editor/ : /在三栏编辑器中解决/ })

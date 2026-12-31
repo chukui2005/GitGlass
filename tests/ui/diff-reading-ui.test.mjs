@@ -7,6 +7,7 @@
 // tests/ui/diff-reading-window.test.cjs 里由真窗口探针覆盖。
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { englishPreferences, selectEnglish } from '../support/language-fixture.mjs'
 import { renderApp } from '../support/render-app.mjs'
 import { fileFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
 import { setActiveLanguage } from '../../src/i18n.js'
@@ -183,7 +184,7 @@ describe('diff reading preferences (rendered)', () => {
     await waitFor(() => expect(rootFontSize()).toBe('13px'))
     await view.user.click(within(dialog).getByRole('radio', { name: '深色' }))
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'))
-    await view.user.click(within(dialog).getByRole('radio', { name: 'English' }))
+    await selectEnglish(view.user, dialog)
     await waitFor(() => expect(document.documentElement.lang).toBe('en-US'))
 
     // 三组各自的写入载荷互不包含对方的字段。
@@ -310,12 +311,7 @@ describe('diff reading preferences (rendered)', () => {
   it('translates the whole group into English without losing the chosen values', async () => {
     const view = await renderWorkspace({
       getDiffReading: async () => ({ ok: true, diffReading: { fontSize: 14, wrap: true, tabSize: 2 } }),
-      getLanguage: async () => ({
-        ok: true,
-        language: { locale: 'en-US' },
-        effectiveLanguage: 'en-US',
-        systemLanguage: 'zh-CN',
-      }),
+      ...await englishPreferences('zh-CN'),
     }, 'Select file src/long.ts')
     await waitFor(() => expect(document.documentElement.lang).toBe('en-US'))
     await view.user.click(screen.getByRole('button', { name: 'Settings' }))
@@ -359,7 +355,7 @@ describe('diff reading preferences (rendered)', () => {
     // 切换语言只刷新块头文案，不能清掉高亮。
     await view.user.click(screen.getByRole('button', { name: '设置' }))
     const dialog = await screen.findByRole('dialog', { name: '设置' })
-    await view.user.click(within(dialog).getByRole('radio', { name: 'English' }))
+    await selectEnglish(view.user, dialog)
     await waitFor(() => expect(document.documentElement.lang).toBe('en-US'))
     await view.user.click(within(dialog).getByRole('button', { name: 'Close settings' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull())

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { englishPreferences } from '../support/language-fixture.mjs'
 import { renderApp } from '../support/render-app.mjs'
 import { commitDetailFixture, commitFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
 
@@ -17,9 +18,7 @@ async function open(searchHistoryCode, english = false) {
     getState: async () => repositoryState({ files: [] }),
     getCommit: vi.fn(async () => ({ ok: true, commit: commitFixture({ hash, subject, shortHash: hash.slice(0, 7) }) })),
     getCommitDetail: vi.fn(async () => commitDetailFixture({ hash, subject, message: 'A new palette' })),
-    ...(english && { getLanguage: async () => ({
-      ok: true, language: { locale: 'en-US' }, effectiveLanguage: 'en-US', systemLanguage: 'en-US',
-    }) }),
+    ...(english && await englishPreferences()),
   })
   await user.click(await screen.findByRole('button', { name: english ? 'History' : '历史审查' }))
   const title = english ? 'Search code changes' : '搜索代码变更'

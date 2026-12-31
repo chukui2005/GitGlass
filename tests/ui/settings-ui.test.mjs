@@ -5,6 +5,7 @@
 // 在 tests/unit/preferences-store.test.cjs 与 tests/unit/appearance-service.test.cjs。
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { importEnglishMessages } from '../support/language-fixture.mjs'
 import { renderApp } from '../support/render-app.mjs'
 import {
   fileFixture,
@@ -476,6 +477,7 @@ describe('appearance after a temporarily unreadable preferences file', () => {
     // 解锁后在同一个进程里重读：拿回真实语言（en-US），再切回简体中文。
     bridge.state.readable = true
     await view.user.click(within(languageFieldset).getByRole('button', { name: '重新读取语言设置' }))
+    await importEnglishMessages()
     await waitFor(() => {
       expect(document.documentElement.lang).toBe('en-US')
       expect(within(languageFieldset).getByRole('radio', { name: 'English' })).toBeChecked()

@@ -4,8 +4,9 @@
 // aria-pressed、只回传「文件 + 快照 + 块 + 行号」的载荷、取消/刷新/切换文件后
 // 旧选择失效、中英文文案与键盘操作。真实 Git 语义由
 // tests/integration/line-stage.integration.test.cjs 覆盖。
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { englishPreferences, selectEnglish } from '../support/language-fixture.mjs'
 import { renderApp } from '../support/render-app.mjs'
 import { fileFixture, ledgerRecordFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
 import { setActiveLanguage } from '../../src/i18n.js'
@@ -316,12 +317,7 @@ describe('line staging in the workbench (rendered)', () => {
       getRecentRepositories: async () => [],
       getDiff: async () => diffResult(),
       applyDiffHunkLines,
-      getLanguage: async () => ({
-        ok: true,
-        language: { locale: 'en-US' },
-        effectiveLanguage: 'en-US',
-        systemLanguage: 'en-US',
-      }),
+      ...await englishPreferences(),
     })
     const user = userEvent.setup()
     await waitFor(() => {
@@ -347,12 +343,7 @@ describe('line staging in the workbench (rendered)', () => {
       getRecentRepositories: async () => [],
       getDiff: async () => diffResult(),
       applyDiffHunkLines,
-      getLanguage: async () => ({
-        ok: true,
-        language: { locale: 'en-US' },
-        effectiveLanguage: 'en-US',
-        systemLanguage: 'en-US',
-      }),
+      ...await englishPreferences(),
     })
     const user = userEvent.setup()
     await waitFor(() => {
@@ -384,7 +375,7 @@ describe('line staging in the workbench (rendered)', () => {
 
     await user.click(screen.getByRole('button', { name: '设置' }))
     const dialog = await screen.findByRole('dialog', { name: '设置' })
-    await user.click(within(dialog).getByRole('radio', { name: 'English' }))
+    await selectEnglish(user, dialog)
     await waitFor(() => expect(screen.getByText('Staged the 2 selected lines.')).toBeInTheDocument())
     expect(screen.queryByText('已暂存所选 2 行。')).toBeNull()
   })
@@ -395,12 +386,7 @@ describe('line staging in the workbench (rendered)', () => {
       getLedger: async () => [],
       getRecentRepositories: async () => [],
       getDiff: async () => diffResult(),
-      getLanguage: async () => ({
-        ok: true,
-        language: { locale: 'en-US' },
-        effectiveLanguage: 'en-US',
-        systemLanguage: 'en-US',
-      }),
+      ...await englishPreferences(),
     })
     const user = userEvent.setup()
     await waitFor(() => {
@@ -513,7 +499,7 @@ describe('line staging ledger transaction notes (rendered)', () => {
     await user.click(screen.getByRole('button', { name: /^全部/ }))
     await user.click(screen.getByRole('button', { name: '设置' }))
     const dialog = await screen.findByRole('dialog', { name: '设置' })
-    await user.click(within(dialog).getByRole('radio', { name: 'English' }))
+    await selectEnglish(user, dialog)
     await waitFor(() => expect(screen.getAllByText(SUCCESS_NOTE_EN).length).toBeGreaterThan(0))
     expect(screen.getAllByText(FAILURE_NOTE_EN).length).toBeGreaterThan(0)
     expect(screen.getByText(TEMP_COMMAND)).toBeInTheDocument()
@@ -555,16 +541,7 @@ async function renderRejectionWorkspace(language, reason) {
     getRecentRepositories: async () => [],
     getDiff: async () => diffResult(),
     applyDiffHunkLines,
-    ...(english
-      ? {
-          getLanguage: async () => ({
-            ok: true,
-            language: { locale: 'en-US' },
-            effectiveLanguage: 'en-US',
-            systemLanguage: 'en-US',
-          }),
-        }
-      : {}),
+    ...(english && await englishPreferences()),
   })
   const user = userEvent.setup()
   await waitFor(() => {
