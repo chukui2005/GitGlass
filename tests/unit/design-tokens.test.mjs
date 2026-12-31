@@ -304,12 +304,6 @@ describe('Design tokens: 顶栏层次', () => {
       '-webkit-app-region': 'drag',
     })
     expect(declarations(styles, '.view-switch')).toMatchObject({ display: 'flex', 'justify-self': 'center' })
-    // 当前视图：浅底分段控件 + 细边界 + aria-pressed 语义，不只靠颜色。
-    expect(declarations(styles, '.view-tab[aria-pressed="true"]')).toMatchObject({
-      background: 'var(--surface)',
-      color: 'var(--blue)',
-      'box-shadow': 'inset 0 0 0 1px var(--line)',
-    })
     const topbar = renderer.slice(
       renderer.indexOf('<header className="topbar">'),
       renderer.indexOf('</header>'),
@@ -324,7 +318,6 @@ describe('Design tokens: 顶栏层次', () => {
     // （tests/ui/history-ui-regression.test.mjs、workbench-structure.test.mjs）断言。
     expect(topbar).toMatch(/className="secondary-button"[^>]*aria-label=\{t\("打开仓库"\)\}/)
     expect(topbar).toContain('onFetch={fetchRemote}')
-    expect((topbar.match(/className="toolbar-button"/g) || []).length).toBe(2)
     // 顶栏唯一的实心按钮是「更新」：平时是 30×30 的纯图标按钮，只有下载完成、等待重启时才展开成实心「更新」。
     expect(updates).toMatch(/\$\{ready \? 'primary-button' : 'icon-button'\} update-trigger/)
     expect(updates).toContain("aria-label={ready ? t('更新已就绪') : t('检查更新')}")

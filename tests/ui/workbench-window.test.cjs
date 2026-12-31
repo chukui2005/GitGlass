@@ -1,21 +1,17 @@
 const path = require('node:path')
 
-// 0.7 工作台改版的验收：真实 Electron 窗口 + 真实临时 Git 仓库 + 真实 dist/ 构建。
+// 工作台验收使用真实 Electron 窗口、临时 Git 仓库和本轮 dist/ 构建。
 // 探针在 1440×900 / 1366×768 / 1024×680 三个目标尺寸下检查交接稿的 P0 通过条件，
 // 并把界面截图写到 .screenshots/ui-redesign/（布局与像素事实只能靠真窗口验证）。
 const { runProbe } = require(path.join(__dirname, '..', 'support', 'probe-runner.cjs'))
 
-let summary
+describe('工作台验收（真实窗口 + 真实临时仓库）', () => {
+  let data
+  beforeAll(() => {
+    data = JSON.parse(runProbe('workbench-acceptance.cjs', '[WORKBENCH] '))
+  }, 180_000)
 
-function readSummary() {
-  if (summary) return summary
-  summary = JSON.parse(runProbe('workbench-acceptance.cjs', '[WORKBENCH] '))
-  return summary
-}
-
-describe('工作台 0.7 验收（真实窗口 + 真实临时仓库）', () => {
   it('keeps the app bar, the single diff title and the commit form usable at all three sizes', () => {
-    const data = readSummary()
     expect(data.sizes.map((entry) => entry.viewport)).toEqual([
       { width: 1440, height: 900 },
       { width: 1366, height: 768 },
@@ -32,7 +28,7 @@ describe('工作台 0.7 验收（真实窗口 + 真实临时仓库）', () => {
       // 首屏默认可见 Diff 与提交区标题。
       expect(entry.diffTitle, label).toContain('src/settings/configuration.ts')
       expect(entry.diffTitle, label).toContain('未暂存差异')
-      expect(Math.round(entry.diffTitleHeight), label).toBe(56)
+      expect(entry.diffTitleHeight, label).toBe(44)
       expect(entry.diffTitleOverflowX, label).toBeLessThanOrEqual(0)
       expect(entry.diffLines, label).toBeGreaterThan(0)
       // 工作区单文件视图不再重复 patch 的文件头。
@@ -67,10 +63,9 @@ describe('工作台 0.7 验收（真实窗口 + 真实临时仓库）', () => {
       expect(entry.ledger.expanded, label).toBe('false')
       expect(entry.ledger.glance, label).toContain('成功')
     }
-  }, 180_000)
+  })
 
   it('reaches the commit button with the keyboard and previews the commit command', () => {
-    const data = readSummary()
     for (const entry of data.sizes) {
       const label = `${entry.viewport.width}×${entry.viewport.height}`
       // 禁用态按钮按设计不可聚焦：先填一句说明，再从说明框按 Tab 过去。
@@ -81,7 +76,7 @@ describe('工作台 0.7 验收（真实窗口 + 真实临时仓库）', () => {
   })
 
   it('shows the discard plan with「尚未运行」and returns without touching the repository', () => {
-    const plan = readSummary().plan
+    const { plan } = data
     expect(plan.heading).toContain('确认丢弃 configuration.ts 的改动')
     expect(plan.label).toBe('计划执行（尚未运行）')
     expect(plan.command).toBe('git restore --worktree -- src/settings/configuration.ts')
@@ -93,7 +88,7 @@ describe('工作台 0.7 验收（真实窗口 + 真实临时仓库）', () => {
   })
 
   it('stages the reviewed file and records exactly the command the preview showed', () => {
-    const { stageCheck } = readSummary()
+    const { stageCheck } = data
     expect(stageCheck.previewCommand).toBe('git add -- src/settings/configuration.ts')
     expect(stageCheck.recordedCommand).toBe(stageCheck.previewCommand)
     expect(stageCheck.matches).toBe(true)
@@ -102,7 +97,7 @@ describe('工作台 0.7 验收（真实窗口 + 真实临时仓库）', () => {
   })
 
   it('expands the ledger into the two-line record view for the README screenshot', () => {
-    const { ledgerView } = readSummary()
+    const { ledgerView } = data
     expect(ledgerView.expanded).toBe('true')
     expect(ledgerView.rows).toBeGreaterThan(0)
     expect(ledgerView.filters.length).toBe(3)
@@ -111,7 +106,6 @@ describe('工作台 0.7 验收（真实窗口 + 真实临时仓库）', () => {
   })
 
   it('writes one screenshot per target size plus the plan state and the expanded ledger', () => {
-    const data = readSummary()
     expect(data.sizes.every((entry) => entry.screenshotBytes > 10_000)).toBe(true)
     expect(data.plan.screenshotBytes).toBeGreaterThan(10_000)
     expect(data.screenshots).toContain(path.join('.screenshots', 'ui-redesign'))

@@ -40,12 +40,24 @@ describe('Local test selection', () => {
       ['tests/ui/probe.test.cjs', "runProbe('window.cjs', 'ok')"],
       ['tests/ui/reader.test.cjs', "fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'styles.css'))"],
       ['tests/unit/tokens.test.mjs', "fs.readFileSync(path.join(root, 'src', 'styles.css'))"],
+      ['tests/integration/cli.test.cjs', "path.resolve(__dirname, '../../scripts/test-changed.mjs')"],
       ['tests/release/size-performance-report.test.mjs', ''],
     ])
     const affected = change => selectTests([change], [...files.keys()], file => files.get(file))
     expect(affected('tests/support/window.cjs')).toEqual(['tests/ui/probe.test.cjs'])
     expect(affected('src/styles.css')).toEqual(['tests/ui/reader.test.cjs', 'tests/unit/tokens.test.mjs'])
+    expect(affected('scripts/test-changed.mjs')).toContain('tests/integration/cli.test.cjs')
     expect(affected('docs/size-and-performance.md')).toEqual(['tests/release/size-performance-report.test.mjs'])
+  })
+
+  it('includes the real window layout probe for workbench styles and entry points', () => {
+    const probe = 'tests/ui/workbench-window.test.cjs'
+    const files = [probe, 'tests/ui/other-window.test.cjs']
+    const affected = path => selectTests([path], files, () => '')
+    for (const name of ['src/styles.css', 'src/workspace.css', 'src/file-paging.css', 'src/main.jsx', 'src/workbench-ui.jsx']) {
+      expect(affected(name), name).toEqual([probe])
+    }
+    expect(affected('src/diagnostics.css')).toEqual([])
   })
 
   it('terminates on cycles and handles a deleted import target', () => {
