@@ -261,6 +261,8 @@ describe('blame UI (rendered)', () => {
   })
 
   it('loads an out-of-page blamed commit by full ID and uses blame wording in English', async () => {
+    // Keep the cold catalog import outside the first DOM query's timeout.
+    await import('../support/english-catalog.mjs')
     const stub = historyStub({
       getLanguage: async () => ({
         ok: true,
