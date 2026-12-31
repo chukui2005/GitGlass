@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { englishPreferences } from '../support/language-fixture.mjs'
 import { renderApp } from '../support/render-app.mjs'
 import { repositoryState } from '../support/gitglass-fixtures.mjs'
 
@@ -39,9 +40,7 @@ async function mount({ kind = 'cherry-pick', staged = false, english = false, un
       operation = null
       return { ok: true, execution: { ok: true, operationId: 'once' }, reason: '操作已完成，已重新核对工作区和索引。' }
     }),
-    ...(english ? { getLanguage: async () => ({
-      ok: true, language: { locale: 'en-US' }, effectiveLanguage: 'en-US', systemLanguage: 'en-US',
-    }) } : {}),
+    ...(english && await englishPreferences()),
     ...overrides,
   })
   await screen.findByRole('region', { name: english ? 'Operation recovery' : '操作恢复' })

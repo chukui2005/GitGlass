@@ -6,6 +6,7 @@
 // tests/integration/line-unstage.integration.test.cjs 覆盖。
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { englishPreferences } from '../support/language-fixture.mjs'
 import { renderApp } from '../support/render-app.mjs'
 import { fileFixture, ledgerRecordFixture, repositoryState } from '../support/gitglass-fixtures.mjs'
 import { setActiveLanguage } from '../../src/i18n.js'
@@ -284,12 +285,7 @@ describe('line unstaging in the workbench (rendered)', () => {
       getRecentRepositories: async () => [],
       getDiff,
       unstageDiffHunkLines,
-      getLanguage: async () => ({
-        ok: true,
-        language: { locale: 'en-US' },
-        effectiveLanguage: 'en-US',
-        systemLanguage: 'en-US',
-      }),
+      ...await englishPreferences(),
     })
     const user = userEvent.setup()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Select file docs/guide.md' })).toBeInTheDocument())

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { englishPreferences } from '../support/language-fixture.mjs'
 import { A, B, mountWorkspace } from '../support/workspace-fixture.mjs'
 
 const HEAD = 'a'.repeat(40)
@@ -199,7 +200,7 @@ it('lets users recover from a failed initial list and a rejected plan without lo
 it('reports a command with unknown outcome in English and offers no blind retry', async () => {
   const user = userEvent.setup()
   const { gitglass } = mount({
-    getLanguage: async () => ({ ok: true, language: { locale: 'en-US' }, effectiveLanguage: 'en-US', systemLanguage: 'en-US' }),
+    ...await englishPreferences(),
     executeWorktree: vi.fn().mockRejectedValue(new Error('lost connection')),
   })
   await user.click(await screen.findByRole('button', { name: 'Worktrees' }))

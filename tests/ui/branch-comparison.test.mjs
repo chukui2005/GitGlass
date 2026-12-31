@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { englishPreferences } from '../support/language-fixture.mjs'
 import { renderApp } from '../support/render-app.mjs'
 import { repositoryState } from '../support/gitglass-fixtures.mjs'
 
@@ -27,9 +28,7 @@ async function mount(overrides = {}, english = false) {
     getRefs: vi.fn(async () => ({ ok: true, refs })),
     compareBranches: vi.fn(async (from, to) => result(from, to)),
     getBranchDiff: vi.fn(async (_, index) => index ? { ok: true, binary: true } : patch('changed line')),
-    ...(english ? { getLanguage: async () => ({
-      ok: true, language: { locale: 'en-US' }, effectiveLanguage: 'en-US', systemLanguage: 'en-US',
-    }) } : {}),
+    ...(english && await englishPreferences()),
     ...overrides,
   })
   await user.click(await screen.findByRole('button', { name: english ? 'History' : '历史审查' }))

@@ -5,6 +5,7 @@
 // tests/unit/preferences-store.test.cjs 与 tests/unit/language-service.test.cjs。
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { englishPreferences, selectEnglish, importEnglishMessages } from '../support/language-fixture.mjs'
 import { renderApp } from '../support/render-app.mjs'
 import {
   REPOSITORY_PATH,
@@ -77,7 +78,7 @@ describe('interface language (rendered)', () => {
     const view = await renderWorkspace()
     const dialog = await openSettings(view.user)
 
-    await view.user.click(within(dialog).getByRole('radio', { name: 'English' }))
+    await selectEnglish(view.user, dialog)
 
     // The English catalog (including the review dialogs) loads before the preference is saved.
     await waitFor(() => {
@@ -107,7 +108,7 @@ describe('interface language (rendered)', () => {
     await view.user.type(screen.getByLabelText('提交说明'), '切换语言也要保留的草稿')
     const dialog = await openSettings(view.user)
 
-    await view.user.click(within(dialog).getByRole('radio', { name: 'English' }))
+    await selectEnglish(view.user, dialog)
 
     await waitFor(() => {
       expect(screen.getByLabelText('Commit message')).toHaveValue('切换语言也要保留的草稿')
@@ -127,7 +128,7 @@ describe('interface language (rendered)', () => {
     const view = await renderWorkspace({ setLanguage })
     const dialog = await openSettings(view.user)
 
-    await view.user.click(within(dialog).getByRole('radio', { name: 'English' }))
+    await selectEnglish(view.user, dialog)
 
     const alert = await within(dialog).findByRole('alert')
     expect(alert).toHaveTextContent('无法保存语言设置，请检查用户数据目录的写入权限后重试。')
@@ -145,6 +146,7 @@ describe('interface language (rendered)', () => {
         systemLanguage: 'en-US',
       }),
     })
+    await importEnglishMessages()
     await waitFor(() => {
       expect(document.documentElement.lang).toBe('en-US')
       expect(screen.getByRole('button', { name: 'Workspace' })).toBeInTheDocument()
@@ -179,12 +181,7 @@ describe('interface language (rendered)', () => {
       authoredAt: minutesAgo(5),
     })
     const view = await renderWorkspace({
-      getLanguage: async () => ({
-        ok: true,
-        language: { locale: 'en-US' },
-        effectiveLanguage: 'en-US',
-        systemLanguage: 'en-US',
-      }),
+      ...await englishPreferences(),
       getCommits: async () => ({ commits: [collidingCommit] }),
       queryHistory: async () => ({ commits: [collidingCommit] }),
       getCommitDetail: async (hash) => commitDetailFixture({
@@ -232,12 +229,7 @@ describe('interface language (rendered)', () => {
       authoredAt: minutesAgo(3),
     })
     const view = await renderWorkspace({
-      getLanguage: async () => ({
-        ok: true,
-        language: { locale: 'en-US' },
-        effectiveLanguage: 'en-US',
-        systemLanguage: 'en-US',
-      }),
+      ...await englishPreferences(),
       getCommits: async () => ({ commits: [newer, older] }),
       queryHistory: async () => ({ commits: [newer, older] }),
       compareCommits: async () => ({ ok: true, diff: '' }),
