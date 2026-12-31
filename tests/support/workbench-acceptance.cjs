@@ -198,6 +198,7 @@ const measureScript = `(() => {
       textareaVisible: visible('#commit-message'),
     },
     sidebar: {
+      conflictPanel: Boolean(sidebar.querySelector('.conflict-panel')),
       rows: [...document.querySelectorAll('.status-panel .file-row')].map((row) => ({
         path: row.querySelector('.file-select').getAttribute('title'),
         name: row.querySelector('.file-name') ? row.querySelector('.file-name').textContent : '',
