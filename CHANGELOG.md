@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.11.0](https://github.com/chukui2005/GitGlass/compare/v0.7.3-beta.1...v0.11.0) (2026-12-31)
+
+### Features
+
+* find changed files and preview untracked text ([482f3dd](https://github.com/chukui2005/GitGlass/commit/482f3ddd2508e1d282b17b3b238661fc5c3b05e9))
+* preview merges and bisect regressions in an isolated worktree ([6d43426](https://github.com/chukui2005/GitGlass/commit/6d4342638cbd9f5d885fd05728af47babbe1f3a3))
+* review and stage task changes in groups ([d813135](https://github.com/chukui2005/GitGlass/commit/d8131352896d8cb5ab200d7ea1da4a2fd8810998))
+* review pull requests and track actions in the workbench ([567a154](https://github.com/chukui2005/GitGlass/commit/567a15465d67cc20dee405d60ea28c0015b1e5c8))
+
+### Bug Fixes
+
+* pin checks and distinguish uncertain write outcomes ([13954db](https://github.com/chukui2005/GitGlass/commit/13954db1449eaa4b3fad2da4d8a38805590afed2))
+* recheck write targets and report remote outcomes ([1f7d646](https://github.com/chukui2005/GitGlass/commit/1f7d64647742643979994ea7fcf389ff91bc8d8f))
+* reject unreadable worktree state before creating a commit ([fe4a081](https://github.com/chukui2005/GitGlass/commit/fe4a081330028934f058fe8e7f3601d825f98616))
+* keep only complete branch and commit rows after truncation ([5cf86af](https://github.com/chukui2005/GitGlass/commit/5cf86affab51ba37ba99dbe2469b61ba710d27f0))
+* retain queued reads across incomplete repository snapshots ([a9245cd](https://github.com/chukui2005/GitGlass/commit/a9245cd472545cdee7e9db64915ebaae7ccbe157))
+* distinguish incomplete branch and history reads ([a2de7de](https://github.com/chukui2005/GitGlass/commit/a2de7debf5689bcaf3adfe2a6cbff165ef8c5b19))
+* report filtered results beyond the row limit (#122) ([45d4fdf](https://github.com/chukui2005/GitGlass/commit/45d4fdf7fe800554c53a0d771f78258f064affec))
+* replay deferred refs changes after closing manager (#121) ([06c14f0](https://github.com/chukui2005/GitGlass/commit/06c14f036df92762040ab77d3df9470c53df3187))
+
+### Performance
+
+* stop scanning after the first 201 complete matches ([3c0ee5e](https://github.com/chukui2005/GitGlass/commit/3c0ee5e0cd3fa368d7aaafdbab972b2a373f6691))
+* select related tests and build the renderer once per run ([e64c1b8](https://github.com/chukui2005/GitGlass/commit/e64c1b87a7faa375088215b9e91557cd51e18591))
+
 ## [0.7.3-beta.1](https://github.com/chukui2005/GitGlass/compare/v0.7.2...v0.7.3-beta.1) (2026-12-28)
 
 ### Features

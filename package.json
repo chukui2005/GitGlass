@@ -1,6 +1,6 @@
 {
   "name": "gitglass",
-  "version": "0.7.3-beta.1",
+  "version": "0.11.0",
   "private": true,
   "description": "A transparent Git commit workbench",
   "main": "electron/main.cjs",
