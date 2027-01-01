@@ -186,12 +186,14 @@ describe('stash request validation', () => {
     expect(normalizeStashApplyRequest(null)).toMatchObject({ ok: false, reason: REASON.invalidApplyRequest })
   })
 
-  it('normalizes commit ids as lowercase 40-hex only', () => {
-    expect(normalizeStashCommitId(ID)).toBe(ID)
-    expect(normalizeStashCommitId(ID.toUpperCase())).toBe('')
-    expect(normalizeStashCommitId(`${ID} `)).toBe('')
-    expect(normalizeStashCommitId('HEAD')).toBe('')
-    expect(normalizeStashCommitId(null)).toBe('')
+  it('accepts only full lowercase object ids in either Git storage format', () => {
+    const longId = 'ab'.repeat(32)
+    for (const id of [ID, longId]) expect(normalizeStashCommitId(id)).toBe(id)
+    for (const id of [ID.toUpperCase(), longId.toUpperCase(), ID.slice(1), ID + 'a',
+      longId.slice(1), longId + 'a', 'g' + longId.slice(1), ID + ' ', longId + '\n',
+      'HEAD', 'stash@{0}', null]) {
+      expect(normalizeStashCommitId(id)).toBe('')
+    }
   })
 })
 

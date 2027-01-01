@@ -19,10 +19,10 @@ const UNMERGED_ARGV = ['diff', '--name-only', '--diff-filter=U', '-z']
 const HEAD_ARGV = ['rev-parse', '--verify', '--quiet', 'HEAD']
 
 const MAX_STASH_MESSAGE = 200
-const MAX_STASH_COMMIT_ID = 40
+const MAX_STASH_COMMIT_ID = 64
 // eslint-disable-next-line no-control-regex -- 说明里的换行与控制字符会让账本与解析都失真
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
-const COMMIT_ID = /^[0-9a-f]{40}$/
+const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const SELECTOR = /^stash@\{\d+\}$/
 const OPERATION_ID = /^[A-Za-z0-9._:-]{1,128}$/
 const SAVE_REQUEST_KEYS = new Set(['message', 'includeUntracked'])
@@ -102,7 +102,7 @@ function asText(value) {
  * @returns {string} 合法时返回该 ID，否则返回空串
  */
 function normalizeStashCommitId(value) {
-  if (typeof value !== 'string' || value.length !== MAX_STASH_COMMIT_ID) return ''
+  if (typeof value !== 'string' || value.length > MAX_STASH_COMMIT_ID) return ''
   return COMMIT_ID.test(value) ? value : ''
 }
 

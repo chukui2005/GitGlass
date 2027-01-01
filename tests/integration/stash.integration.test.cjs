@@ -57,8 +57,8 @@ function snapshot(root, fileNames) {
 }
 
 /** 一个已提交过一次的空仓库，提交里带 `a.txt`。 */
-function seedRepository(root, { commit = true } = {}) {
-  git(root, ['init', '-q', '-b', 'main', '.'])
+function seedRepository(root, { commit = true, objectFormat = 'sha1' } = {}) {
+  git(root, ['init', '-q', '--object-format=' + objectFormat, '-b', 'main', '.'])
   git(root, ['config', 'user.name', 'Stash Fixture'])
   git(root, ['config', 'user.email', 'stash@test.local'])
   // The repository itself must hold this: the service runs real `git stash`
@@ -96,8 +96,8 @@ const userRecords = (commands) => commands.history().filter((record) => record.s
 const nonRejectedUserRecords = (commands) => userRecords(commands).filter((record) => record.rejected !== true)
 
 describe('v0.6.11 stash save and apply (real Git)', () => {
-  it('round-trips staged, unstaged and untracked content through save and --index apply', async () => {
-    const { root, stash, commands } = setup()
+  it.each(['sha1', 'sha256'])('round-trips staged, unstaged and untracked content through save and --index apply (%s)', async (objectFormat) => {
+    const { root, stash, commands } = setup({ objectFormat })
     // staged + unstaged on the same file, plus an untracked file.
     write(root, 'a.txt', 'two\n')
     git(root, ['add', '--', 'a.txt'])
@@ -124,7 +124,12 @@ describe('v0.6.11 stash save and apply (real Git)', () => {
     expect(saved.entries).toHaveLength(1)
     expect(saved.entries[0]).toMatchObject({ selector: 'stash@{0}', untracked: true, message: 'On main: round trip' })
 
-    const entryId = saved.entries[0].id
+    const entryId = git(root, ['rev-parse', 'refs/stash']).trim()
+    expect(saved.entries[0].id).toBe(entryId)
+    expect(entryId).toHaveLength(objectFormat === 'sha256' ? 64 : 40)
+    const listed = await stash.list()
+    expect(listed.truncated).toBe(false)
+    expect(listed.entries.map((entry) => entry.id)).toEqual([entryId])
     const applyPreview = await stash.prepareApply({ id: entryId, restoreIndex: true })
     expect(applyPreview.ok).toBe(true)
     expect(applyPreview.plan.argv).toEqual(['stash', 'apply', '--index', entryId])
